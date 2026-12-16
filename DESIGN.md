@@ -35,7 +35,7 @@ Support macOS 26 or later with SwiftUI and system Liquid Glass. Use a root launc
 The service uses three local controls:
 
 - Add exact blocked domains to an owned section of the hosts file. Preserve every unrelated entry. An exact domain rule does not promise wildcard subdomain coverage.
-- Watch the hosts file and its folder, and rebuild the owned section when the file changes. Nothing runs while the file is unchanged. Comment out an unrelated entry that sends a blocked domain to another address, and restore it when the domain is no longer blocked.
+- Watch the hosts file and its folder, and rebuild the owned section when the service starts and when the file changes, at most once per second. Nothing runs while the file is unchanged. Comment out an unrelated entry that sends a blocked domain to another address, and restore it when the domain is no longer blocked.
 - Apply only literal IP rules in the owned `com.apple/hard-pause` PF child anchor. Use an existing active `com.apple/*` dispatcher and an owned PF enable token. Do not edit or reload the main ruleset, flush global state, disable PF, release foreign tokens, resolve domains to changing CDN addresses, or change system DNS.
 - Close selected running apps only after the process and signed code identity match the saved selection. Closing an app can interrupt unsaved work and does not prevent a later launch by itself.
 

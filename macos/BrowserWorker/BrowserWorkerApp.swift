@@ -54,7 +54,7 @@ private final class BrowserWorkerRuntime {
         checkScheduled = true
         Task { [self] in
             // Join bursts of events, such as a page that changes its title many times.
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .seconds(1))
             checkScheduled = false
             await checkTabs()
         }

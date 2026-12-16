@@ -68,13 +68,15 @@ final class POSIXManagedTextFile: ManagedTextFile {
 
 /// Calls `onChange` when the hosts file changes, so repairs need no polling. It also watches the
 /// folder, because many editors save by replacing the file, which ends a watch on the old file.
-/// The folder changes rarely, and the repair reads one small file, so events cost almost nothing.
+/// A folder watch sees only that folder's own entries, not subfolders. Repairs run at most once
+/// per second, so a burst of changes costs one read of a small file.
 final class HostsFileWatcher {
     private let path: String
     private let onChange: () -> Void
     private let queue = DispatchQueue(label: "org.hardpause.service.hosts-watch")
     private var fileSource: DispatchSourceFileSystemObject?
     private var folderSource: DispatchSourceFileSystemObject?
+    private var repairPending = false
 
     init(path: String, onChange: @escaping () -> Void) {
         self.path = path
@@ -85,9 +87,21 @@ final class HostsFileWatcher {
         queue.async { [self] in
             folderSource = watch((path as NSString).deletingLastPathComponent, events: .write) { [weak self] _ in
                 self?.watchFile()
-                self?.onChange()
+                self?.scheduleRepair()
             }
             watchFile()
+            // Repair once after the watch starts, so an edit made while the service was down
+            // or starting is never missed.
+            onChange()
+        }
+    }
+
+    private func scheduleRepair() {
+        guard !repairPending else { return }
+        repairPending = true
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.repairPending = false
+            self?.onChange()
         }
     }
 
@@ -95,7 +109,7 @@ final class HostsFileWatcher {
         fileSource?.cancel()
         fileSource = watch(path, events: [.write, .extend, .delete, .rename, .attrib]) { [weak self] events in
             if !events.isDisjoint(with: [.delete, .rename]) { self?.watchFile() }
-            self?.onChange()
+            self?.scheduleRepair()
         }
     }
 
