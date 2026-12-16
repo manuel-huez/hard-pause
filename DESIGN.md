@@ -35,10 +35,11 @@ Support macOS 26 or later with SwiftUI and system Liquid Glass. Use a root launc
 The service uses three local controls:
 
 - Add exact blocked domains to an owned section of the hosts file. Preserve every unrelated entry. An exact domain rule does not promise wildcard subdomain coverage.
+- Check the hosts file every 2 seconds and rebuild the owned section if it changed. Comment out an unrelated entry that sends a blocked domain to another address, and restore it when the domain is no longer blocked.
 - Apply only literal IP rules in the owned `com.apple/hard-pause` PF child anchor. Use an existing active `com.apple/*` dispatcher and an owned PF enable token. Do not edit or reload the main ruleset, flush global state, disable PF, release foreign tokens, resolve domains to changing CDN addresses, or change system DNS.
 - Close selected running apps only after the process and signed code identity match the saved selection. Closing an app can interrupt unsaved work and does not prevent a later launch by itself.
 
-The user-session app also checks browser tab URLs against the protected rules. Exact domain matches and URL patterns redirect to a bundled local pause page with Low Light. Chrome and Safari use Apple Events; Firefox uses Accessibility. No URL history is retained. Page patterns never expand into whole-domain network rules. Browser setup uses normal macOS consent, and page-pattern activation requires login startup.
+The user-session app also checks browser tab URLs against the protected rules. Exact domain matches and URL patterns redirect to a bundled local pause page with Low Light. Chrome and Safari use Apple Events, which check every tab. Every other installed app that opens web links, such as Firefox and Chromium browsers, uses Accessibility for its current tab. A browser without the needed permission closes while rules apply. No URL history is retained. Page patterns never expand into whole-domain network rules. Browser setup uses normal macOS consent, and page-pattern activation requires login startup.
 
 Hard Pause uses no browser extension, Network Extension, Endpoint Security extension, TLS interception, installed certificate, or global proxy. Administrators can remove or disable the root service. VPNs, encrypted DNS, unresolved addresses, cached connections, and alternate subdomains can bypass parts of domain or IP blocking. The UI shows current protection and connection status; keep implementation caveats in technical documentation.
 

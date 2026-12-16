@@ -2,13 +2,38 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// Redirects the current Firefox tab without Apple events, the clipboard, or global input.
+/// Checks the current tab of every browser except Chrome and Safari through Accessibility.
+/// It reads the page address from the web area, so it works for Chromium, Firefox, and WebKit browsers.
+/// It does not use Apple events, the clipboard, or global input.
 @MainActor
-final class FirefoxBrowserProtection {
-    private static let firefoxBundleIdentifier = "org.mozilla.firefox"
-    private static let scanLimit = 192
+final class AccessibilityBrowserProtection {
+    /// Chrome and Safari use Apple events, which can check every tab.
+    nonisolated static let appleEventBrowsers: Set<String> = ["com.google.Chrome", "com.apple.Safari"]
+    /// The setup entry that holds the shared Accessibility permission for these browsers.
+    nonisolated static let accessEntry = "org.mozilla.firefox"
+    private static let scanLimit = 400
     private static let returnKeyCode: CGKeyCode = 36
     private static let webAreaRole = "AXWebArea"
+    private static let discoveryInterval: TimeInterval = 30
+    private var discovered: Set<String> = []
+    private var discoveredAt: Date?
+    private var lastNewTab: (pid: pid_t, url: URL, at: Date)?
+
+    struct Outcome {
+        let status: String
+        let mayHaveRedirected: Bool
+    }
+
+    /// Every installed app that can open web links, except Chrome, Safari, and Hard Pause.
+    func browserIdentifiers() -> Set<String> {
+        if let discoveredAt, Date().timeIntervalSince(discoveredAt) < Self.discoveryInterval { return discovered }
+        guard let probe = URL(string: "https://example.com") else { return discovered }
+        discovered = Set(
+            NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { Bundle(url: $0)?.bundleIdentifier }
+        ).filter { !Self.appleEventBrowsers.contains($0) && !$0.hasPrefix("org.hardpause.") }
+        discoveredAt = Date()
+        return discovered
+    }
 
     func requestPermission() {
         guard !AXIsProcessTrusted() else { return }
@@ -25,104 +50,110 @@ final class FirefoxBrowserProtection {
     func check(
         rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil,
         adultRating: (URL) -> Bool = { _ in false }
-    ) -> String {
-        guard AXIsProcessTrusted() else {
-            return "Allow Hard Pause in Accessibility."
-        }
-        guard let firefox = NSWorkspace.shared.frontmostApplication,
-            firefox.bundleIdentifier == Self.firefoxBundleIdentifier
-        else {
-            return "Connected · activate Firefox to check its current tab."
-        }
+    ) async -> Outcome {
+        func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
+        guard AXIsProcessTrusted() else { return done("Allow Hard Pause in Accessibility.") }
+        guard let browser = NSWorkspace.shared.frontmostApplication,
+            let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
+        else { return done("Connected · open a browser to check its current tab.") }
         guard
             rules.contains(where: {
                 !$0.allBlockedDomains.isEmpty || !$0.blockedURLPatterns.isEmpty || $0.blocksAdultWebsites
             })
-        else {
-            return "Connected · no website rules apply."
-        }
+        else { return done("Connected · no website rules apply.") }
 
-        let pid = firefox.processIdentifier
+        let pid = browser.processIdentifier
         let application = AXUIElementCreateApplication(pid)
+        // Chromium and Electron build their page tree only after a client asks for it.
+        AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             Self.belongsToProcess(window, pid: pid),
             let target = Self.scan(window: window, pid: pid),
             let observedURL = Self.url(from: Self.attribute(target.document, kAXURLAttribute))
-        else {
-            return "Cannot read the current Firefox tab."
-        }
+        else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
         guard observedURL != page,
             BrowserURLMatcher.matches(
                 observedURL, rules: rules, adultDomains: adultDomains, hasAdultRating: adultRating(observedURL))
         else {
             if rules.contains(where: \.blocksAdultWebsites) {
-                return adultDomains == nil
-                    ? "Adult website list unavailable · check Settings"
-                    : "Checking current tab · local list and saved ratings; RTA detection unavailable"
+                return done(
+                    adultDomains == nil
+                        ? "Adult website list unavailable · check Settings"
+                        : "Checking current tab · local list and saved ratings; RTA detection unavailable")
             }
-            return "Checking current tab"
-        }
-        guard !Self.isBeingEdited(target.address, application: application) else {
-            return "Finish editing the Firefox address field to resume checks."
+            return done("Checking current tab")
         }
 
-        // Re-read every mutable reference immediately before changing Firefox. A tab switch,
+        // Re-read every mutable reference immediately before changing the browser. A tab switch,
         // navigation, window change, or focus change makes this check a no-op until the next poll.
-        guard let currentFirefox = NSWorkspace.shared.frontmostApplication,
-            currentFirefox.bundleIdentifier == Self.firefoxBundleIdentifier,
-            currentFirefox.processIdentifier == pid,
+        guard let current = NSWorkspace.shared.frontmostApplication,
+            current.processIdentifier == pid,
             let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             CFEqual(currentWindow, window),
-            let current = Self.scan(window: currentWindow, pid: pid),
-            CFEqual(current.document, target.document),
-            CFEqual(current.address, target.address),
-            let currentURL = Self.url(from: Self.attribute(current.document, kAXURLAttribute)),
+            let currentTarget = Self.scan(window: currentWindow, pid: pid),
+            CFEqual(currentTarget.document, target.document),
+            let currentURL = Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)),
             currentURL.absoluteString == observedURL.absoluteString,
-            currentURL != page,
             BrowserURLMatcher.matches(
-                currentURL, rules: rules, adultDomains: adultDomains, hasAdultRating: adultRating(currentURL)),
-            !Self.isBeingEdited(current.address, application: application),
-            Self.focusAndSet(current.address, value: page.absoluteString)
-        else {
-            return "Firefox changed before the blocked page could be redirected."
-        }
+                currentURL, rules: rules, adultDomains: adultDomains, hasAdultRating: adultRating(currentURL))
+        else { return done("The browser changed before the blocked page could be redirected.") }
 
-        return Self.submit(current.address, pid: pid)
-            ? "Redirected blocked page."
-            : "Cannot open the local pause page in Firefox."
+        if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),
+            Self.focusAndSet(address, value: page.absoluteString)
+        {
+            let submitted = Self.submit(address, pid: pid)
+            return Outcome(
+                status: submitted ? "Redirected blocked page." : "Cannot open the local pause page.",
+                mayHaveRedirected: true)
+        }
+        // Without a usable address field, open the pause page in a new tab in front of the blocked page.
+        if let lastNewTab, lastNewTab.pid == pid, lastNewTab.url == currentURL,
+            Date().timeIntervalSince(lastNewTab.at) < 5
+        {
+            return Outcome(status: "Redirected blocked page.", mayHaveRedirected: true)
+        }
+        guard let applicationURL = browser.bundleURL else { return done("Cannot open the local pause page.") }
+        lastNewTab = (pid, currentURL, Date())
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        do {
+            _ = try await NSWorkspace.shared.open(
+                [page], withApplicationAt: applicationURL, configuration: configuration)
+            return Outcome(status: "Redirected blocked page.", mayHaveRedirected: true)
+        } catch {
+            return done("Cannot open the local pause page.")
+        }
     }
 
-    /// Only the foreground Firefox tab is available through Accessibility. Other tabs keep handoff closed.
+    /// Only the foreground tab is available through Accessibility. Other tabs keep handoff closed.
     func migratePausePage(from oldPage: URL, to newPage: URL) async -> Bool {
         guard AXIsProcessTrusted(),
-            let firefox = NSWorkspace.shared.frontmostApplication,
-            firefox.bundleIdentifier == Self.firefoxBundleIdentifier
+            let browser = NSWorkspace.shared.frontmostApplication,
+            let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
         else { return false }
-        let pid = firefox.processIdentifier
+        let pid = browser.processIdentifier
         let application = AXUIElementCreateApplication(pid)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             Self.belongsToProcess(window, pid: pid),
-            let target = Self.scan(window: window, pid: pid),
+            let target = Self.scan(window: window, pid: pid), let address = target.address,
             Self.url(from: Self.attribute(target.document, kAXURLAttribute)) == oldPage,
-            !Self.isBeingEdited(target.address, application: application),
-            let currentFirefox = NSWorkspace.shared.frontmostApplication,
-            currentFirefox.bundleIdentifier == Self.firefoxBundleIdentifier,
-            currentFirefox.processIdentifier == pid,
+            !Self.isBeingEdited(address, application: application),
+            let current = NSWorkspace.shared.frontmostApplication,
+            current.processIdentifier == pid,
             let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             CFEqual(currentWindow, window),
-            let current = Self.scan(window: currentWindow, pid: pid),
-            CFEqual(current.document, target.document),
-            CFEqual(current.address, target.address),
-            Self.url(from: Self.attribute(current.document, kAXURLAttribute)) == oldPage,
-            !Self.isBeingEdited(current.address, application: application),
-            Self.focusAndSet(current.address, value: newPage.absoluteString)
+            let currentTarget = Self.scan(window: currentWindow, pid: pid),
+            CFEqual(currentTarget.document, target.document),
+            let currentAddress = currentTarget.address, CFEqual(currentAddress, address),
+            Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)) == oldPage,
+            !Self.isBeingEdited(currentAddress, application: application),
+            Self.focusAndSet(currentAddress, value: newPage.absoluteString)
         else { return false }
-        guard Self.submit(current.address, pid: pid) else { return false }
+        guard Self.submit(currentAddress, pid: pid) else { return false }
         // Sending a navigation event does not prove that the old tab loaded the new page.
         // Keep checking the original document so a tab switch cannot confirm a different tab.
         for _ in 0..<20 {
             guard let active = NSWorkspace.shared.frontmostApplication,
-                active.bundleIdentifier == Self.firefoxBundleIdentifier,
                 active.processIdentifier == pid,
                 let focusedWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
                 CFEqual(focusedWindow, window)
@@ -137,7 +168,7 @@ final class FirefoxBrowserProtection {
 
     private struct Target {
         let document: AXUIElement
-        let address: AXUIElement
+        let address: AXUIElement?
     }
 
     private static func scan(window: AXUIElement, pid: pid_t) -> Target? {
@@ -163,7 +194,7 @@ final class FirefoxBrowserProtection {
                 // Page content is large and cannot contain the browser toolbar address field.
                 continue
             }
-            if address == nil, role == kAXComboBoxRole, isAddressField(element) {
+            if address == nil, role == kAXComboBoxRole || role == kAXTextFieldRole, isAddressField(element) {
                 address = element
             }
             if let document, let address { return Target(document: document, address: address) }
@@ -172,7 +203,7 @@ final class FirefoxBrowserProtection {
                 queue.append(contentsOf: children)
             }
         }
-        guard let document, let address else { return nil }
+        guard let document else { return nil }
         return Target(document: document, address: address)
     }
 
@@ -186,7 +217,7 @@ final class FirefoxBrowserProtection {
         .compactMap { $0 }
         .joined(separator: " ")
         .lowercased()
-        return ["address", "location", "urlbar", "url bar", "enter address"].contains {
+        return ["address", "location", "urlbar", "url bar", "enter url", "search or enter", "smart search"].contains {
             text.contains($0)
         }
     }
@@ -201,7 +232,7 @@ final class FirefoxBrowserProtection {
         }
         if CFEqual(focused, address) { return true }
 
-        // Firefox can report a text child of the combo box as the focused element.
+        // Some browsers report a text child of the address field as the focused element.
         var queue = elements(attribute(address, kAXChildrenAttribute)) ?? []
         var next = 0
         var visited = Set<CFHashCode>()

@@ -16,19 +16,19 @@ final class HostsEnforcerTests: XCTestCase {
         XCTAssertEqual(file.contents, original)
     }
 
-    func testConflictingMultiAliasEntryFailsWithoutWriting() throws {
-        let original = "203.0.113.8 unrelated.example selected.example other.example # keep\n"
+    func testConflictingEntryIsDisabledWhileBlockedAndRestoredAfter() throws {
+        let original = "127.0.0.1 localhost\n203.0.113.8 unrelated.example Selected.Example. # keep\n"
         let file = FakeManagedTextFile(original)
         let enforcer = HostsEnforcer(file: file)
 
-        XCTAssertThrowsError(try enforcer.apply(domains: ["selected.example"])) { error in
-            guard case ServiceRuntimeError.enforcementFailed(let message) = error else {
-                return XCTFail("Unexpected error: \(error)")
-            }
-            XCTAssertTrue(message.contains("selected.example"))
-        }
+        try enforcer.apply(domains: ["selected.example"])
+
+        XCTAssertTrue(
+            file.contents.hasPrefix(
+                "127.0.0.1 localhost\n\(HostsEnforcer.disabledPrefix)203.0.113.8 unrelated.example Selected.Example. # keep\n"
+                    + "\(HostsEnforcer.beginMarker)\n0.0.0.0\tselected.example\n"))
+        try enforcer.apply(domains: [])
         XCTAssertEqual(file.contents, original)
-        XCTAssertTrue(file.writes.isEmpty)
     }
 
     func testCommentedAliasDoesNotConflictAndExistingSinkEntryIsPreserved() throws {
@@ -41,14 +41,23 @@ final class HostsEnforcerTests: XCTestCase {
         XCTAssertTrue(file.contents.hasPrefix(original))
     }
 
-    func testMalformedOwnedSectionFailsWithoutChangingFile() throws {
-        let original = "127.0.0.1 localhost\n\(HostsEnforcer.endMarker)\n"
-        let file = FakeManagedTextFile(original)
+    func testEditedOrBrokenSectionIsRebuilt() throws {
+        let file = FakeManagedTextFile("127.0.0.1 localhost\n")
         let enforcer = HostsEnforcer(file: file)
+        try enforcer.apply(domains: ["selected.example"])
+        let enforced = file.contents
 
-        XCTAssertThrowsError(try enforcer.apply(domains: ["selected.example"]))
-        XCTAssertEqual(file.contents, original)
-        XCTAssertTrue(file.writes.isEmpty)
+        for edit in [
+            "127.0.0.1 localhost\n",
+            enforced.replacingOccurrences(of: "0.0.0.0\tselected.example\n", with: ""),
+            enforced.replacingOccurrences(of: HostsEnforcer.endMarker + "\n", with: ""),
+            enforced.replacingOccurrences(of: HostsEnforcer.beginMarker + "\n", with: ""),
+            enforced + HostsEnforcer.beginMarker + "\n",
+        ] {
+            file.contents = edit
+            try enforcer.apply(domains: ["selected.example"])
+            XCTAssertEqual(file.contents, enforced)
+        }
     }
 
     func testLiteralAddressIsRejectedByHostsLayer() {

@@ -246,6 +246,17 @@ final class FakeProtectionEnforcer: ProtectionEnforcing {
         applicationScans.append(restrictions)
         return .success
     }
+
+    var hostsRepairs: [EffectiveRestrictions] = []
+    var hostsRepairFailures = 0
+
+    func repairHosts(_ restrictions: EffectiveRestrictions) throws {
+        hostsRepairs.append(restrictions)
+        if hostsRepairFailures > 0 {
+            hostsRepairFailures -= 1
+            throw ServiceRuntimeError.enforcementFailed("injected hosts failure")
+        }
+    }
 }
 
 final class FakeManagedTextFile: ManagedTextFile {

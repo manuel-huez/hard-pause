@@ -139,7 +139,7 @@ targets:
       - App/BrowserWorkerIPC.swift
       - App/BrowserWorkerClient.swift
       - App/BrowserProtection.swift
-      - App/FirefoxBrowserProtection.swift
+      - App/AccessibilityBrowserProtection.swift
       - App/LocalPausePageServer.swift
       - App/AdultWebsiteDatabase.swift
       - App/AdultRatingStore.swift
@@ -248,7 +248,7 @@ targets:
       - App/AdultWebsiteDatabase.swift
       - App/BrowserProtection.swift
       - App/LocalPausePageServer.swift
-      - App/FirefoxBrowserProtection.swift
+      - App/AccessibilityBrowserProtection.swift
       - App/ProtectedServiceClient.swift
       - App/BrowserWorkerIPC.swift
       - App/BrowserWorkerClient.swift

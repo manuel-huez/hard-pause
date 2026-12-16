@@ -383,6 +383,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             }
             if reading.continuousTime - lastApplicationScanContinuous >= applicationScanInterval {
                 closeApplicationsLocked(at: reading.wallTime)
+                if state.liveUpdateGate == nil && !readOnlyUntilFinalize { repairHostsLocked() }
                 lastApplicationScanContinuous = reading.continuousTime
             }
             if needsEnforcementRetry,
@@ -565,6 +566,21 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             )
             updateOutcome(outcome, at: date)
             clearRuntimeIssues(codes: ["enforcement_apply_failed"])
+        } catch {
+            recordRuntimeIssue(
+                code: "enforcement_apply_failed",
+                message: error.localizedDescription,
+                blockIDs: projection.restrictions.contributingBlockIDs
+            )
+            needsEnforcementRetry = true
+        }
+    }
+
+    /// Someone with administrator access can edit the hosts file at any time; put the entries back.
+    private func repairHostsLocked() {
+        let projection = currentSafetyProjection()
+        do {
+            try enforcer.repairHosts(projection.restrictions)
         } catch {
             recordRuntimeIssue(
                 code: "enforcement_apply_failed",

@@ -10,7 +10,7 @@ final class BrowserProtection: ObservableObject {
     @Published private(set) var statuses: [String: String] = [:]
     @Published private(set) var isChecking = false
     private let pageServer = LocalPausePageServer()
-    private let firefox = FirefoxBrowserProtection()
+    private let accessibility = AccessibilityBrowserProtection()
     private let worker = BrowserAutomationWorker()
     private let adultDatabase = AdultWebsiteDatabase()
     private let adultRatings = AdultRatingStore()
@@ -18,10 +18,10 @@ final class BrowserProtection: ObservableObject {
     var isPausePageReady: Bool { pageServer.pageURL != nil }
     var pausePageURL: URL? { pageServer.pageURL }
     private var browsersWithLocalPauseTabs = Set<String>()
-    private var possibleFirefoxPauseTabs = 0
+    private var possibleAccessibilityPauseTabs = 0
     private var isMigratingLocalPauseTabs = false
     var mayHaveLocalPauseTabs: Bool {
-        !browsersWithLocalPauseTabs.isEmpty || possibleFirefoxPauseTabs > 0
+        !browsersWithLocalPauseTabs.isEmpty || possibleAccessibilityPauseTabs > 0
     }
 
     /// Move pages served by this process before it exits. A browser we cannot inspect keeps handoff closed.
@@ -40,9 +40,9 @@ final class BrowserProtection: ObservableObject {
                 browsersWithLocalPauseTabs.remove(identifier)
             }
         }
-        while possibleFirefoxPauseTabs > 0 {
-            guard await firefox.migratePausePage(from: oldPage, to: newPage) else { break }
-            possibleFirefoxPauseTabs -= 1
+        while possibleAccessibilityPauseTabs > 0 {
+            guard await accessibility.migratePausePage(from: oldPage, to: newPage) else { break }
+            possibleAccessibilityPauseTabs -= 1
         }
         return !mayHaveLocalPauseTabs
     }
@@ -58,13 +58,22 @@ final class BrowserProtection: ObservableObject {
     nonisolated static let browsers = [
         (id: "com.google.Chrome", name: "Chrome"),
         (id: "com.apple.Safari", name: "Safari"),
-        (id: "org.mozilla.firefox", name: "Firefox"),
+        (id: AccessibilityBrowserProtection.accessEntry, name: "Firefox and other browsers"),
     ]
+
+    /// Installed browsers that the Accessibility check covers.
+    func accessibilityBrowserIdentifiers() -> Set<String> { accessibility.browserIdentifiers() }
+
+    /// The setup entry whose permission covers a browser.
+    nonisolated static func accessIdentifier(for browser: String) -> String {
+        AccessibilityBrowserProtection.appleEventBrowsers.contains(browser)
+            ? browser : AccessibilityBrowserProtection.accessEntry
+    }
 
     func requestPermission(for identifier: String) async {
         guard Self.browsers.contains(where: { $0.id == identifier }) else { return }
-        if identifier == "org.mozilla.firefox" {
-            firefox.requestPermission()
+        if identifier == AccessibilityBrowserProtection.accessEntry {
+            accessibility.requestPermission()
             statuses[identifier] =
                 AXIsProcessTrusted() ? "Connected" : "Allow Hard Pause Worker in Accessibility."
             return
@@ -115,8 +124,7 @@ final class BrowserProtection: ObservableObject {
     }
 
     func permissionStatus(for identifier: String, processIdentifier: pid_t) async -> OSStatus {
-        guard Self.browsers.contains(where: { $0.id == identifier }) else { return OSStatus(paramErr) }
-        if identifier == "org.mozilla.firefox" {
+        if !AccessibilityBrowserProtection.appleEventBrowsers.contains(identifier) {
             // This queries permission itself, not the success of a tab read.
             return AXIsProcessTrusted() ? noErr : OSStatus(errAEEventNotPermitted)
         }
@@ -127,12 +135,14 @@ final class BrowserProtection: ObservableObject {
         var result: [BrowserSetupState] = []
         for browser in Self.browsers {
             let installed =
-                NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.id) != nil
-                || !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty
+                browser.id == AccessibilityBrowserProtection.accessEntry
+                ? !accessibility.browserIdentifiers().isEmpty
+                : NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.id) != nil
+                    || !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty
             let permission: BrowserPermissionState
             if !installed {
                 permission = .unavailable
-            } else if browser.id == "org.mozilla.firefox" {
+            } else if browser.id == AccessibilityBrowserProtection.accessEntry {
                 permission = AXIsProcessTrusted() ? .granted : .denied
             } else if let application = NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).first
             {
@@ -170,21 +180,18 @@ final class BrowserProtection: ObservableObject {
             return
         }
         for browser in Self.browsers {
+            if browser.id == AccessibilityBrowserProtection.accessEntry {
+                let currentRules = await currentSnapshot().map(BrowserURLMatcher.rules) ?? []
+                let outcome = await accessibility.check(rules: currentRules, page: page, adultDomains: database) {
+                    self.adultRatings.contains($0)
+                }
+                statuses[browser.id] = outcome.status
+                if outcome.mayHaveRedirected { possibleAccessibilityPauseTabs += 1 }
+                continue
+            }
             guard let application = NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).first
             else {
                 statuses[browser.id] = "Browser is closed."
-                continue
-            }
-            if browser.id == "org.mozilla.firefox" {
-                let currentRules = await currentSnapshot().map(BrowserURLMatcher.rules) ?? []
-                statuses[browser.id] = firefox.check(rules: currentRules, page: page, adultDomains: database) {
-                    self.adultRatings.contains($0)
-                }
-                if statuses[browser.id] == "Redirected blocked page."
-                    || statuses[browser.id] == "Cannot open the local pause page in Firefox."
-                {
-                    possibleFirefoxPauseTabs += 1
-                }
                 continue
             }
             let permission = await worker.permission(browser.id, processIdentifier: application.processIdentifier)

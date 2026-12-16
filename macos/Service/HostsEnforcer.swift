@@ -69,6 +69,7 @@ final class HostsEnforcer: HostsRuleEnforcing {
     static let endMarker = "# END HARD PAUSE"
     static let standbyBeginMarker = "# BEGIN HARD PAUSE STANDBY — org.hardpause.service.standby"
     static let standbyEndMarker = "# END HARD PAUSE STANDBY"
+    static let disabledPrefix = "# HARD PAUSE DISABLED: "
 
     private let file: ManagedTextFile
     private let beginMarker: String
@@ -93,35 +94,35 @@ final class HostsEnforcer: HostsRuleEnforcing {
         }
         try withFileLock {
             let original = try file.read()
-            let next = try replacingOwnedSection(in: original, domains: normalized)
+            let next = replacingOwnedSection(in: original, domains: normalized)
             if next != original { try file.write(next) }
         }
     }
 
-    func replacingOwnedSection(in original: String, domains: [String]) throws -> String {
+    /// Rebuilds the owned section from `domains`. Unmanaged lines keep every byte, except that a line
+    /// that sends a selected domain to another address is commented out until that domain is free again.
+    /// A broken section is rebuilt, so an edited or partly deleted section cannot turn rules off.
+    private func replacingOwnedSection(in original: String, domains: [String]) -> String {
         let lines = lineRecords(in: original)
-        let starts = lines.filter { $0.contents == beginMarker }
-        let ends = lines.filter { $0.contents == endMarker }
-        guard starts.count <= 1, ends.count <= 1, starts.count == ends.count else {
-            throw ServiceRuntimeError.enforcementFailed("the Hard Pause hosts section is malformed")
-        }
-        let unmanaged: String
-        if let start = starts.first, let end = ends.first {
-            guard start.fullRange.lowerBound < end.fullRange.lowerBound else {
-                throw ServiceRuntimeError.enforcementFailed("the Hard Pause hosts section is malformed")
-            }
-            unmanaged =
-                String(original[..<start.fullRange.lowerBound])
-                + String(original[end.fullRange.upperBound...])
-        } else {
-            unmanaged = original
-        }
+        let selected = Set(domains)
+        let starts = lines.indices.filter { lines[$0].contents == beginMarker }
+        let ends = lines.indices.filter { lines[$0].contents == endMarker }
+        let owned: ClosedRange<Int>? =
+            starts.count == 1 && ends.count == 1 && starts[0] < ends[0] ? starts[0]...ends[0] : nil
 
-        let conflicts = conflictingDomains(in: unmanaged, selectedDomains: Set(domains))
-        guard conflicts.isEmpty else {
-            throw ServiceRuntimeError.enforcementFailed(
-                "existing hosts entries conflict with: \(conflicts.sorted().joined(separator: ", "))"
-            )
+        var unmanaged = ""
+        for (index, line) in lines.enumerated() {
+            if let owned, owned.contains(index) { continue }
+            if owned == nil, isOwnedLine(line.contents, selected: selected) { continue }
+            let text = String(original[line.fullRange])
+            if line.contents.hasPrefix(Self.disabledPrefix) {
+                let restored = String(text.dropFirst(Self.disabledPrefix.count))
+                unmanaged += conflictingDomains(in: restored, selectedDomains: selected).isEmpty ? restored : text
+            } else if conflictingDomains(in: line.contents, selectedDomains: selected).isEmpty {
+                unmanaged += text
+            } else {
+                unmanaged += Self.disabledPrefix + text
+            }
         }
         guard !domains.isEmpty else { return unmanaged }
 
@@ -135,6 +136,13 @@ final class HostsEnforcer: HostsRuleEnforcing {
         }
         result += endMarker + newline
         return result
+    }
+
+    /// Lines from a broken owned section: its markers and the entries that the new section adds again.
+    private func isOwnedLine(_ line: String, selected: Set<String>) -> Bool {
+        if line == beginMarker || line == endMarker { return true }
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        return fields.count == 2 && ["0.0.0.0", "::"].contains(fields[0]) && selected.contains(String(fields[1]))
     }
 
     private func withFileLock<T>(_ operation: () throws -> T) throws -> T {

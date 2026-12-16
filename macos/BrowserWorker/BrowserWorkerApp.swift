@@ -5,7 +5,9 @@ import Foundation
 private final class BrowserWorkerRuntime {
     private let service = ProtectedServiceClient()
     private let protection = BrowserProtection()
-    private let permissionGuard = BrowserPermissionGuard()
+    private lazy var permissionGuard = BrowserPermissionGuard { [protection] in
+        AccessibilityBrowserProtection.appleEventBrowsers.union(protection.accessibilityBrowserIdentifiers())
+    }
     private let menu = AppStatusMenu()
     private let machServiceName: String
 
