@@ -104,6 +104,8 @@ struct RootView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            // Tell the Mac that its Screen Time code backup reached this device. No UI depends on it.
+            try? KeychainScreenTimeCodeBackupStore().confirmReceipt()
             controller.start()
             while !Task.isCancelled {
                 do {

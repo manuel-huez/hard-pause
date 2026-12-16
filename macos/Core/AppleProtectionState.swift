@@ -100,6 +100,19 @@ struct AppleLockdownState: Codable, Equatable, Sendable {
         hasUsedPlan = false
     }
 
+    /// Starts protection for a code that is already set in Screen Time on another device.
+    mutating func restore(_ request: AppleLockdownSetupRequest, credentialID: UUID = UUID()) throws {
+        try request.validate()
+        guard phase == .inactive else { throw AppleLockdownError.setupAlreadyPending }
+        phase = .active
+        configuration = AppleLockdownConfiguration(request)
+        self.credentialID = credentialID
+        operationID = nil
+        resetClock()
+        // No plan on this Mac can end a zero-delay restore later, so it ends with the plans it has now.
+        hasUsedPlan = true
+    }
+
     mutating func markSetupCredentialReady() throws {
         guard phase == .provisioningSetup else {
             throw AppleLockdownError.setupNotPending

@@ -50,7 +50,14 @@ Verify that enforcement continues until restart: an extension awaiting removal a
 
 ## Persistence and authentication
 
-Store only rules, selected app code identities, lock state, deadlines, enforcement status, and bounded backups. No browsing history or cloud data is required. Root state and enrollment files use root-only permissions.
+Store only rules, selected app code identities, lock state, deadlines, enforcement status, and bounded backups. No browsing history is stored. Root state and enrollment files use root-only permissions.
+
+The Screen Time code has no Apple Account recovery: setup skips Apple's recovery step, so an account password cannot reset it. Hard Pause must therefore never lose the code:
+
+- The service keeps it in the System Keychain. Release replaces the "last code" with it and only then removes the active copy. Recovery cleanup keeps every code.
+- The Mac app keeps a copy in iCloud Keychain, in a keychain group of the Hard Pause team. The iPhone app confirms that it received the copy. This is the only cloud data.
+- On a Mac without its own code, the app can restore protection from that copy. A restore only adds protection: before the code can be removed, it waits the longest wait that the copy recorded, and never less than one day. Only the Mac that set or restored the code updates the copy.
+- The app shows a code only after Hard Pause removed it, for a device that still asks for it.
 
 The daemon accepts the enrolled user's effective UID and pinned signed-code requirements for the GUI and installed CLI. Re-enrollment is explicit. Request and aggregate response payloads are bounded. A mutation must be rejected before commit if the resulting complete service snapshot cannot fit the XPC response limit.
 

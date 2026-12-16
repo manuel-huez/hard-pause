@@ -119,6 +119,7 @@ final class FakeProtectedStateStore: ProtectedStateStoring {
 final class FakeAppleLockdownStateStore: AppleLockdownStateStoring {
     var persisted: AppleLockdownState
     var saveFailures = 0
+    var failNextInactiveSave = false
     var saved: [AppleLockdownState] = []
     let events: TestEventLog?
 
@@ -133,6 +134,10 @@ final class FakeAppleLockdownStateStore: AppleLockdownStateStoring {
 
     func save(_ state: AppleLockdownState) throws {
         events?.values.append("save-apple-state:\(state.phase.rawValue)")
+        if failNextInactiveSave, state.phase == .inactive {
+            failNextInactiveSave = false
+            throw ServiceRuntimeError.stateWriteFailed("injected Apple state save failure")
+        }
         if saveFailures > 0 {
             saveFailures -= 1
             throw ServiceRuntimeError.stateWriteFailed("injected Apple state save failure")
@@ -186,15 +191,15 @@ final class FakeAppleLockdownVault: AppleLockdownCredentialVault {
         values.removeValue(forKey: credentialID)
     }
 
-    func deleteAll() throws {
-        if deleteFailures > 0 {
-            deleteFailures -= 1
-            throw AppleLockdownError.credentialStoreFailed
-        }
-        values.removeAll()
+    func containsAnyCredential() throws -> Bool { !values.isEmpty }
+
+    var lastReleased: String?
+    func saveLastReleased(passcode: String) throws {
+        events?.values.append("save-last-released")
+        lastReleased = passcode
     }
 
-    func containsAnyCredential() throws -> Bool { !values.isEmpty }
+    func readLastReleased() throws -> String? { lastReleased }
 }
 
 final class FakeAppleLockdownPasscodeGenerator: AppleLockdownPasscodeGenerating {

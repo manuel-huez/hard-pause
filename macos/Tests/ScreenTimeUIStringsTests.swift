@@ -52,12 +52,16 @@ final class ScreenTimeUIStringsTests: XCTestCase {
             "UpdatePasscodeHelpText": ["Saisissez le nouveau code"],
             "VerifyUpdatePasscodeHelpText": ["Confirmez le nouveau code"],
             "RecoveryAppleIDAlertTitle": ["Récupération du code"],
+            "RecoveryAppleIDAlertConfirmSkipMessage": ["Un compte Apple permet de réinitialiser le code."],
         ])
 
         XCTAssertEqual(strings.passcodeStage(labels: ["Saisissez l’ancien code", "Annuler"]), .authenticateChange)
         XCTAssertEqual(strings.passcodeStage(labels: ["Saisissez le nouveau code"]), .create)
         XCTAssertEqual(strings.passcodeStage(labels: ["Confirmez le nouveau code"]), .confirm)
         XCTAssertEqual(strings.passcodeStage(labels: ["Récupération du code"]), .recovery)
+        XCTAssertEqual(
+            strings.passcodeStage(labels: ["Confirmez-vous ?", "Un compte Apple permet de réinitialiser le code."]),
+            .confirmRecoverySkip)
         XCTAssertNil(strings.passcodeStage(labels: ["Le code est incorrect", "Annuler"]))
         XCTAssertNil(strings.passcodeStage(labels: ["Saisissez le nouveau code", "Confirmez le nouveau code"]))
     }

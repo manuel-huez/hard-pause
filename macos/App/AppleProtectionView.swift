@@ -56,6 +56,7 @@ struct AppleProtectionCard: View {
             if model.hasError, let message = model.message {
                 Text(message).font(.callout).foregroundStyle(.orange)
             }
+            backupDetails
             if model.appAgeRestorationNeedsRetry {
                 Button("Retry app age setting") { Task { await model.retryAppAgeRestoration() } }
                     .buttonStyle(PauseButtonStyle())
@@ -129,6 +130,37 @@ struct AppleProtectionCard: View {
                     .buttonStyle(PauseButtonStyle())
             }
         case .waitingForFullUnlock: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var backupDetails: some View {
+        switch model.backupStatus {
+        case .restorable:
+            Text("iCloud Keychain has a Screen Time code from another Mac that is still in use.")
+                .font(.callout).foregroundStyle(PauseTheme.muted)
+            Button("Restore protection on this Mac") { Task { await model.restoreFromBackup() } }
+                .buttonStyle(PauseButtonStyle())
+                .disabled(model.isBusy)
+        case .waitingForOtherDevice:
+            Text("Open Hard Pause on your iPhone or iPad to confirm the iCloud Keychain backup of the code.")
+                .font(.caption).foregroundStyle(PauseTheme.muted)
+        case .confirmed:
+            Text("The code backup reached another device through iCloud Keychain.")
+                .font(.caption).foregroundStyle(PauseTheme.muted)
+        case .unavailable(let reason):
+            Text("The code is not backed up. \(reason)").font(.caption).foregroundStyle(.orange)
+        case nil:
+            EmptyView()
+        }
+        if model.snapshot?.phase == .inactive {
+            if let code = model.lastCode {
+                Text("Last removed code: \(code). Use it only on a device that still asks for a Screen Time code.")
+                    .font(.callout).textSelection(.enabled)
+            } else {
+                Button("Show last removed code") { Task { await model.showLastCode() } }
+                    .buttonStyle(.link)
+                    .disabled(model.isBusy)
+            }
         }
     }
 

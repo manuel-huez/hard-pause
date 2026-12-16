@@ -138,7 +138,9 @@ final class AppModel: ObservableObject {
     ) {
         let client = service ?? ProtectedServiceClient()
         self.service = client
-        appleProtection = AppleProtectionModel(service: client)
+        // Only the real service gets the real iCloud Keychain backup; test services never write it.
+        appleProtection = AppleProtectionModel(
+            service: client, backupStore: service == nil ? KeychainScreenTimeCodeBackupStore() : nil)
         self.setupProbe = setupProbe
         self.replacementWorkerProbe = replacementWorkerProbe
         self.serviceInstallationCheck =

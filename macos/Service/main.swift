@@ -6,8 +6,8 @@ private func writeStandardError(_ message: String) {
 }
 
 private func runRecoveryCleanup() throws {
+    // Keep saved Screen Time codes: the passcode can stay set with no Apple Account recovery.
     try OwnedRuleCleanup.run(hosts: HostsEnforcer(), packetFilter: PFEnforcer())
-    try SystemFileKeychainAppleLockdownVault().deleteAll()
 }
 
 private func liveUpdateToken(_ text: String) throws -> UUID {

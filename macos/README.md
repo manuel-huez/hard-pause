@@ -33,6 +33,12 @@ bundle ID, and app location across updates. Avoid `CODE_SIGN_IDENTITY=-`: ad-hoc
 builds can reset macOS permissions. Signing does not grant permissions; setup
 still needs approval. CI tests can use `CODE_SIGNING_ALLOWED=NO`.
 
+The app uses an iCloud Keychain group for the Screen Time code backup, so its
+signature needs a provisioning profile with Keychain Sharing for `org.hardpause.app`:
+`Hard Pause Mac Development` for Debug and `Hard Pause Developer ID` for Release.
+The release workflow installs the Developer ID profile from the
+`APPLE_DEVELOPER_ID_PROFILE_BASE64` secret.
+
 The build produces `HardPause.app`, `hard-pause-service`, and the `hard-pause`
 command-line client. Unit tests cover the app contracts, persistence, client
 authentication, and enforcement logic.

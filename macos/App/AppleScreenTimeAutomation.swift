@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 enum ScreenTimePasscodeStage: Hashable {
-    case authenticateChange, authenticate, create, confirm, recovery
+    case authenticateChange, authenticate, create, confirm, recovery, confirmRecoverySkip
 }
 
 /// Match the installed system's translations, including a language set only for Settings.
@@ -99,6 +99,9 @@ struct ScreenTimeUIStrings {
             "Re-enter new Screen Time passcode",
         ],
         .recovery: ["RecoveryAppleIDAlertTitle", "Screen Time Passcode Recovery"],
+        .confirmRecoverySkip: [
+            "RecoveryAppleIDAlertConfirmSkipMessage", "RecoveryAppleIDAlertConfirmSkipMessageChild",
+        ],
     ]
     private static let filterKeys = [
         ["UnrestrictedAccessSpecifierName", "Unrestricted"],
@@ -115,7 +118,7 @@ struct ScreenTimeUIStrings {
         "Restrict explicit content, purchases, downloads, and privacy settings.",
         "Family Member",
         "StoreRestrictionsTitle", "AppsSpecifierName", "DontAllowLabel",
-        "Share Across Devices", "ShareAcrossDevicesFeatureName",
+        "Share Across Devices", "ShareAcrossDevicesFeatureName", "RecoveryAppleIDAlertSkipButton",
     ]
 
     private static func collect(_ translations: [String: Any], into result: inout [String: Set<String>]) {
@@ -148,7 +151,6 @@ enum AppleScreenTimeAutomationError: LocalizedError {
     case unsupportedScreen
     case unsupportedPasscodeFlow
     case existingPasscodeRequired
-    case recoveryRequired
     case verificationRequired
     case appRestrictionNotVerified
     case webFilterNotVerified
@@ -183,9 +185,6 @@ enum AppleScreenTimeAutomationError: LocalizedError {
         case .existingPasscodeRequired:
             return
                 "Enter the current four-digit Screen Time code to replace it. Hard Pause will not remove an unknown code."
-        case .recoveryRequired:
-            return
-                "Finish Apple's passcode recovery step in System Settings, then continue setup. The new code is saved securely."
         case .verificationRequired:
             return
                 "Screen Time did not confirm the code entry. The saved code was kept. Close the code prompt and try again."
@@ -468,7 +467,7 @@ private actor ScreenTimeAccessibilityWorker {
         }
         try await enterCode(passcode, from: .create, expecting: .prompt(.confirm))
         try await enterCode(passcode, from: .confirm, expecting: .closed)
-        guard try credentialPrompt() == nil else { throw AppleScreenTimeAutomationError.recoveryRequired }
+        guard try credentialPrompt() == nil else { throw AppleScreenTimeAutomationError.verificationRequired }
         // Code acceptance must be proved by a separate native authentication, not a toggle alone.
     }
 
@@ -928,7 +927,7 @@ private actor ScreenTimeAccessibilityWorker {
                     || ["AXPasscodeBox", kAXSecureTextFieldSubrole].contains(text($0, kAXSubroleAttribute)))
         }
         guard [1, 4].contains(fields.count), let stage = promptStage(in: children, expecting: expected),
-            stage != .recovery
+            ![.recovery, .confirmRecoverySkip].contains(stage)
         else {
             throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow
         }
@@ -1016,6 +1015,7 @@ private actor ScreenTimeAccessibilityWorker {
             }
         }
         var closedSamples = 0
+        var skippedRecoveryPrompts = 0
         for sample in 0..<25 {
             try await Task.sleep(for: .milliseconds(100))
             guard let prompt = try credentialPrompt() else {
@@ -1025,8 +1025,16 @@ private actor ScreenTimeAccessibilityWorker {
             }
             closedSamples = 0
             let children = try nodes(prompt)
-            if promptStage(in: children) == .recovery {
-                throw AppleScreenTimeAutomationError.recoveryRequired
+            if [.recovery, .confirmRecoverySkip].contains(promptStage(in: children)) {
+                // An Apple Account recovery would let the account password reset the stored code.
+                guard skippedRecoveryPrompts < 2 else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
+                skippedRecoveryPrompts += 1
+                try press(
+                    try unique(prompt) {
+                        role($0) == kAXButtonRole && matches($0, keys: ["RecoveryAppleIDAlertSkipButton"])
+                    })
+                try await settle()
+                continue
             }
             let samePrompt = try? codePrompt(children: children, expecting: stage)
             if case .prompt(let expected) = transition,

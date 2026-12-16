@@ -503,6 +503,73 @@ final class AppleProtectionModelTests: XCTestCase {
         XCTAssertFalse(model.hasError)
     }
 
+    func testSetupBacksUpCodeAndReleaseMarksItReleasedWithoutDeletingIt() async {
+        let events = AppleProtectionEventLog()
+        let operationID = UUID()
+        let pending = makeSnapshot(phase: .pendingSetup, operationID: operationID, shareAcrossDevicesVerified: true)
+        let service = FakeAppleProtectionService(
+            events: events, snapshot: makeSnapshot(phase: .inactive),
+            setupOperation: makeOperation(id: operationID, snapshot: pending),
+            completedSetupSnapshot: makeSnapshot(phase: .active, enablesAdultFilter: true),
+            completedReleaseSnapshot: makeSnapshot(phase: .inactive))
+        let backups = FakeScreenTimeCodeBackupStore()
+        let model = AppleProtectionModel(
+            service: service, automation: FakeAppleScreenTimeAutomation(events: events), backupStore: backups)
+
+        await model.setUp(enablesAdultFilter: true, existingPasscode: nil)
+
+        let saved = try? XCTUnwrap(backups.backup)
+        XCTAssertEqual(saved?.passcode, "1234")
+        XCTAssertEqual(saved?.released, false)
+        XCTAssertEqual(saved?.enablesAdultFilter, true)
+        XCTAssertEqual(model.backupStatus, .waitingForOtherDevice)
+        backups.receipt = saved?.backupID
+        await model.refresh()
+        XCTAssertEqual(model.backupStatus, .confirmed)
+
+        service.releaseOperation = makeOperation(id: UUID(), snapshot: makeSnapshot(phase: .releaseInProgress))
+        await model.finishEnd()
+        XCTAssertEqual(backups.backup?.passcode, "1234")
+        XCTAssertEqual(backups.backup?.released, true)
+        XCTAssertNil(model.backupStatus)
+    }
+
+    func testInactiveMacRestoresSyncedCodeWithItsSavedWait() async {
+        let events = AppleProtectionEventLog()
+        let service = FakeAppleProtectionService(events: events, snapshot: makeSnapshot(phase: .inactive))
+        let backups = FakeScreenTimeCodeBackupStore()
+        backups.backup = ScreenTimeCodeBackup(
+            backupID: UUID(), passcode: "2468", restoreDelay: 30, enablesAdultFilter: true,
+            filterWasAlreadyEnabled: false, released: false)
+        let model = AppleProtectionModel(
+            service: service, automation: FakeAppleScreenTimeAutomation(events: events), backupStore: backups)
+
+        await model.refresh()
+        XCTAssertEqual(model.backupStatus, .restorable)
+        await model.restoreFromBackup()
+
+        XCTAssertEqual(service.restoreRequest?.passcode, "2468")
+        XCTAssertEqual(service.restoreRequest?.setup.fullUnlockDelay, AppleLockdownRestoreRequest.minimumWait)
+        XCTAssertEqual(service.restoreRequest?.setup.enablesAdultFilter, true)
+        XCTAssertEqual(model.snapshot?.phase, .active)
+        XCTAssertEqual(backups.ownedBackupID, backups.backup?.backupID)
+        XCTAssertFalse(model.hasError)
+
+        let restored = backups.backup
+        backups.backup = ScreenTimeCodeBackup(
+            backupID: UUID(), passcode: "1357", restoreDelay: 0, enablesAdultFilter: true,
+            filterWasAlreadyEnabled: false, released: false)
+        service.snapshot = makeSnapshot(phase: .active)
+        await model.refresh()
+        guard case .unavailable = model.backupStatus else { return XCTFail("another device's backup was used") }
+        backups.backup = restored
+
+        backups.backup?.released = true
+        service.snapshot = makeSnapshot(phase: .inactive)
+        await model.refresh()
+        XCTAssertNil(model.backupStatus)
+    }
+
     private func makeSnapshot(
         phase: AppleLockdownPhase,
         remainingDelay: TimeInterval? = nil,
@@ -535,6 +602,18 @@ final class AppleProtectionModelTests: XCTestCase {
             snapshot: snapshot
         )
     }
+}
+
+private final class FakeScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring, @unchecked Sendable {
+    var backup: ScreenTimeCodeBackup?
+    var receipt: UUID?
+
+    func read() throws -> ScreenTimeCodeBackup? { backup }
+    func save(_ backup: ScreenTimeCodeBackup) throws { self.backup = backup }
+    func confirmedBackupID() throws -> UUID? { receipt }
+    func confirmReceipt() throws { receipt = backup?.backupID }
+    private(set) var ownedBackupID: UUID?
+    func setOwnedBackupID(_ id: UUID) { ownedBackupID = id }
 }
 
 @MainActor
@@ -784,6 +863,18 @@ private final class FakeAppleProtectionService: ProtectedServiceServing {
             activeAllowedDomains: operation.activeAllowedDomains,
             mirroredDomains: Array(Set(operation.mirroredDomains).union(domains)),
             mirroredAllowedDomains: Array(Set(operation.mirroredAllowedDomains).union(allowedDomains)))
+    }
+
+    private(set) var restoreRequest: AppleLockdownRestoreRequest?
+    func restoreAppleLockdown(_ request: AppleLockdownRestoreRequest) async throws -> AppleLockdownSnapshot {
+        events.append("restore")
+        restoreRequest = request
+        snapshot = AppleLockdownSnapshot(
+            phase: .active, fullUnlockDelay: request.setup.fullUnlockDelay, remainingDelay: nil,
+            enablesAdultFilter: request.setup.enablesAdultFilter,
+            filterWasAlreadyEnabled: request.setup.filterWasAlreadyEnabled, shareAcrossDevicesVerified: true,
+            mirroredDomains: [], mirroredAllowedDomains: [], operationID: nil)
+        return snapshot
     }
 
     func list() async throws -> ProtectedServiceSnapshot { protectedSnapshot }

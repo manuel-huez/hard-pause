@@ -74,6 +74,8 @@ protocol ProtectedServiceServing {
     func requestAppleLockdownEnd() async throws -> AppleLockdownSnapshot
     func beginAppleLockdownRelease() async throws -> AppleLockdownCredentialOperation
     func completeAppleLockdownRelease(operationID: UUID) async throws -> AppleLockdownSnapshot
+    func restoreAppleLockdown(_ request: AppleLockdownRestoreRequest) async throws -> AppleLockdownSnapshot
+    func lastAppleLockdownCode() async throws -> String?
     func beginAppleWebsiteSync() async throws -> AppleWebsiteSyncOperation
     func claimAppleWebsiteSync(
         domains: [String], allowedDomains: [String], expectedDomains: [String], expectedAllowedDomains: [String]
@@ -157,6 +159,14 @@ extension ProtectedServiceServing {
         throw ProtectedServiceClientError.unavailable(
             "Screen Time protection is unavailable in this service client."
         )
+    }
+
+    func restoreAppleLockdown(_ request: AppleLockdownRestoreRequest) async throws -> AppleLockdownSnapshot {
+        throw ProtectedServiceClientError.unavailable("Screen Time protection is unavailable in this service client.")
+    }
+
+    func lastAppleLockdownCode() async throws -> String? {
+        throw ProtectedServiceClientError.unavailable("Screen Time protection is unavailable in this service client.")
     }
 
     func beginAppleWebsiteSync() async throws -> AppleWebsiteSyncOperation {
@@ -489,6 +499,21 @@ final class ProtectedServiceClient: ProtectedServiceServing {
             service.completeAppleLockdownRelease(payload, withReply: callback)
         }
         return try appleSnapshot(from: reply)
+    }
+
+    func restoreAppleLockdown(_ request: AppleLockdownRestoreRequest) async throws -> AppleLockdownSnapshot {
+        let payload = try ProtectedServiceCodec.encode(request)
+        let reply = try await performApple { service, callback in
+            service.restoreAppleLockdown(payload, withReply: callback)
+        }
+        return try appleSnapshot(from: reply)
+    }
+
+    func lastAppleLockdownCode() async throws -> String? {
+        let reply = try await performApple { service, callback in
+            service.lastAppleLockdownCode(withReply: callback)
+        }
+        return reply.lastCode?.passcode
     }
 
     private func perform(
