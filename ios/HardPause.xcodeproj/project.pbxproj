@@ -25,6 +25,7 @@
 		35917CB15157942FA738C5AC /* HardPauseConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BE2740E51E2BCBA4E9D9F30 /* HardPauseConstants.swift */; };
 		36CED3C87A874D940813BB16 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A154F829E6584D17D410F5E1 /* PrivacyInfo.xcprivacy */; };
 		414F40290A645BD095F22459 /* PortableDomainList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905C1989FA0102B4252079DF /* PortableDomainList.swift */; };
+		427F993776D51C29033EDC52 /* ScreenTimeCodeBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C80362419B16A66D15B3B5 /* ScreenTimeCodeBackup.swift */; };
 		4311D599FEA14F19E3D06821 /* HardPauseShieldAction.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 09DEF718DDF7B4CBBA7F4F0F /* HardPauseShieldAction.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		44492E6359DADDF5382C9208 /* HardPauseMonitor.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 840F73B7C5B3F4C84ADFEC56 /* HardPauseMonitor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		493068EBA96467F2C3A0BB4F /* TransitionScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D7F1EC5493997D86A5A8FB /* TransitionScheduler.swift */; };
@@ -169,6 +170,7 @@
 		A98F1A5578130748A23575E4 /* RustCoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustCoreBridge.swift; sourceTree = "<group>"; };
 		B1664575DC09CCFD8AAD978B /* ShieldActionExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShieldActionExtension.swift; sourceTree = "<group>"; };
 		B6548BFA8BC6426E0ACF5E94 /* PauseCoreEncryptedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseCoreEncryptedState.swift; sourceTree = "<group>"; };
+		C0C80362419B16A66D15B3B5 /* ScreenTimeCodeBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTimeCodeBackup.swift; sourceTree = "<group>"; };
 		C8E31C62B594831083E5ED18 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CC180345D481C61E5696F730 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D4E1A76313E0BDB9BFDDF309 /* LockState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockState.swift; sourceTree = "<group>"; };
@@ -307,6 +309,7 @@
 				615B07EC5F0D1E32181EDABE /* PauseSeed.swift */,
 				656B1E745EB256213A841286 /* PlanEditorView.swift */,
 				315F783C01EA2244855E02A1 /* RootView.swift */,
+				C0C80362419B16A66D15B3B5 /* ScreenTimeCodeBackup.swift */,
 				6DA4D5CA5AE6189C76FC02A0 /* Theme.swift */,
 			);
 			path = App;
@@ -669,6 +672,7 @@
 				B461D97F352CF31A563AD660 /* RestrictionService.swift in Sources */,
 				E46DBE81B297964737C6F871 /* RootView.swift in Sources */,
 				0F1FE7100CE256E7C4D85B2B /* RustCoreBridge.swift in Sources */,
+				427F993776D51C29033EDC52 /* ScreenTimeCodeBackup.swift in Sources */,
 				2CF1148B33492738B17151DF /* Theme.swift in Sources */,
 				32D13D9D7C65E981C70DDF74 /* TransitionScheduler.swift in Sources */,
 			);

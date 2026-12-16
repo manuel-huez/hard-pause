@@ -58,6 +58,9 @@ targets:
         com.apple.developer.family-controls: true
         com.apple.security.application-groups:
           - group.com.hardpause.shared
+        # Reads the Mac's iCloud Keychain backup of the Screen Time code; same team as the Mac app.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)org.hardpause.screen-time-backup
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../core/rust/include/hard_pause_core.h

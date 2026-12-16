@@ -2,6 +2,22 @@ import Foundation
 import XCTest
 
 final class ProtectedServiceEngineTests: XCTestCase {
+    func testRuleChangesSignalTheBrowserWorkerButCheckpointsDoNot() throws {
+        let clock = FakeServiceClock(serviceTestReading(0))
+        var signals = 0
+        let engine = try ProtectedServiceEngine(
+            stateStore: FakeProtectedStateStore(), enforcer: FakeProtectionEnforcer(), clock: clock,
+            rulesChanged: { signals += 1 })
+        let block = try XCTUnwrap(engine.create(ProtectedCreateRequest(draft: serviceTestDraft())).blocks.first)
+        XCTAssertEqual(signals, 1)
+        _ = try engine.activate(ProtectedRevisionRequest(id: block.id, expectedRevision: block.revision))
+        XCTAssertEqual(signals, 2)
+
+        clock.reading = serviceTestReading(31)
+        engine.tickForTesting()
+        XCTAssertEqual(signals, 2)
+    }
+
     func testUpdateGateSurvivesRestartAndBlocksActivationUntilOwnerCancels() throws {
         let store = FakeProtectedStateStore()
         let enforcer = FakeProtectionEnforcer()
@@ -83,11 +99,16 @@ final class ProtectedServiceEngineTests: XCTestCase {
         engine.tickForTesting()
         XCTAssertEqual(store.mainSaveCount, frozenSaveCount)
         XCTAssertEqual(enforcer.applicationScans.last?.blockedDomains, ["a.example"])
+        engine.repairHosts()
+        XCTAssertTrue(enforcer.hostsRepairs.isEmpty)
 
         _ = try engine.endLiveUpdate(token: gate.token, finalized: false)
         XCTAssertNil(store.persisted.liveUpdateGate)
         XCTAssertEqual(store.persisted.lastLiveUpdateCompletion?.phase, .cancelled)
         XCTAssertEqual(store.persisted.effectiveRestrictions().blockedDomains, ["a.example"])
+        // Outside an update, a hosts file change puts back the entries.
+        engine.repairHosts()
+        XCTAssertEqual(enforcer.hostsRepairs.last?.blockedDomains, ["a.example"])
     }
 
     func testFailedFreezeApplyKeepsDurableGateUntilCancellation() throws {

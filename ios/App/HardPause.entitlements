@@ -8,5 +8,9 @@
 	<array>
 		<string>group.com.hardpause.shared</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)org.hardpause.screen-time-backup</string>
+	</array>
 </dict>
 </plist>

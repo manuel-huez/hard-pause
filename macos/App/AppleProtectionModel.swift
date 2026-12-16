@@ -133,14 +133,27 @@ final class AppleProtectionModel: ObservableObject {
     private var didAttemptAppAgeRestoration = false
     @Published private(set) var appAgeRestorationNeedsRetry = false
 
+    enum BackupStatus: Equatable {
+        case unavailable(String)
+        case waitingForOtherDevice, confirmed, restorable
+    }
+
+    @Published private(set) var backupStatus: BackupStatus?
+    /// Only a code that Hard Pause already removed; active codes are never published.
+    @Published private(set) var lastCode: String?
+    /// Nil turns the iCloud Keychain backup off, as in tests.
+    private let backupStore: (any ScreenTimeCodeBackupStoring)?
+
     var isBusy: Bool { activity != nil }
     var isSyncingWebsites: Bool { activity == .syncingWebsites }
 
     init(
         service: any ProtectedServiceServing, automation: (any AppleScreenTimeAutomating)? = nil,
-        operationLockURL: URL? = nil, hasProAccess: Bool = ProLicense.isActive
+        operationLockURL: URL? = nil, hasProAccess: Bool = ProLicense.isActive,
+        backupStore: (any ScreenTimeCodeBackupStoring)? = nil
     ) {
         self.service = service
+        self.backupStore = backupStore
         self.automation = automation ?? AppleScreenTimeAutomation()
         self.hasProAccess = hasProAccess
         self.operationLockURL =
@@ -162,13 +175,14 @@ final class AppleProtectionModel: ObservableObject {
                 appAgeRestorationNeedsRetry = false
                 if automationRequest == .restoreAppAge { automationRequest = nil }
             }
-            if snapshot?.phase == .inactive { automationRequest = nil }
+            if snapshot?.phase == .inactive { automationRequest = nil } else { lastCode = nil }
             if !didAttemptAppAgeRestoration, snapshot?.appAgeRestriction != nil,
                 [.active, .waitingForFullUnlock, .readyForRelease].contains(snapshot?.phase),
                 snapshot?.websiteSyncOperationID == nil
             {
                 requestAutomation(.restoreAppAge, automatically: true)
             }
+            await refreshBackup()
         } catch {
             statusUnavailable = true
             hasError = true
@@ -351,7 +365,116 @@ final class AppleProtectionModel: ObservableObject {
             self.websiteSyncNeedsRetry = false
             self.nativeWebsites = nil
             self.message = "Hard Pause's Screen Time code was removed."
+            self.markBackupReleased(passcode: operation.passcode)
         }
+    }
+
+    /// Adds protection on this Mac with the code and wait from the iCloud Keychain backup.
+    func restoreFromBackup() async {
+        await perform(.checking) {
+            guard let backupStore = self.backupStore, let backup = try backupStore.read(), !backup.released else {
+                throw AppleLockdownError.unavailable
+            }
+            // The service refuses a wait under one day, so a restore never ends sooner than the other device.
+            let delay = min(
+                max(backup.restoreDelay, AppleLockdownRestoreRequest.minimumWait), ProtectedBlockLimits.maximumDelay)
+            self.snapshot = try await self.service.restoreAppleLockdown(
+                AppleLockdownRestoreRequest(
+                    passcode: backup.passcode,
+                    setup: AppleLockdownSetupRequest(
+                        fullUnlockDelay: delay, enablesAdultFilter: backup.enablesAdultFilter,
+                        filterWasAlreadyEnabled: backup.filterWasAlreadyEnabled, shareAcrossDevicesVerified: true)))
+            backupStore.setOwnedBackupID(backup.backupID)
+            self.message = "Screen Time protection was restored on this Mac."
+            do {
+                _ = try await self.automation.verify(
+                    passcode: backup.passcode, requiresAdultFilter: backup.enablesAdultFilter,
+                    appAgeRestriction: nil, requiresSharing: true)
+            } catch {
+                self.message =
+                    "Protection was restored, but Screen Time on this Mac does not match the code: "
+                    + error.localizedDescription
+            }
+        }
+        await refreshBackup()
+    }
+
+    /// Shows the code removed at the last full unlock, for a device that still asks for it.
+    func showLastCode() async {
+        await perform(.checking) {
+            guard let passcode = try await self.service.lastAppleLockdownCode() else {
+                throw AppleLockdownError.invalidRequest("Hard Pause has not removed a Screen Time code on this Mac.")
+            }
+            self.lastCode = passcode
+        }
+    }
+
+    private func refreshBackup() async {
+        guard let backupStore else { return }
+        do {
+            let backup = try backupStore.read()
+            switch snapshot?.phase {
+            case .inactive:
+                backupStatus = backup?.released == false ? .restorable : nil
+            case .active, .waitingForFullUnlock, .readyForRelease:
+                guard var backup, !backup.released else {
+                    backupStatus = nil
+                    return
+                }
+                guard backup.backupID == backupStore.ownedBackupID else {
+                    backupStatus = .unavailable("iCloud Keychain holds the code of another device, not this Mac.")
+                    return
+                }
+                let delay = try await longestWait()
+                if delay > backup.restoreDelay {
+                    backup.restoreDelay = delay
+                    try backupStore.save(backup)
+                }
+                backupStatus =
+                    try backupStore.confirmedBackupID() == backup.backupID ? .confirmed : .waitingForOtherDevice
+            default:
+                backupStatus = nil
+            }
+        } catch {
+            backupStatus = .unavailable(error.localizedDescription)
+        }
+    }
+
+    private func backUp(passcode: String) async {
+        guard let backupStore, let snapshot else { return }
+        do {
+            // Refresh raises the saved wait as plans start.
+            let backup = ScreenTimeCodeBackup(
+                backupID: UUID(), passcode: passcode, restoreDelay: try await longestWait(),
+                enablesAdultFilter: snapshot.enablesAdultFilter,
+                filterWasAlreadyEnabled: snapshot.filterWasAlreadyEnabled, released: false)
+            try backupStore.save(backup)
+            backupStore.setOwnedBackupID(backup.backupID)
+            backupStatus = .waitingForOtherDevice
+        } catch {
+            backupStatus = .unavailable(error.localizedDescription)
+        }
+    }
+
+    private func markBackupReleased(passcode: String) {
+        guard let backupStore else { return }
+        do {
+            guard var backup = try backupStore.read(), backup.backupID == backupStore.ownedBackupID,
+                backup.passcode == passcode, !backup.released
+            else { return }
+            backup.released = true
+            try backupStore.save(backup)
+            backupStatus = nil
+        } catch {
+            backupStatus = .unavailable(error.localizedDescription)
+        }
+    }
+
+    /// The longest wait that protects the code now: an older fixed code wait or an active plan's wait.
+    private func longestWait() async throws -> TimeInterval {
+        let planWait =
+            try await service.list().blocks.filter { $0.phase != .inactive }.map(\.draft.fullUnlockDelay).max() ?? 0
+        return max(planWait, snapshot?.fullUnlockDelay ?? 0)
     }
 
     @discardableResult
@@ -484,6 +607,7 @@ final class AppleProtectionModel: ObservableObject {
         setupNeedsCurrentCode = false
         checkedSetupOperationID = nil
         message = "Screen Time is ready."
+        await backUp(passcode: operation.passcode)
     }
 
     private func syncAfterSetup() async {

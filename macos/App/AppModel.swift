@@ -138,7 +138,9 @@ final class AppModel: ObservableObject {
     ) {
         let client = service ?? ProtectedServiceClient()
         self.service = client
-        appleProtection = AppleProtectionModel(service: client)
+        // Only the real service gets the real iCloud Keychain backup; test services never write it.
+        appleProtection = AppleProtectionModel(
+            service: client, backupStore: service == nil ? KeychainScreenTimeCodeBackupStore() : nil)
         self.setupProbe = setupProbe
         self.replacementWorkerProbe = replacementWorkerProbe
         self.serviceInstallationCheck =
@@ -581,11 +583,9 @@ final class AppModel: ObservableObject {
                         permission: permission)
                 }
             } else if pendingBuild != nil {
+                let installed = !browserProtection.browserIdentifiers().isEmpty
                 browsers = BrowserProtection.browsers.map { browser in
-                    let installed =
-                        NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.id) != nil
-                        || !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty
-                    return BrowserSetupState(
+                    BrowserSetupState(
                         id: browser.id, name: browser.name, isInstalled: installed,
                         permission: installed ? .unknown : .unavailable)
                 }

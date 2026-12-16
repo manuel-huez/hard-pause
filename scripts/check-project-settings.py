@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Both apps share the iCloud Keychain backup of the Mac's Screen Time code.
+BACKUP_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)org.hardpause.screen-time-backup"
 ENTITLED_TARGETS = {
     "ios": {
         "HardPause": "App/HardPause.entitlements",
@@ -15,7 +17,7 @@ ENTITLED_TARGETS = {
         "HardPauseShieldAction": "Extensions/ShieldAction/ShieldAction.entitlements",
     },
     "macos": {
-        "HardPause": "App/HardPause.entitlements",
+        "HardPause": "App/HardPauseApp.entitlements",
         "HardPauseBrowserWorker": "App/HardPause.entitlements",
     },
 }
@@ -150,11 +152,7 @@ def validate_deployment(objects, platform, minimum):
 def validate_macos_entitlements(settings):
     require(
         "com.apple.security.app-sandbox" not in settings,
-        "Mac app must remain unsandboxed for Firefox Accessibility",
-    )
-    require(
-        settings.get("com.apple.security.automation.apple-events") is True,
-        "Mac app needs Automation access for Safari and Chrome",
+        "Mac app must remain unsandboxed for browser Accessibility",
     )
     require(
         settings.get("com.apple.security.network.client") is True,
@@ -202,6 +200,12 @@ def main():
                 require(settings.get("com.apple.developer.family-controls") is True, path)
             else:
                 validate_macos_entitlements(settings)
+            if relative in {"App/HardPause.entitlements", "App/HardPauseApp.entitlements"} and (
+                platform == "ios" or relative == "App/HardPauseApp.entitlements"
+            ):
+                require(settings.get("keychain-access-groups") == [BACKUP_KEYCHAIN_GROUP], path)
+            else:
+                require("keychain-access-groups" not in settings, path)
             checks += 1
     print(f"Validated {checks} capability files and generated production target settings.")
 

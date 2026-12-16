@@ -335,6 +335,28 @@ final class ProtectedServiceEndpoint: NSObject, ProtectedServiceXPC {
         }
     }
 
+    func restoreAppleLockdown(_ request: NSData, withReply reply: @escaping (NSData) -> Void) {
+        do {
+            let request = try ProtectedServiceCodec.decode(AppleLockdownRestoreRequest.self, from: request)
+            reply(encoded(.success(try coordinator.perform { try appleLockdown.restore(request) })))
+        } catch {
+            reply(encoded(appleFailure(for: error)))
+        }
+    }
+
+    func lastAppleLockdownCode(withReply reply: @escaping (NSData) -> Void) {
+        do {
+            let passcode = try coordinator.perform { try appleLockdown.lastReleasedCode() }
+            reply(
+                encoded(
+                    AppleLockdownServiceReply(
+                        snapshot: nil, credential: nil, error: nil,
+                        lastCode: passcode.map(AppleLockdownLastCode.init(passcode:)))))
+        } catch {
+            reply(encoded(appleFailure(for: error)))
+        }
+    }
+
     private func handle<Request: Decodable>(
         _ payload: NSData,
         as type: Request.Type,

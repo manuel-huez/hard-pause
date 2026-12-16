@@ -1,0 +1,399 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// Checks the current tab of the front browser through Accessibility. It reads the page address
+/// from the web area, so it works for Safari, Chromium, and Firefox browsers. It does not use
+/// Apple events, the clipboard, or global input.
+@MainActor
+final class AccessibilityBrowserProtection {
+    private static let scanLimit = 400
+    private static let returnKeyCode: CGKeyCode = 36
+    private static let webAreaRole = "AXWebArea"
+    private static let discoveryInterval: TimeInterval = 30
+    private var discovered: Set<String> = []
+    private var discoveredAt: Date?
+    private var lastNewTab: (pid: pid_t, url: URL, at: Date)?
+
+    struct Outcome {
+        let status: String
+        let mayHaveRedirected: Bool
+    }
+
+    /// Covered even if Launch Services no longer lists them as able to open web links.
+    private static let knownBrowsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
+        "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+        "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly", "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
+    ]
+
+    /// Every installed app that can open web links, and every known browser, except Hard Pause.
+    func browserIdentifiers() -> Set<String> {
+        if let discoveredAt, Date().timeIntervalSince(discoveredAt) < Self.discoveryInterval { return discovered }
+        guard let probe = URL(string: "https://example.com") else { return discovered }
+        let linkHandlers = NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap {
+            Bundle(url: $0)?.bundleIdentifier
+        }
+        discovered = Set(linkHandlers).union(Self.knownBrowsers).filter { !$0.hasPrefix("org.hardpause.") }
+        discoveredAt = Date()
+        return discovered
+    }
+
+    func requestPermission() {
+        guard !AXIsProcessTrusted() else { return }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        guard !AXIsProcessTrusted(),
+            let settings = URL(
+                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            )
+        else { return }
+        NSWorkspace.shared.open(settings)
+    }
+
+    func check(
+        rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil
+    ) async -> Outcome {
+        func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
+        guard AXIsProcessTrusted() else { return done("Allow Hard Pause in Accessibility.") }
+        guard let browser = NSWorkspace.shared.frontmostApplication,
+            let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
+        else { return done("Connected · open a browser to check its current tab.") }
+        guard
+            rules.contains(where: {
+                !$0.allBlockedDomains.isEmpty || !$0.blockedURLPatterns.isEmpty || $0.blocksAdultWebsites
+            })
+        else { return done("Connected · no website rules apply.") }
+
+        let pid = browser.processIdentifier
+        let application = AXUIElementCreateApplication(pid)
+        // A browser that stops responding must not block every other check.
+        AXUIElementSetMessagingTimeout(application, 1)
+        // Chromium and Electron build their page tree only after a client asks for it.
+        AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
+            Self.belongsToProcess(window, pid: pid),
+            let target = Self.scan(window: window, pid: pid),
+            let observedURL = Self.url(from: Self.attribute(target.document, kAXURLAttribute))
+        else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
+        guard observedURL != page,
+            BrowserURLMatcher.matches(observedURL, rules: rules, adultDomains: adultDomains)
+        else {
+            if adultDomains == nil && rules.contains(where: \.blocksAdultWebsites) {
+                return done("Adult website list unavailable · check Settings")
+            }
+            return done("Checking current tab")
+        }
+
+        // Re-read every mutable reference immediately before changing the browser. A tab switch,
+        // navigation, window change, or focus change makes this check a no-op until the next change.
+        guard let current = NSWorkspace.shared.frontmostApplication,
+            current.processIdentifier == pid,
+            let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
+            CFEqual(currentWindow, window),
+            let currentTarget = Self.scan(window: currentWindow, pid: pid),
+            CFEqual(currentTarget.document, target.document),
+            let currentURL = Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)),
+            currentURL.absoluteString == observedURL.absoluteString,
+            BrowserURLMatcher.matches(currentURL, rules: rules, adultDomains: adultDomains)
+        else { return done("The browser changed before the blocked page could be redirected.") }
+
+        if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),
+            Self.focusAndSet(address, value: page.absoluteString)
+        {
+            let submitted = Self.submit(address, pid: pid)
+            return Outcome(
+                status: submitted ? "Redirected blocked page." : "Cannot open the local pause page.",
+                mayHaveRedirected: true)
+        }
+        // Without a usable address field, open the pause page in a new tab in front of the blocked page.
+        if let lastNewTab, lastNewTab.pid == pid, lastNewTab.url == currentURL,
+            Date().timeIntervalSince(lastNewTab.at) < 5
+        {
+            return Outcome(status: "Redirected blocked page.", mayHaveRedirected: true)
+        }
+        guard let applicationURL = browser.bundleURL else { return done("Cannot open the local pause page.") }
+        lastNewTab = (pid, currentURL, Date())
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        do {
+            _ = try await NSWorkspace.shared.open(
+                [page], withApplicationAt: applicationURL, configuration: configuration)
+            return Outcome(status: "Redirected blocked page.", mayHaveRedirected: true)
+        } catch {
+            return done("Cannot open the local pause page.")
+        }
+    }
+
+    /// Only the foreground tab is available through Accessibility. Other tabs keep handoff closed.
+    func migratePausePage(from oldPage: URL, to newPage: URL) async -> Bool {
+        guard AXIsProcessTrusted(),
+            let browser = NSWorkspace.shared.frontmostApplication,
+            let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
+        else { return false }
+        let pid = browser.processIdentifier
+        let application = AXUIElementCreateApplication(pid)
+        // A browser that stops responding must not block every other check.
+        AXUIElementSetMessagingTimeout(application, 1)
+        guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
+            Self.belongsToProcess(window, pid: pid),
+            let target = Self.scan(window: window, pid: pid), let address = target.address,
+            Self.url(from: Self.attribute(target.document, kAXURLAttribute)) == oldPage,
+            !Self.isBeingEdited(address, application: application),
+            let current = NSWorkspace.shared.frontmostApplication,
+            current.processIdentifier == pid,
+            let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
+            CFEqual(currentWindow, window),
+            let currentTarget = Self.scan(window: currentWindow, pid: pid),
+            CFEqual(currentTarget.document, target.document),
+            let currentAddress = currentTarget.address, CFEqual(currentAddress, address),
+            Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)) == oldPage,
+            !Self.isBeingEdited(currentAddress, application: application),
+            Self.focusAndSet(currentAddress, value: newPage.absoluteString)
+        else { return false }
+        guard Self.submit(currentAddress, pid: pid) else { return false }
+        // Sending a navigation event does not prove that the old tab loaded the new page.
+        // Keep checking the original document so a tab switch cannot confirm a different tab.
+        for _ in 0..<20 {
+            guard let active = NSWorkspace.shared.frontmostApplication,
+                active.processIdentifier == pid,
+                let focusedWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
+                CFEqual(focusedWindow, window)
+            else { return false }
+            if Self.url(from: Self.attribute(target.document, kAXURLAttribute)) == newPage {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+
+    private struct Target {
+        let document: AXUIElement
+        let address: AXUIElement?
+    }
+
+    private static func scan(window: AXUIElement, pid: pid_t) -> Target? {
+        var queue = [window]
+        var next = 0
+        var scanned = 0
+        var visited = Set<CFHashCode>()
+        var document: AXUIElement?
+        var address: AXUIElement?
+
+        while next < queue.count, scanned < scanLimit {
+            let element = queue[next]
+            next += 1
+            scanned += 1
+            let hash = CFHash(element)
+            guard visited.insert(hash).inserted, belongsToProcess(element, pid: pid) else { continue }
+
+            let role = string(attribute(element, kAXRoleAttribute))
+            if role == webAreaRole {
+                if document == nil, url(from: attribute(element, kAXURLAttribute)) != nil {
+                    document = element
+                }
+                // Page content is large and cannot contain the browser toolbar address field.
+                continue
+            }
+            if address == nil, role == kAXComboBoxRole || role == kAXTextFieldRole, isAddressField(element) {
+                address = element
+            }
+            if let document, let address { return Target(document: document, address: address) }
+
+            if let children = elements(attribute(element, kAXChildrenAttribute)) {
+                queue.append(contentsOf: children)
+            }
+        }
+        guard let document else { return nil }
+        return Target(document: document, address: address)
+    }
+
+    private static func isAddressField(_ element: AXUIElement) -> Bool {
+        let text = [
+            string(attribute(element, kAXIdentifierAttribute)),
+            string(attribute(element, kAXTitleAttribute)),
+            string(attribute(element, kAXDescriptionAttribute)),
+            string(attribute(element, kAXHelpAttribute)),
+        ]
+        .compactMap { $0 }
+        .joined(separator: " ")
+        .lowercased()
+        return ["address", "location", "urlbar", "url bar", "enter url", "search or enter", "smart search"].contains {
+            text.contains($0)
+        }
+    }
+
+    private static func isBeingEdited(
+        _ address: AXUIElement,
+        application: AXUIElement
+    ) -> Bool {
+        if (attribute(address, kAXFocusedAttribute) as? Bool) == true { return true }
+        guard let focused = element(attribute(application, kAXFocusedUIElementAttribute)) else {
+            return false
+        }
+        if CFEqual(focused, address) { return true }
+
+        // Some browsers report a text child of the address field as the focused element.
+        var queue = elements(attribute(address, kAXChildrenAttribute)) ?? []
+        var next = 0
+        var visited = Set<CFHashCode>()
+        while next < queue.count, visited.count < 16 {
+            let element = queue[next]
+            next += 1
+            guard visited.insert(CFHash(element)).inserted else { continue }
+            if CFEqual(element, focused) { return true }
+            if string(attribute(element, kAXRoleAttribute)) != webAreaRole,
+                let children = elements(attribute(element, kAXChildrenAttribute))
+            {
+                queue.append(contentsOf: children)
+            }
+        }
+        return false
+    }
+
+    private static func focusAndSet(_ element: AXUIElement, value: String) -> Bool {
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+            settable.boolValue,
+            AXUIElementSetAttributeValue(
+                element,
+                kAXFocusedAttribute as CFString,
+                kCFBooleanTrue
+            ) == .success,
+            AXUIElementSetAttributeValue(
+                element,
+                kAXValueAttribute as CFString,
+                value as CFString
+            ) == .success
+        else {
+            return false
+        }
+        return true
+    }
+
+    private static func submit(_ element: AXUIElement, pid: pid_t) -> Bool {
+        var rawActions: CFArray?
+        if AXUIElementCopyActionNames(element, &rawActions) == .success,
+            let actions = rawActions as? [String],
+            actions.contains(kAXConfirmAction)
+        {
+            return AXUIElementPerformAction(element, kAXConfirmAction as CFString) == .success
+        }
+
+        guard
+            let keyDown = CGEvent(
+                keyboardEventSource: nil,
+                virtualKey: returnKeyCode,
+                keyDown: true
+            ),
+            let keyUp = CGEvent(
+                keyboardEventSource: nil,
+                virtualKey: returnKeyCode,
+                keyDown: false
+            )
+        else {
+            return false
+        }
+        keyDown.flags = []
+        keyUp.flags = []
+        keyDown.postToPid(pid)
+        keyUp.postToPid(pid)
+        return true
+    }
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+            return nil
+        }
+        return value
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(value, to: AXUIElement.self)
+    }
+
+    private static func elements(_ value: CFTypeRef?) -> [AXUIElement]? {
+        guard let values = value as? [Any] else { return nil }
+        return values.compactMap { element($0 as CFTypeRef) }
+    }
+
+    private static func string(_ value: CFTypeRef?) -> String? {
+        if let value = value as? String { return value }
+        if let value = value as? URL { return value.absoluteString }
+        return nil
+    }
+
+    private static func url(from value: CFTypeRef?) -> URL? {
+        if let value = value as? URL { return value }
+        guard let value = value as? String else { return nil }
+        return URL(string: value)
+    }
+
+    private static func belongsToProcess(_ element: AXUIElement, pid: pid_t) -> Bool {
+        var owner = pid_t()
+        return AXUIElementGetPid(element, &owner) == .success && owner == pid
+    }
+}
+
+/// Wakes browser checks when the front app, window, tab title, or page load changes, instead of polling.
+/// It watches only the front browser, so other apps cause no work.
+@MainActor
+final class BrowserActivityMonitor {
+    private static let notifications = [
+        kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification,
+        "AXLoadComplete",
+    ]
+    private let isBrowser: (String) -> Bool
+    private let onChange: () -> Void
+    private var observer: AXObserver?
+    private var observedPID: pid_t?
+    private var tokens: [NSObjectProtocol] = []
+
+    init(isBrowser: @escaping (String) -> Bool, onChange: @escaping () -> Void) {
+        self.isBrowser = isBrowser
+        self.onChange = onChange
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification] {
+            tokens.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.frontmostChanged() }
+                })
+        }
+        frontmostChanged()
+    }
+
+    private func frontmostChanged() {
+        let front = NSWorkspace.shared.frontmostApplication
+        observe(front.flatMap { $0.bundleIdentifier.map(isBrowser) == true ? $0.processIdentifier : nil })
+        onChange()
+    }
+
+    private func observe(_ pid: pid_t?) {
+        guard pid != observedPID else { return }
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        observedPID = nil
+        guard let pid, AXIsProcessTrusted() else { return }
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, context in
+            guard let context else { return }
+            let monitor = Unmanaged<BrowserActivityMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { monitor.onChange() }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else { return }
+        let application = AXUIElementCreateApplication(pid)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for name in Self.notifications {
+            AXObserverAddNotification(created, application, name as CFString, context)
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+        observedPID = pid
+    }
+}

@@ -334,6 +334,40 @@ final class AppleLockdownEngine: @unchecked Sendable {
         }
     }
 
+    /// Adds protection on this Mac for a code that another device already set; it never removes protection.
+    func restore(_ request: AppleLockdownRestoreRequest) throws -> AppleLockdownSnapshot {
+        try withLock {
+            try requireNotFrozen()
+            guard state.phase == .inactive, try !credentialVault.containsAnyCredential() else {
+                throw AppleLockdownError.setupAlreadyPending
+            }
+            try request.validate()
+            var candidate = state
+            try candidate.restore(request.setup)
+            guard let credentialID = candidate.credentialID else { throw AppleLockdownError.stateUnavailable }
+            try credentialVault.save(passcode: request.passcode, credentialID: credentialID)
+            do {
+                guard try credentialVault.read(credentialID: credentialID) == request.passcode else {
+                    throw AppleLockdownError.credentialStoreFailed
+                }
+                try stateStore.save(candidate)
+            } catch {
+                // The synced backup still holds this code, so the unused local copy can go.
+                try? credentialVault.delete(credentialID: credentialID)
+                throw error
+            }
+            state = candidate
+            return state.snapshot()
+        }
+    }
+
+    func lastReleasedCode() throws -> String? {
+        try withLock {
+            guard state.phase == .inactive else { throw AppleLockdownError.protectionNotActive }
+            return try credentialVault.readLastReleased()
+        }
+    }
+
     func requireSafeMaintenance() throws {
         try withLock {
             guard !state.preventsMaintenance else {
@@ -444,6 +478,13 @@ final class AppleLockdownEngine: @unchecked Sendable {
     private func finishCredentialCleanupLocked() throws {
         guard let credentialID = state.credentialID else {
             throw AppleLockdownError.stateUnavailable
+        }
+        // Keep the removed code for any device that still shows the old passcode.
+        do {
+            try credentialVault.saveLastReleased(passcode: try credentialVault.read(credentialID: credentialID))
+        } catch {
+            // An interrupted cleanup can already have moved and removed the code.
+            guard try !credentialVault.containsAnyCredential() else { throw error }
         }
         try credentialVault.delete(credentialID: credentialID)
         var candidate = state

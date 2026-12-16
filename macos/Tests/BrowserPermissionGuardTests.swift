@@ -10,8 +10,9 @@ final class BrowserPermissionGuardTests: XCTestCase {
         let chrome = fixture.process
         let safari = browser(pid: 102, identifier: "com.apple.Safari")
         let firefox = browser(pid: 104, identifier: "org.mozilla.firefox")
+        let brave = browser(pid: 105, identifier: "com.brave.Browser")
         fixture.authenticator.running = [
-            chrome, safari, browser(pid: 103, identifier: "org.example.Other"), firefox,
+            chrome, safari, browser(pid: 103, identifier: "org.example.Other"), firefox, brave,
         ]
         let permission: (AuditedRunningProcess) async -> OSStatus = {
             $0 == safari ? noErr : OSStatus(errAEEventNotPermitted)
@@ -25,11 +26,10 @@ final class BrowserPermissionGuardTests: XCTestCase {
         fixture.time = 31
         let result = await fixture.guard.check(
             active: true, permission: permission, currentRules: { true }, otherWorkerAccess: { _ in false })
-        let identifiers: Set<String> = [chrome.signingIdentifier, firefox.signingIdentifier]
+        // Every browser shares the one Accessibility permission.
+        let identifiers: Set<String> = [BrowserProtection.accessEntry]
         XCTAssertEqual(result, identifiers)
-        XCTAssertEqual(fixture.authenticator.terminated, [chrome, firefox])
-        fixture.authenticator.running = [safari]
-        _ = await fixture.check(status: noErr)
+        XCTAssertEqual(fixture.authenticator.terminated, [chrome, firefox, brave])
         XCTAssertEqual(fixture.guard.blockedBrowsers, identifiers)
         fixture.authenticator.running = [chrome, firefox]
         _ = await fixture.check(status: noErr)
@@ -168,6 +168,9 @@ final class BrowserPermissionGuardTests: XCTestCase {
             signingIdentifier: "com.google.Chrome")
         var time: TimeInterval = 0
         lazy var `guard` = BrowserPermissionGuard(
+            browserIdentifiers: {
+                ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.brave.Browser"]
+            },
             processes: authenticator, userIdentifier: 501, now: { [unowned self] in time })
 
         init() { authenticator.running = [process] }

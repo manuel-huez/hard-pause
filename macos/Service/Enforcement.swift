@@ -26,6 +26,9 @@ protocol ProtectionEnforcing: AnyObject {
         state: ProtectedState,
         at date: Date
     ) -> EnforcementOutcome
+
+    /// Restores the hosts entries if someone changed the file.
+    func repairHosts(_ restrictions: EffectiveRestrictions) throws
 }
 
 protocol HostsRuleEnforcing: AnyObject {
@@ -77,9 +80,8 @@ final class CompositeProtectionEnforcer: ProtectionEnforcing {
         state: ProtectedState,
         at date: Date
     ) throws -> EnforcementOutcome {
-        let domains = restrictions.blockedDomains.filter { !DomainRule.isLiteralIPAddress($0) }
         let addresses = restrictions.blockedDomains.filter(DomainRule.isLiteralIPAddress)
-        try hosts.apply(domains: domains)
+        try repairHosts(restrictions)
         let pfIssues = try packetFilter.apply(
             addresses: addresses,
             blockIDs: restrictions.contributingBlockIDs
@@ -94,6 +96,10 @@ final class CompositeProtectionEnforcer: ProtectionEnforcing {
             issues: pfIssues + applicationOutcome.issues,
             closedApplications: applicationOutcome.closedApplications
         )
+    }
+
+    func repairHosts(_ restrictions: EffectiveRestrictions) throws {
+        try hosts.apply(domains: restrictions.blockedDomains.filter { !DomainRule.isLiteralIPAddress($0) })
     }
 
     func closeApplications(

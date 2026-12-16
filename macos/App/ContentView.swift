@@ -319,7 +319,7 @@ private struct HomePane: View {
                 }
                 .foregroundStyle(PauseTheme.muted)
                 .help(
-                    "Hard Pause stores plans on this Mac. Screen Time can sync its settings through your Apple Account. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Chrome and Safari RTA checks read rating tags only; Firefox cannot read RTA labels. Positive RTA detections are cached locally for 24 hours. Hard Pause does not upload browsing history."
+                    "Hard Pause stores plans on this Mac. Screen Time can sync its settings through your Apple Account. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history."
                 )
                 .padding(.top, 12)
             }
@@ -1268,15 +1268,8 @@ private struct BlockEditorView: View {
                             "Downloads The Block List Project’s adult website list daily. Checks domains and their subdomains on this Mac."
                         )
                         adultFilterDetail(
-                            "tag",
-                            "Checks RTA adult-content tags in Chrome and Safari. Requires Allow JavaScript from Apple Events."
-                        )
-                        adultFilterDetail(
-                            "lock",
-                            "Remembers detected pages on this Mac for 24 hours. No browsing history is uploaded.")
-                        adultFilterDetail(
                             "info.circle",
-                            "Firefox uses the list and saved results. No filter catches every adult site.")
+                            "No browsing history is uploaded. No filter catches every adult site.")
                     }
                     .padding(.top, 8)
                 }
@@ -2601,10 +2594,6 @@ private struct ProtectionSettingsPane: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            Text(
-                                "Chrome and Safari RTA checks need Allow JavaScript from Apple Events. Firefox cannot read RTA labels. Detected pages are cached on this device for 24 hours."
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
                             Button("Update website list") {
                                 Task { await model.refreshAdultDatabase() }
                             }

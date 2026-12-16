@@ -1,13 +1,14 @@
 import Darwin
 import Foundation
+import notify
 
 private func writeStandardError(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
 
 private func runRecoveryCleanup() throws {
+    // Keep saved Screen Time codes: the passcode can stay set with no Apple Account recovery.
     try OwnedRuleCleanup.run(hosts: HostsEnforcer(), packetFilter: PFEnforcer())
-    try SystemFileKeychainAppleLockdownVault().deleteAll()
 }
 
 private func liveUpdateToken(_ text: String) throws -> UUID {
@@ -215,7 +216,8 @@ do {
         let engine = try ProtectedServiceEngine(
             stateStore: store,
             enforcer: makeEnforcer(enrolledUID: enrollment.enrolledUID, standby: false),
-            preloadedState: preloadedState
+            preloadedState: preloadedState,
+            rulesChanged: { notify_post(ProtectedServiceContract.rulesChangedNotification) }
         )
         let appleLockdown = try AppleLockdownEngine(
             stateStore: appleStore,
@@ -252,10 +254,12 @@ do {
         )
         updateListener.delegate = updateDelegate
         engine.start()
+        let hostsWatcher = HostsFileWatcher(path: "/etc/hosts") { engine.repairHosts() }
+        hostsWatcher.start()
         appleLockdown.start()
         listener.activate()
         updateListener.activate()
-        withExtendedLifetime(writerFence) { dispatchMain() }
+        withExtendedLifetime((writerFence, hostsWatcher)) { dispatchMain() }
     }
 } catch {
     writeStandardError(error.localizedDescription)

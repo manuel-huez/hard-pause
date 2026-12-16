@@ -13,7 +13,7 @@ enum BrowserURLMatcher {
     }
 
     static func matches(
-        _ url: URL, rules: [ProtectedRules], adultDomains: AdultDomainDatabase? = nil, hasAdultRating: Bool = false
+        _ url: URL, rules: [ProtectedRules], adultDomains: AdultDomainDatabase? = nil
     ) -> Bool {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
             let host = url.host,
@@ -34,7 +34,7 @@ enum BrowserURLMatcher {
             }) {
                 return false
             }
-            return (rule.blocksAdultWebsites && (hasAdultRating || adultDomains?.contains(normalizedHost) == true))
+            return (rule.blocksAdultWebsites && adultDomains?.contains(normalizedHost) == true)
                 || rule.allBlockedDomains.contains(where: {
                     DomainRule.browserHost($0) == DomainRule.browserHost(normalizedHost)
                 })

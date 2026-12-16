@@ -16,6 +16,8 @@ final class POSIXManagedTextFile: ManagedTextFile {
     }
 
     func read() throws -> String {
+        // A deleted hosts file is rebuilt with the owned section.
+        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         if let size = attributes[.size] as? NSNumber, size.intValue > maximumBytes {
             throw ServiceRuntimeError.enforcementFailed("\(url.path) is too large")
@@ -64,11 +66,79 @@ final class POSIXManagedTextFile: ManagedTextFile {
     }
 }
 
+/// Calls `onChange` when the hosts file changes, so repairs need no polling. It also watches the
+/// folder, because many editors save by replacing the file, which ends a watch on the old file.
+/// A folder watch sees only that folder's own entries, not subfolders. Repairs run at most once
+/// per second, so a burst of changes costs one read of a small file.
+final class HostsFileWatcher {
+    private let path: String
+    private let onChange: () -> Void
+    private let queue = DispatchQueue(label: "org.hardpause.service.hosts-watch")
+    private var fileSource: DispatchSourceFileSystemObject?
+    private var folderSource: DispatchSourceFileSystemObject?
+    private var repairPending = false
+
+    init(path: String, onChange: @escaping () -> Void) {
+        self.path = path
+        self.onChange = onChange
+    }
+
+    deinit {
+        fileSource?.cancel()
+        folderSource?.cancel()
+    }
+
+    func start() {
+        queue.async { [self] in
+            folderSource = watch((path as NSString).deletingLastPathComponent, events: .write) { [weak self] _ in
+                self?.watchFile()
+                self?.scheduleRepair()
+            }
+            watchFile()
+            // Repair once after the watch starts, so an edit made while the service was down
+            // or starting is never missed.
+            onChange()
+        }
+    }
+
+    private func scheduleRepair() {
+        guard !repairPending else { return }
+        repairPending = true
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.repairPending = false
+            self?.onChange()
+        }
+    }
+
+    private func watchFile() {
+        fileSource?.cancel()
+        fileSource = watch(path, events: [.write, .extend, .delete, .rename, .attrib]) { [weak self] events in
+            if !events.isDisjoint(with: [.delete, .rename]) { self?.watchFile() }
+            self?.scheduleRepair()
+        }
+    }
+
+    private func watch(
+        _ path: String, events: DispatchSource.FileSystemEvent,
+        handler: @escaping (DispatchSource.FileSystemEvent) -> Void
+    ) -> DispatchSourceFileSystemObject? {
+        let descriptor = Darwin.open(path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: events, queue: queue)
+        source.setEventHandler { [unowned source] in handler(source.data) }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        source.resume()
+        return source
+    }
+}
+
 final class HostsEnforcer: HostsRuleEnforcing {
     static let beginMarker = "# BEGIN HARD PAUSE — exact domains managed by org.hardpause.service"
     static let endMarker = "# END HARD PAUSE"
     static let standbyBeginMarker = "# BEGIN HARD PAUSE STANDBY — org.hardpause.service.standby"
     static let standbyEndMarker = "# END HARD PAUSE STANDBY"
+    static let disabledPrefix = "# HARD PAUSE DISABLED: "
 
     private let file: ManagedTextFile
     private let beginMarker: String
@@ -93,35 +163,35 @@ final class HostsEnforcer: HostsRuleEnforcing {
         }
         try withFileLock {
             let original = try file.read()
-            let next = try replacingOwnedSection(in: original, domains: normalized)
+            let next = replacingOwnedSection(in: original, domains: normalized)
             if next != original { try file.write(next) }
         }
     }
 
-    func replacingOwnedSection(in original: String, domains: [String]) throws -> String {
+    /// Rebuilds the owned section from `domains`. Unmanaged lines keep every byte, except that a line
+    /// that sends a selected domain to another address is commented out until that domain is free again.
+    /// A broken section is rebuilt, so an edited or partly deleted section cannot turn rules off.
+    private func replacingOwnedSection(in original: String, domains: [String]) -> String {
         let lines = lineRecords(in: original)
-        let starts = lines.filter { $0.contents == beginMarker }
-        let ends = lines.filter { $0.contents == endMarker }
-        guard starts.count <= 1, ends.count <= 1, starts.count == ends.count else {
-            throw ServiceRuntimeError.enforcementFailed("the Hard Pause hosts section is malformed")
-        }
-        let unmanaged: String
-        if let start = starts.first, let end = ends.first {
-            guard start.fullRange.lowerBound < end.fullRange.lowerBound else {
-                throw ServiceRuntimeError.enforcementFailed("the Hard Pause hosts section is malformed")
-            }
-            unmanaged =
-                String(original[..<start.fullRange.lowerBound])
-                + String(original[end.fullRange.upperBound...])
-        } else {
-            unmanaged = original
-        }
+        let selected = Set(domains)
+        let starts = lines.indices.filter { lines[$0].contents == beginMarker }
+        let ends = lines.indices.filter { lines[$0].contents == endMarker }
+        let owned: ClosedRange<Int>? =
+            starts.count == 1 && ends.count == 1 && starts[0] < ends[0] ? starts[0]...ends[0] : nil
 
-        let conflicts = conflictingDomains(in: unmanaged, selectedDomains: Set(domains))
-        guard conflicts.isEmpty else {
-            throw ServiceRuntimeError.enforcementFailed(
-                "existing hosts entries conflict with: \(conflicts.sorted().joined(separator: ", "))"
-            )
+        var unmanaged = ""
+        for (index, line) in lines.enumerated() {
+            if let owned, owned.contains(index) { continue }
+            if owned == nil, isOwnedLine(line.contents, selected: selected) { continue }
+            let text = String(original[line.fullRange])
+            if line.contents.hasPrefix(Self.disabledPrefix) {
+                let restored = String(text.dropFirst(Self.disabledPrefix.count))
+                unmanaged += conflictingDomains(in: restored, selectedDomains: selected).isEmpty ? restored : text
+            } else if conflictingDomains(in: line.contents, selectedDomains: selected).isEmpty {
+                unmanaged += text
+            } else {
+                unmanaged += Self.disabledPrefix + text
+            }
         }
         guard !domains.isEmpty else { return unmanaged }
 
@@ -135,6 +205,13 @@ final class HostsEnforcer: HostsRuleEnforcing {
         }
         result += endMarker + newline
         return result
+    }
+
+    /// Lines from a broken owned section: its markers and the entries that the new section adds again.
+    private func isOwnedLine(_ line: String, selected: Set<String>) -> Bool {
+        if line == beginMarker || line == endMarker { return true }
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        return fields.count == 2 && ["0.0.0.0", "::"].contains(fields[0]) && selected.contains(String(fields[1]))
     }
 
     private func withFileLock<T>(_ operation: () throws -> T) throws -> T {

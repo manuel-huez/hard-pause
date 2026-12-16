@@ -5,8 +5,10 @@ protocol AppleLockdownCredentialVault: AnyObject {
     func save(passcode: String, credentialID: UUID) throws
     func read(credentialID: UUID) throws -> String
     func delete(credentialID: UUID) throws
-    func deleteAll() throws
     func containsAnyCredential() throws -> Bool
+    /// Replaces the code kept after the last full unlock. It is never removed, only replaced.
+    func saveLastReleased(passcode: String) throws
+    func readLastReleased() throws -> String?
 }
 
 protocol AppleLockdownPasscodeGenerating: AnyObject {
@@ -31,6 +33,7 @@ final class SecureAppleLockdownPasscodeGenerator: AppleLockdownPasscodeGeneratin
 
 final class SystemFileKeychainAppleLockdownVault: AppleLockdownCredentialVault {
     private static let service = "org.hardpause.apple-lockdown"
+    private static let lastReleasedService = "org.hardpause.apple-lockdown.last-released"
 
     func save(passcode: String, credentialID: UUID) throws {
         try validate(passcode)
@@ -73,19 +76,6 @@ final class SystemFileKeychainAppleLockdownVault: AppleLockdownCredentialVault {
         }
     }
 
-    func deleteAll() throws {
-        let keychain = try systemKeychain()
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecMatchSearchList as String: [keychain],
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw AppleLockdownError.credentialStoreFailed
-        }
-    }
-
     func containsAnyCredential() throws -> Bool {
         let keychain = try systemKeychain()
         let query: [String: Any] = [
@@ -103,6 +93,50 @@ final class SystemFileKeychainAppleLockdownVault: AppleLockdownCredentialVault {
             throw AppleLockdownError.credentialStoreFailed
         }
         return true
+    }
+
+    func saveLastReleased(passcode: String) throws {
+        try validate(passcode)
+        let keychain = try systemKeychain()
+        var match = lastReleasedQuery()
+        match[kSecMatchSearchList as String] = [keychain]
+        let update = [kSecValueData as String: Data(passcode.utf8)]
+        var status = SecItemUpdate(match as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var query = lastReleasedQuery()
+            query[kSecUseKeychain as String] = keychain
+            query[kSecValueData as String] = Data(passcode.utf8)
+            query[kSecAttrLabel as String] = "Hard Pause last Screen Time code"
+            status = SecItemAdd(query as CFDictionary, nil)
+        }
+        guard status == errSecSuccess, try readLastReleased() == passcode else {
+            throw AppleLockdownError.credentialStoreFailed
+        }
+    }
+
+    func readLastReleased() throws -> String? {
+        let keychain = try systemKeychain()
+        var query = lastReleasedQuery()
+        query[kSecMatchSearchList as String] = [keychain]
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        query[kSecUseAuthenticationContext as String] = noninteractiveKeychainContext()
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+            let passcode = String(data: data, encoding: .utf8)
+        else { throw AppleLockdownError.credentialUnavailable }
+        try validate(passcode)
+        return passcode
+    }
+
+    private func lastReleasedQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.lastReleasedService,
+            kSecAttrAccount as String: "last",
+        ]
     }
 
     private func baseQuery(credentialID: UUID) -> [String: Any] {

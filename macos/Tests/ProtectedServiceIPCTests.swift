@@ -138,6 +138,7 @@ final class ProtectedServiceIPCTests: XCTestCase {
         XCTAssertTrue(ProtectedServiceContract.supportsSafeUpdate(from: "12"))
         XCTAssertTrue(ProtectedServiceContract.supportsSafeUpdate(from: "13"))
         XCTAssertTrue(ProtectedServiceContract.supportsSafeUpdate(from: "14"))
+        XCTAssertTrue(ProtectedServiceContract.supportsSafeUpdate(from: "15"))
         XCTAssertTrue(
             ProtectedServiceContract.supportsSafeUpdate(
                 from: ProtectedServiceContract.serviceVersion

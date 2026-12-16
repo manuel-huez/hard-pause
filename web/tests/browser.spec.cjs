@@ -1,5 +1,3 @@
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 const { test, expect } = require('@playwright/test');
 
 const repositoryURL = 'https://github.com/manuel-huez/hard-pause';
@@ -247,26 +245,4 @@ test('native greeting API faces forward, nods, and returns to the latest target'
   await expect(page.locator('.low-light-character')).toHaveAttribute('transform', 'translate(0 0)');
   expect(await body.getAttribute('d')).toBe(initialBody);
   expect(await mouth.getAttribute('d')).not.toBe(initialMouth);
-});
-
-test('RTA check reads only an exact rating tag in the page head', async ({ page }) => {
-  const source = readFileSync(join(__dirname, '../../macos/Core/AdultWebsiteRules.swift'), 'utf8');
-  const script = source.match(/static let script = """([\s\S]*?)"""/)[1];
-  await page.setContent(
-    '<head><meta NAME="RaTiNg" content=" rta-5042-1996-1400-1577-rta "></head><body></body>',
-  );
-  expect(await page.evaluate(script)).toBe(true);
-  await page.setContent(
-    '<head><meta http-equiv="Rating" content="RTA-5042-1996-1400-1577-RTA"></head>',
-  );
-  expect(await page.evaluate(script)).toBe(true);
-  for (const markup of [
-    '<head></head><body>RTA-5042-1996-1400-1577-RTA</body>',
-    '<head><!-- <meta name="rating" content="RTA-5042-1996-1400-1577-RTA"> --></head>',
-    '<head><meta name="description" content="RTA-5042-1996-1400-1577-RTA"></head>',
-    '<head><meta name="rating" content="NOT-RTA-5042-1996-1400-1577-RTA"></head>',
-  ]) {
-    await page.setContent(markup);
-    expect(await page.evaluate(script)).toBe(false);
-  }
 });

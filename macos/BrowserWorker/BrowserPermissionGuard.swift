@@ -11,9 +11,7 @@ final class BrowserPermissionGuard {
         let interval: TimeInterval
     }
 
-    private static let browserIdentifiers: Set<String> = [
-        "com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox",
-    ]
+    private let browserIdentifiers: () -> Set<String>
     private let processes: RunningProcessAuthenticating
     private let userIdentifier: uid_t
     private let now: () -> TimeInterval
@@ -22,11 +20,14 @@ final class BrowserPermissionGuard {
     private var revision = 0
     private(set) var blockedBrowsers: Set<String> = []
 
+    /// `browserIdentifiers` lists every installed browser. A browser without access closes while rules apply.
     init(
+        browserIdentifiers: @escaping () -> Set<String>,
         processes: RunningProcessAuthenticating = SystemRunningProcessAuthenticator(),
         userIdentifier: uid_t = geteuid(),
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.browserIdentifiers = browserIdentifiers
         self.processes = processes
         self.userIdentifier = userIdentifier
         self.now = now
@@ -48,18 +49,20 @@ final class BrowserPermissionGuard {
         isChecking = true
         defer { isChecking = false }
         let checkRevision = revision
+        let browsers = browserIdentifiers()
         let running = processes.runningProcesses(
             effectiveUserIdentifier: userIdentifier,
-            matchingSigningIdentifiers: Self.browserIdentifiers
+            matchingSigningIdentifiers: browsers
         ).filter {
             $0.effectiveUserIdentifier == userIdentifier
-                && Self.browserIdentifiers.contains($0.signingIdentifier)
+                && browsers.contains($0.signingIdentifier)
         }
         let runningIDs = Set(running.map(\.processIdentifier))
         denials = denials.filter { runningIDs.contains($0.key) }
         var closed: Set<String> = []
 
         for process in running {
+            let access = BrowserProtection.accessEntry
             let previous = denials[process.processIdentifier]
             let checkStartedAt = now()
             if let previous, previous.process == process,
@@ -75,7 +78,7 @@ final class BrowserPermissionGuard {
             }
             guard Self.isDenied(status) else {
                 denials.removeValue(forKey: process.processIdentifier)
-                if status == noErr { blockedBrowsers.remove(process.signingIdentifier) }
+                if status == noErr { blockedBrowsers.remove(access) }
                 continue
             }
             let observedAt = now()
@@ -95,21 +98,21 @@ final class BrowserPermissionGuard {
             }
             // Consume the streak before waits; a failed preflight restarts the wait.
             denials.removeValue(forKey: process.processIdentifier)
-            guard await otherWorkerAccess(process.signingIdentifier) == false,
+            guard await otherWorkerAccess(access) == false,
                 revision == checkRevision, !Task.isCancelled,
                 await currentRules() == true,
                 revision == checkRevision, !Task.isCancelled
             else { continue }
             let finalStatus = await permission(process)
             guard revision == checkRevision, !Task.isCancelled else { return closed }
-            if finalStatus == noErr { blockedBrowsers.remove(process.signingIdentifier) }
+            if finalStatus == noErr { blockedBrowsers.remove(access) }
             let finalObservedAt = now()
             guard Self.isDenied(finalStatus), finalObservedAt >= observedAt, finalObservedAt - observedAt <= 5,
                 processes.refresh(process) == process,
                 processes.terminate(process)
             else { continue }
-            blockedBrowsers.insert(process.signingIdentifier)
-            closed.insert(process.signingIdentifier)
+            blockedBrowsers.insert(access)
+            closed.insert(access)
         }
         return closed
     }

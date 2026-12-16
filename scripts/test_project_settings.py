@@ -78,10 +78,7 @@ class ProjectSettingsTests(unittest.TestCase):
             checks.validate_deployment(objects, "macos", "26.0")
 
     def test_macos_entitlements_require_unsandboxed_browser_capabilities(self):
-        settings = {
-            "com.apple.security.automation.apple-events": True,
-            "com.apple.security.network.client": True,
-        }
+        settings = {"com.apple.security.network.client": True}
         checks.validate_macos_entitlements(settings)
 
         sandboxed = dict(settings)
@@ -89,10 +86,7 @@ class ProjectSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checks.validate_macos_entitlements(sandboxed)
 
-        for required_key in (
-            "com.apple.security.automation.apple-events",
-            "com.apple.security.network.client",
-        ):
+        for required_key in ("com.apple.security.network.client",):
             with self.subTest(required_key=required_key):
                 missing = dict(settings)
                 del missing[required_key]

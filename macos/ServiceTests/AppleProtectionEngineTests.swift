@@ -699,12 +699,77 @@ final class AppleProtectionEngineTests: XCTestCase {
         XCTAssertEqual(release.passcode, "4820")
         XCTAssertEqual(release.snapshot.phase, .releaseInProgress)
         XCTAssertFalse(vault.values.isEmpty)
+        XCTAssertThrowsError(try engine.lastReleasedCode())
 
         let completed = try engine.completeRelease(
             AppleLockdownOperationRequest(operationID: release.operationID)
         )
         XCTAssertEqual(completed.phase, .inactive)
         XCTAssertTrue(vault.values.isEmpty)
+        XCTAssertEqual(try engine.lastReleasedCode(), "4820")
+    }
+
+    func testInterruptedReleaseCleanupFinishesAfterTheCodeMovedToLastCode() throws {
+        let store = FakeAppleLockdownStateStore()
+        let vault = FakeAppleLockdownVault()
+        let clock = FakeServiceClock(serviceTestReading(0))
+        let engine = try configuredEngine(store: store, vault: vault, clock: clock)
+        _ = try engine.requestEnd()
+        clock.reading = serviceTestReading(60)
+        let release = try engine.beginRelease(normalProtectionIsInactiveAndHealthy: true)
+        store.failNextInactiveSave = true
+
+        XCTAssertThrowsError(
+            try engine.completeRelease(AppleLockdownOperationRequest(operationID: release.operationID)))
+        XCTAssertTrue(vault.values.isEmpty)
+        XCTAssertEqual(store.persisted.phase, .completingRelease)
+
+        XCTAssertEqual(try engine.status().phase, .inactive)
+        XCTAssertEqual(try engine.lastReleasedCode(), "4820")
+    }
+
+    func testRestoreAddsProtectionWithSavedWaitAndNeverReplacesActiveCode() throws {
+        let store = FakeAppleLockdownStateStore()
+        let vault = FakeAppleLockdownVault()
+        let clock = FakeServiceClock(serviceTestReading(0))
+        let engine = try AppleLockdownEngine(stateStore: store, credentialVault: vault, clock: clock)
+        let day = AppleLockdownRestoreRequest.minimumWait
+        let short = AppleLockdownRestoreRequest(passcode: "1357", setup: setupRequest(delay: day - 1))
+        XCTAssertThrowsError(try engine.restore(short))
+        XCTAssertTrue(vault.values.isEmpty)
+        let request = AppleLockdownRestoreRequest(passcode: "1357", setup: setupRequest(delay: day))
+
+        XCTAssertEqual(try engine.restore(request).phase, .active)
+        XCTAssertEqual(Array(vault.values.values), ["1357"])
+        XCTAssertEqual(store.persisted.phase, .active)
+        XCTAssertThrowsError(try engine.restore(request)) {
+            XCTAssertEqual($0 as? AppleLockdownError, .setupAlreadyPending)
+        }
+        XCTAssertThrowsError(try engine.lastReleasedCode())
+
+        _ = try engine.requestEnd()
+        clock.reading = serviceTestReading(day - 1)
+        XCTAssertThrowsError(try engine.beginRelease(normalProtectionIsInactiveAndHealthy: true)) {
+            XCTAssertEqual($0 as? AppleLockdownError, .releaseNotReady)
+        }
+        clock.reading = serviceTestReading(day)
+        let release = try engine.beginRelease(normalProtectionIsInactiveAndHealthy: true)
+        XCTAssertEqual(release.passcode, "1357")
+    }
+
+    func testRestoreWithoutDurableStateKeepsNoLocalCode() throws {
+        let store = FakeAppleLockdownStateStore()
+        let vault = FakeAppleLockdownVault()
+        let engine = try AppleLockdownEngine(stateStore: store, credentialVault: vault)
+        let request = AppleLockdownRestoreRequest(
+            passcode: "1357", setup: setupRequest(delay: AppleLockdownRestoreRequest.minimumWait))
+        store.saveFailures = 1
+        XCTAssertThrowsError(try engine.restore(request))
+        XCTAssertTrue(vault.values.isEmpty)
+        vault.readOverride = "2468"
+        XCTAssertThrowsError(try engine.restore(request))
+        XCTAssertTrue(vault.values.isEmpty)
+        XCTAssertEqual(try engine.status().phase, .inactive)
     }
 
     func testBlockLinkedCodeWaitsForFirstPlanThenReleasesAfterLastPlan() throws {
@@ -1059,9 +1124,9 @@ final class AppleProtectionEngineTests: XCTestCase {
         return engine
     }
 
-    private func setupRequest() -> AppleLockdownSetupRequest {
+    private func setupRequest(delay: TimeInterval = 60) -> AppleLockdownSetupRequest {
         AppleLockdownSetupRequest(
-            fullUnlockDelay: 60,
+            fullUnlockDelay: delay,
             enablesAdultFilter: true,
             filterWasAlreadyEnabled: false,
             shareAcrossDevicesVerified: nil

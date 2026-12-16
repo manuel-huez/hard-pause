@@ -74,6 +74,35 @@ struct AppleLockdownSetupRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Recreates protection from a synced code after this Mac lost its own copy.
+struct AppleLockdownRestoreRequest: Codable, Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible
+{
+    /// A restore must never release the synced code sooner than this, whatever the backup says.
+    static let minimumWait: TimeInterval = 24 * 60 * 60
+
+    let passcode: String
+    let setup: AppleLockdownSetupRequest
+
+    func validate() throws {
+        try setup.validate()
+        guard setup.fullUnlockDelay >= Self.minimumWait else {
+            throw AppleLockdownError.invalidRequest("A restored Screen Time code needs a wait of at least one day.")
+        }
+    }
+
+    var description: String { "AppleLockdownRestoreRequest(passcode: <redacted>)" }
+    var debugDescription: String { description }
+}
+
+/// The code that Hard Pause removed at the last full unlock, for devices that kept it.
+struct AppleLockdownLastCode: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    let passcode: String
+
+    var description: String { "AppleLockdownLastCode(passcode: <redacted>)" }
+    var debugDescription: String { description }
+}
+
 struct AppleLockdownOperationRequest: Codable, Equatable, Sendable {
     let operationID: UUID
     var verifiedAppRating: AppleAppAgeRating? = nil
@@ -118,6 +147,7 @@ struct AppleLockdownServiceReply: Codable, Equatable, Sendable {
     let snapshot: AppleLockdownSnapshot?
     let credential: AppleLockdownCredentialOperation?
     let error: ProtectedServiceErrorPayload?
+    var lastCode: AppleLockdownLastCode? = nil
 
     static func success(_ snapshot: AppleLockdownSnapshot) -> AppleLockdownServiceReply {
         AppleLockdownServiceReply(snapshot: snapshot, credential: nil, error: nil)
