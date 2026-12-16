@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import notify
 
 @MainActor
 private final class BrowserWorkerRuntime {
@@ -8,7 +9,7 @@ private final class BrowserWorkerRuntime {
     private lazy var permissionGuard = BrowserPermissionGuard { [protection] in protection.browserIdentifiers() }
     private let menu = AppStatusMenu()
     private let machServiceName: String
-    /// Browser events wake checks. This slow check only covers missed events and rule changes.
+    /// Browser events and service rule changes wake checks. This slow check only covers missed events.
     private static let safetyInterval: TimeInterval = 30
 
     init(machServiceName: String) { self.machServiceName = machServiceName }
@@ -22,6 +23,12 @@ private final class BrowserWorkerRuntime {
     private var tabsChangedDuringCheck = false
 
     func run() async {
+        // The service signals when a block starts, ends, or changes, so an open page is checked at once.
+        var rulesToken: Int32 = 0
+        notify_register_dispatch(ProtectedServiceContract.rulesChangedNotification, &rulesToken, .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.scheduleCheck() }
+        }
+        defer { notify_cancel(rulesToken) }
         monitor = BrowserActivityMonitor(
             isBrowser: { [protection] in protection.browserIdentifiers().contains($0) },
             onChange: { [weak self] in self?.scheduleCheck() })

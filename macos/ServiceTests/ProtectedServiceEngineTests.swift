@@ -2,6 +2,22 @@ import Foundation
 import XCTest
 
 final class ProtectedServiceEngineTests: XCTestCase {
+    func testRuleChangesSignalTheBrowserWorkerButCheckpointsDoNot() throws {
+        let clock = FakeServiceClock(serviceTestReading(0))
+        var signals = 0
+        let engine = try ProtectedServiceEngine(
+            stateStore: FakeProtectedStateStore(), enforcer: FakeProtectionEnforcer(), clock: clock,
+            rulesChanged: { signals += 1 })
+        let block = try XCTUnwrap(engine.create(ProtectedCreateRequest(draft: serviceTestDraft())).blocks.first)
+        XCTAssertEqual(signals, 1)
+        _ = try engine.activate(ProtectedRevisionRequest(id: block.id, expectedRevision: block.revision))
+        XCTAssertEqual(signals, 2)
+
+        clock.reading = serviceTestReading(31)
+        engine.tickForTesting()
+        XCTAssertEqual(signals, 2)
+    }
+
     func testUpdateGateSurvivesRestartAndBlocksActivationUntilOwnerCancels() throws {
         let store = FakeProtectedStateStore()
         let enforcer = FakeProtectionEnforcer()

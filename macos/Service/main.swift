@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import notify
 
 private func writeStandardError(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -215,7 +216,8 @@ do {
         let engine = try ProtectedServiceEngine(
             stateStore: store,
             enforcer: makeEnforcer(enrolledUID: enrollment.enrolledUID, standby: false),
-            preloadedState: preloadedState
+            preloadedState: preloadedState,
+            rulesChanged: { notify_post(ProtectedServiceContract.rulesChangedNotification) }
         )
         let appleLockdown = try AppleLockdownEngine(
             stateStore: appleStore,

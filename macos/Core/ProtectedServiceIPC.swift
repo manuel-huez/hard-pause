@@ -8,6 +8,8 @@ enum ProtectedServiceContract {
     static let safeUpdateSourceVersions: Set<String> = [
         "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
     ]
+    /// A Darwin notification with no data. It only tells the browser worker to check now.
+    static let rulesChangedNotification = "org.hardpause.service.rules-changed"
     static let standbyMachServiceName = "org.hardpause.service.standby"
     static let updateMachServiceName = "org.hardpause.service.updates"
     static let maximumPayloadBytes = 1_048_576

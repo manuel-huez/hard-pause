@@ -9,6 +9,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     private let stateStore: ProtectedStateStoring
     private let enforcer: ProtectionEnforcing
     private let clock: ServiceClock
+    private let rulesChanged: () -> Void
     private let lock = NSLock()
     private let timerQueue = DispatchQueue(label: "org.hardpause.service.timer", qos: .utility)
     private var timer: DispatchSourceTimer?
@@ -36,11 +37,13 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         stateStore: ProtectedStateStoring,
         enforcer: ProtectionEnforcing,
         clock: ServiceClock = SystemServiceClock(),
-        preloadedState: ProtectedState? = nil
+        preloadedState: ProtectedState? = nil,
+        rulesChanged: @escaping () -> Void = {}
     ) throws {
         self.stateStore = stateStore
         self.enforcer = enforcer
         self.clock = clock
+        self.rulesChanged = rulesChanged
         state = try preloadedState ?? stateStore.load()
         readOnlyUntilFinalize = preloadedState != nil
         let reading = clock.read()
@@ -487,7 +490,12 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             throw error
         }
 
+        // A block that starts, ends, or changes moves browser rules, even when hosts entries stay the same.
+        let browserRulesChanged =
+            phaseKinds(in: state) != phaseKinds(in: candidate)
+            || state.blocks.map(\.draft) != candidate.blocks.map(\.draft)
         state = candidate
+        if browserRulesChanged { rulesChanged() }
         pendingCommitCandidate = nil
         pendingSafetyProjection = nil
         lastCheckpointContinuous = reading.continuousTime
