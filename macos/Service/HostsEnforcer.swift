@@ -83,6 +83,11 @@ final class HostsFileWatcher {
         self.onChange = onChange
     }
 
+    deinit {
+        fileSource?.cancel()
+        folderSource?.cancel()
+    }
+
     func start() {
         queue.async { [self] in
             folderSource = watch((path as NSString).deletingLastPathComponent, events: .write) { [weak self] _ in

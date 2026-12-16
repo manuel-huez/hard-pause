@@ -105,6 +105,10 @@ private final class BrowserWorkerRuntime {
             (live != nil || standby != nil || cachedActive)
             && lastSuccessfulCheck.map { Date().timeIntervalSince($0) < Self.safetyInterval + 15 } == true
         let browsers = await protection.readiness()
+        let browserIDs = protection.browserIdentifiers()
+        let browserRunning = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier.map(browserIDs.contains) == true
+        }
         return BrowserWorkerReadiness(
             observedAt: Date(),
             serviceReady: serviceReady,
@@ -118,7 +122,7 @@ private final class BrowserWorkerRuntime {
                 BrowserWorkerAccess(
                     identifier: browser.id,
                     installed: browser.isInstalled,
-                    running: !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty,
+                    running: browserRunning,
                     permission: Self.permissionName(browser.permission))
             },
             browserStatuses: protection.statuses,
@@ -209,6 +213,10 @@ private final class BrowserWorkerRuntime {
         guard await protection.migrateLocalPauseTabs(to: newPage) else { return false }
         // The replacement already checks tabs. Resume if its installer cannot retire this worker.
         drainingUntil = Date().addingTimeInterval(15)
+        Task { [self] in
+            try? await Task.sleep(for: .seconds(16))
+            await checkTabs()
+        }
         return true
     }
 

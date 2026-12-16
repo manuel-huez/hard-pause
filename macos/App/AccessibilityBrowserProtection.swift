@@ -20,13 +20,22 @@ final class AccessibilityBrowserProtection {
         let mayHaveRedirected: Bool
     }
 
-    /// Every installed app that can open web links, except Hard Pause.
+    /// Covered even if Launch Services no longer lists them as able to open web links.
+    private static let knownBrowsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
+        "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+        "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly", "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
+    ]
+
+    /// Every installed app that can open web links, and every known browser, except Hard Pause.
     func browserIdentifiers() -> Set<String> {
         if let discoveredAt, Date().timeIntervalSince(discoveredAt) < Self.discoveryInterval { return discovered }
         guard let probe = URL(string: "https://example.com") else { return discovered }
-        discovered = Set(
-            NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { Bundle(url: $0)?.bundleIdentifier }
-        ).filter { !$0.hasPrefix("org.hardpause.") }
+        let linkHandlers = NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap {
+            Bundle(url: $0)?.bundleIdentifier
+        }
+        discovered = Set(linkHandlers).union(Self.knownBrowsers).filter { !$0.hasPrefix("org.hardpause.") }
         discoveredAt = Date()
         return discovered
     }
@@ -59,6 +68,8 @@ final class AccessibilityBrowserProtection {
 
         let pid = browser.processIdentifier
         let application = AXUIElementCreateApplication(pid)
+        // A browser that stops responding must not block every other check.
+        AXUIElementSetMessagingTimeout(application, 1)
         // Chromium and Electron build their page tree only after a client asks for it.
         AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
@@ -123,6 +134,8 @@ final class AccessibilityBrowserProtection {
         else { return false }
         let pid = browser.processIdentifier
         let application = AXUIElementCreateApplication(pid)
+        // A browser that stops responding must not block every other check.
+        AXUIElementSetMessagingTimeout(application, 1)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             Self.belongsToProcess(window, pid: pid),
             let target = Self.scan(window: window, pid: pid), let address = target.address,

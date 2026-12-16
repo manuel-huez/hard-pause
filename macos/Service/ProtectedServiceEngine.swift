@@ -580,21 +580,17 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     func repairHosts() {
         withLock {
             guard state.liveUpdateGate == nil && !readOnlyUntilFinalize else { return }
-            repairHostsLocked()
-        }
-    }
-
-    private func repairHostsLocked() {
-        let projection = currentSafetyProjection()
-        do {
-            try enforcer.repairHosts(projection.restrictions)
-        } catch {
-            recordRuntimeIssue(
-                code: "enforcement_apply_failed",
-                message: error.localizedDescription,
-                blockIDs: projection.restrictions.contributingBlockIDs
-            )
-            needsEnforcementRetry = true
+            let projection = currentSafetyProjection()
+            do {
+                try enforcer.repairHosts(projection.restrictions)
+            } catch {
+                recordRuntimeIssue(
+                    code: "enforcement_apply_failed",
+                    message: error.localizedDescription,
+                    blockIDs: projection.restrictions.contributingBlockIDs
+                )
+                needsEnforcementRetry = true
+            }
         }
     }
 

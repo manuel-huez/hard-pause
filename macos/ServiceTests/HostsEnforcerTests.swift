@@ -88,7 +88,12 @@ final class HostsEnforcerTests: XCTestCase {
         XCTAssertFalse(lock.withLock { changes.values.isEmpty })
         Thread.sleep(forTimeInterval: 0.2)
         try expectChange { try Data("two\n".utf8).write(to: hosts, options: .atomic) }
-        Thread.sleep(forTimeInterval: 1.5)
+        // Let late repairs from the replace finish, so only the watch on the new file can count next.
+        var settled = lock.withLock { changes.values.count }
+        repeat {
+            settled = lock.withLock { changes.values.count }
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        } while lock.withLock({ changes.values.count }) != settled
         // The replaced file has a new inode; edits to it must still be seen.
         try expectChange {
             let handle = try FileHandle(forWritingTo: hosts)
