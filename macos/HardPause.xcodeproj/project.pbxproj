@@ -37,7 +37,6 @@
 		151F8E002910DDB623202EC1 /* PFEnforcer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 235822A68E5E99CAAA7E5132 /* PFEnforcer.swift */; };
 		15EFAD160BAEEBC025BAAE57 /* PauseCoreClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CD8C194A3D629BE89B5A00 /* PauseCoreClock.swift */; };
 		15FCB2256620365A90E9EBE5 /* AppleProtectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6EB2C362F7DBFE8E4323E3 /* AppleProtectionView.swift */; };
-		17B0DDA34397586A2433AD99 /* AdultRatingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0E98F323A7120D7C2BED91E /* AdultRatingStore.swift */; };
 		17FE907C5BC7F11E19F73B61 /* RustCoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD40901F5B581378F144C60 /* RustCoreBridge.swift */; };
 		1801877731218BBABD7687EC /* SetupReadiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCE19D586EC509EECAD2D8C2 /* SetupReadiness.swift */; };
 		18AE99E1A3BB558B2AAABAA9 /* SetupReadiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCE19D586EC509EECAD2D8C2 /* SetupReadiness.swift */; };
@@ -150,7 +149,6 @@
 		93C0CF06A4CBAF8D2EE4E266 /* PauseCoreEncryptedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BEA01237E7A7AC6B0D0A755 /* PauseCoreEncryptedState.swift */; };
 		93E044BA7853FCCE0837DF0D /* AppleProtectionVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092159C63545C7D880CE9271 /* AppleProtectionVault.swift */; };
 		9431D53A4BF003BA6B5D96A5 /* ProtectedServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3A9B40334B2C8EF80C77D3C /* ProtectedServiceClient.swift */; };
-		9640A7AEF4F030DF5C9F9CA8 /* AdultRatingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0E98F323A7120D7C2BED91E /* AdultRatingStore.swift */; };
 		96F5F633A53C8D3FC823331B /* PauseCoreClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CD8C194A3D629BE89B5A00 /* PauseCoreClock.swift */; };
 		97B28ECB8C796BA74DAA93C3 /* RustCoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD40901F5B581378F144C60 /* RustCoreBridge.swift */; };
 		9852EB5CE8F6DC0899E8A544 /* RunningProcessAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69111A43276E697C57985A67 /* RunningProcessAuthentication.swift */; };
@@ -202,7 +200,6 @@
 		D6BFEC35585DE8A63FA0D8C4 /* AppleProtectionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 672FC7279AE87CCB78E724B3 /* AppleProtectionEngine.swift */; };
 		D9654622221EC630D13154CD /* BrowserURLMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B8D85DE3CBFE4781E9984C /* BrowserURLMatcher.swift */; };
 		D9972CDC12AF06E9C3A13DEB /* BrowserURLMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B8D85DE3CBFE4781E9984C /* BrowserURLMatcher.swift */; };
-		DB0AC62F03DE468193BD136C /* AdultRatingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0E98F323A7120D7C2BED91E /* AdultRatingStore.swift */; };
 		DB4FF0C6F8649DF68EF28227 /* AppleProtectionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D77328E3BB0BF25A6443E2AA /* AppleProtectionState.swift */; };
 		DB696FC1EEA1ED00072BA238 /* RunningProcessAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69111A43276E697C57985A67 /* RunningProcessAuthentication.swift */; };
 		DBAD0BC4037CA3685BDE07D8 /* BrowserURLMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7C40DDAB04920654FA3EBE /* BrowserURLMatcherTests.swift */; };
@@ -233,7 +230,6 @@
 		F4445DB5D0B5EAD7D54C4F98 /* AppleScreenTimeAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EAC3D6AC0367FD5F3F5BF46 /* AppleScreenTimeAutomation.swift */; };
 		F4C0AD1427FAC3F45AF52979 /* WebsiteRulePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E805518C3528C2FBF4512415 /* WebsiteRulePresentation.swift */; };
 		F4D4B664AD2FC66AA1316249 /* ProtectedServiceIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = C61B07D418D25772C6F4E58C /* ProtectedServiceIPC.swift */; };
-		F50093324F4167F775AC1FEF /* BrowserAutomationMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFA1E167BC51B1D398313CF /* BrowserAutomationMemoryTests.swift */; };
 		F5ABE6459EFCA93D522B3979 /* AppleProtectionModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4CD98976EE9E6978DA56DD4 /* AppleProtectionModelTests.swift */; };
 		F840DB0305648A2860A3684B /* BlockedPage in Resources */ = {isa = PBXBuildFile; fileRef = A132D52C40502F34307579F9 /* BlockedPage */; };
 		F8E0E77C288687C57C84BDF1 /* AppleProtectionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D77328E3BB0BF25A6443E2AA /* AppleProtectionState.swift */; };
@@ -334,7 +330,6 @@
 		97468816A1CC993DAAC51C96 /* ServiceTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceTestSupport.swift; sourceTree = "<group>"; };
 		9D54959695EE4B7D0D254B40 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A0E4F0A168A1D0B45455880B /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
-		A0E98F323A7120D7C2BED91E /* AdultRatingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdultRatingStore.swift; sourceTree = "<group>"; };
 		A132D52C40502F34307579F9 /* BlockedPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BlockedPage; path = Resources/BlockedPage; sourceTree = SOURCE_ROOT; };
 		A19F909DC65DCD6164B95EA7 /* PauseCoreTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseCoreTransaction.swift; sourceTree = "<group>"; };
 		A3A9B40334B2C8EF80C77D3C /* ProtectedServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedServiceClient.swift; sourceTree = "<group>"; };
@@ -371,7 +366,6 @@
 		FA8524D1C2059BCD2BA01364 /* AdultWebsiteRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdultWebsiteRulesTests.swift; sourceTree = "<group>"; };
 		FC088B286331BA6902A57E92 /* HostsEnforcer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostsEnforcer.swift; sourceTree = "<group>"; };
 		FCE19D586EC509EECAD2D8C2 /* SetupReadiness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupReadiness.swift; sourceTree = "<group>"; };
-		FCFA1E167BC51B1D398313CF /* BrowserAutomationMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAutomationMemoryTests.swift; sourceTree = "<group>"; };
 		FD02DDCC7088EEA1DCF7169F /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		FD51CA7011A4B69A360F5AE2 /* SystemKeychainBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SystemKeychainBridge.h; sourceTree = "<group>"; };
 		FF14D587F9BBA49ED56A2053 /* PauseCoreLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseCoreLifecycle.swift; sourceTree = "<group>"; };
@@ -505,7 +499,6 @@
 				FA8524D1C2059BCD2BA01364 /* AdultWebsiteRulesTests.swift */,
 				E4CD98976EE9E6978DA56DD4 /* AppleProtectionModelTests.swift */,
 				FD02DDCC7088EEA1DCF7169F /* AppModelTests.swift */,
-				FCFA1E167BC51B1D398313CF /* BrowserAutomationMemoryTests.swift */,
 				B53622519FB64DA575539532 /* BrowserPermissionGuardTests.swift */,
 				7F7C40DDAB04920654FA3EBE /* BrowserURLMatcherTests.swift */,
 				B2A24E2A38EF77A4AA11F98F /* BrowserWorkerReadinessTests.swift */,
@@ -612,7 +605,6 @@
 			isa = PBXGroup;
 			children = (
 				0FE60E8EB2265EA9136DD9D8 /* AccessibilityBrowserProtection.swift */,
-				A0E98F323A7120D7C2BED91E /* AdultRatingStore.swift */,
 				D06475CAF9D4B4230C551ED7 /* AdultWebsiteDatabase.swift */,
 				005EBBCF670BEFB0962C0392 /* AppleProtectionModel.swift */,
 				CC6EB2C362F7DBFE8E4323E3 /* AppleProtectionView.swift */,
@@ -1152,7 +1144,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				93AD38701B3E7B2FBCFA2271 /* AccessibilityBrowserProtection.swift in Sources */,
-				17B0DDA34397586A2433AD99 /* AdultRatingStore.swift in Sources */,
 				B0C07F5347A57A0DEA881010 /* AdultWebsiteDatabase.swift in Sources */,
 				36B8C0BC59882DA5F8C9794E /* AdultWebsiteRules.swift in Sources */,
 				572A09632BD487B2F64ECCCF /* AdultWebsiteRulesTests.swift in Sources */,
@@ -1164,7 +1155,6 @@
 				F5ABE6459EFCA93D522B3979 /* AppleProtectionModelTests.swift in Sources */,
 				F8E0E77C288687C57C84BDF1 /* AppleProtectionState.swift in Sources */,
 				65D1BA8E19A39F3D15A75311 /* AppleScreenTimeAutomation.swift in Sources */,
-				F50093324F4167F775AC1FEF /* BrowserAutomationMemoryTests.swift in Sources */,
 				8729FCF3CED6CE724E154083 /* BrowserPermissionGuard.swift in Sources */,
 				723A00CC72C7BF89DA6A04B2 /* BrowserPermissionGuardTests.swift in Sources */,
 				9A50FDBF20E2E35BF9594061 /* BrowserProtection.swift in Sources */,
@@ -1205,7 +1195,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				37FB7D7BAA5FB29AC63FACD5 /* AccessibilityBrowserProtection.swift in Sources */,
-				9640A7AEF4F030DF5C9F9CA8 /* AdultRatingStore.swift in Sources */,
 				832FF8D2F2DB44EE4D58A95F /* AdultWebsiteDatabase.swift in Sources */,
 				65EFB27F94B5152127CA2345 /* AdultWebsiteRules.swift in Sources */,
 				9286745002932AA889174790 /* AgentCommitmentGuidance.swift in Sources */,
@@ -1243,7 +1232,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				EE6B5CA5A49E9D5BE025A11B /* AccessibilityBrowserProtection.swift in Sources */,
-				DB0AC62F03DE468193BD136C /* AdultRatingStore.swift in Sources */,
 				04E1E4ED25A8B1EA3BDD0C0B /* AdultWebsiteDatabase.swift in Sources */,
 				3298AC88216790B838E80861 /* AdultWebsiteRules.swift in Sources */,
 				027629807844E0ADABB43801 /* AgentCommitmentGuidance.swift in Sources */,

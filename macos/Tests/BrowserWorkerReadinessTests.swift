@@ -56,7 +56,8 @@ final class BrowserWorkerReadinessTests: XCTestCase {
         XCTAssertFalse(replacing(ready, serviceReady: false).readyForHandoff)
         XCTAssertFalse(replacing(ready, pausePageReady: false).readyForHandoff)
         XCTAssertFalse(replacing(ready, adultDatabaseReady: false).readyForHandoff)
-        XCTAssertFalse(replacing(ready, browserAccess: [granted, absent]).readyForHandoff)
+        // Older workers report each browser; newer ones report one Accessibility entry.
+        XCTAssertFalse(replacing(ready, browserAccess: []).readyForHandoff)
     }
 
     func testLaunchGuardCoversClosedBrowsersButNeverRunningDeniedOrUnknownBrowsers() throws {

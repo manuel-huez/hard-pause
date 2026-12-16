@@ -51,7 +51,7 @@ final class BrowserWorkerClient {
     }
 
     func requestPermission(for identifier: String) async -> BrowserWorkerReadiness? {
-        guard ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox"].contains(identifier) else {
+        guard identifier == BrowserProtection.accessEntry else {
             return nil
         }
         let reply: BrowserWorkerReply? = await call {

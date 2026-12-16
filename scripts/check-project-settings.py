@@ -152,11 +152,7 @@ def validate_deployment(objects, platform, minimum):
 def validate_macos_entitlements(settings):
     require(
         "com.apple.security.app-sandbox" not in settings,
-        "Mac app must remain unsandboxed for Firefox Accessibility",
-    )
-    require(
-        settings.get("com.apple.security.automation.apple-events") is True,
-        "Mac app needs Automation access for Safari and Chrome",
+        "Mac app must remain unsandboxed for browser Accessibility",
     )
     require(
         settings.get("com.apple.security.network.client") is True,

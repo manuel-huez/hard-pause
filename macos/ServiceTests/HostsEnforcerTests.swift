@@ -60,6 +60,38 @@ final class HostsEnforcerTests: XCTestCase {
         }
     }
 
+    func testWatcherSeesEditsAfterTheFileIsReplaced() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hosts = folder.appendingPathComponent("hosts")
+        try Data("one\n".utf8).write(to: hosts)
+        let changes = TestEventLog()
+        let lock = NSLock()
+        let watcher = HostsFileWatcher(path: hosts.path) { lock.withLock { changes.values.append("change") } }
+        watcher.start()
+
+        func expectChange(after edit: () throws -> Void) throws {
+            let before = lock.withLock { changes.values.count }
+            try edit()
+            let deadline = Date().addingTimeInterval(5)
+            while lock.withLock({ changes.values.count }) == before, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+            XCTAssertGreaterThan(lock.withLock { changes.values.count }, before)
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        try expectChange { try Data("two\n".utf8).write(to: hosts, options: .atomic) }
+        Thread.sleep(forTimeInterval: 0.2)
+        // The replaced file has a new inode; edits to it must still be seen.
+        try expectChange {
+            let handle = try FileHandle(forWritingTo: hosts)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("three\n".utf8))
+            try handle.close()
+        }
+    }
+
     func testLiteralAddressIsRejectedByHostsLayer() {
         let file = FakeManagedTextFile("127.0.0.1 localhost\n")
         let enforcer = HostsEnforcer(file: file)

@@ -252,10 +252,12 @@ do {
         )
         updateListener.delegate = updateDelegate
         engine.start()
+        let hostsWatcher = HostsFileWatcher(path: "/etc/hosts") { engine.repairHosts() }
+        hostsWatcher.start()
         appleLockdown.start()
         listener.activate()
         updateListener.activate()
-        withExtendedLifetime(writerFence) { dispatchMain() }
+        withExtendedLifetime((writerFence, hostsWatcher)) { dispatchMain() }
     }
 } catch {
     writeStandardError(error.localizedDescription)

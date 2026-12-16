@@ -62,7 +62,7 @@ final class BrowserPermissionGuard {
         var closed: Set<String> = []
 
         for process in running {
-            let access = BrowserProtection.accessIdentifier(for: process.signingIdentifier)
+            let access = BrowserProtection.accessEntry
             let previous = denials[process.processIdentifier]
             let checkStartedAt = now()
             if let previous, previous.process == process,

@@ -70,7 +70,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         NSPrincipalClass: NSApplication
-        NSAppleEventsUsageDescription: Hard Pause checks browser tab addresses and redirects blocked pages to a local pause page.
+        NSAppleEventsUsageDescription: Hard Pause uses Apple events to install its protection service.
         SUFeedURL: https://github.com/manuel-huez/hard-pause/releases/latest/download/appcast.xml
         SUPublicEDKey: $(SPARKLE_EDDSA_PUBLIC_KEY)
         SUEnableAutomaticChecks: false
@@ -142,7 +142,6 @@ targets:
       - App/AccessibilityBrowserProtection.swift
       - App/LocalPausePageServer.swift
       - App/AdultWebsiteDatabase.swift
-      - App/AdultRatingStore.swift
       - App/ProtectedServiceClient.swift
       - App/SetupReadiness.swift
       - App/Assets.xcassets
@@ -163,7 +162,6 @@ targets:
       path: App/HardPause.entitlements
       properties:
         com.apple.security.network.client: true
-        com.apple.security.automation.apple-events: true
     info:
       path: BrowserWorker/Info.plist
       properties:
@@ -172,7 +170,6 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         LSUIElement: true
-        NSAppleEventsUsageDescription: Hard Pause Worker checks browser tabs and redirects blocked pages.
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../core/rust/include/hard_pause_core.h
@@ -244,7 +241,6 @@ targets:
       - ../ios/App/ScreenTimeCodeBackup.swift
       - App/SetupReadiness.swift
       - App/ServiceInstaller.swift
-      - App/AdultRatingStore.swift
       - App/AdultWebsiteDatabase.swift
       - App/BrowserProtection.swift
       - App/LocalPausePageServer.swift

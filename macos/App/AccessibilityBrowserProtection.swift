@@ -2,15 +2,11 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// Checks the current tab of every browser except Chrome and Safari through Accessibility.
-/// It reads the page address from the web area, so it works for Chromium, Firefox, and WebKit browsers.
-/// It does not use Apple events, the clipboard, or global input.
+/// Checks the current tab of the front browser through Accessibility. It reads the page address
+/// from the web area, so it works for Safari, Chromium, and Firefox browsers. It does not use
+/// Apple events, the clipboard, or global input.
 @MainActor
 final class AccessibilityBrowserProtection {
-    /// Chrome and Safari use Apple events, which can check every tab.
-    nonisolated static let appleEventBrowsers: Set<String> = ["com.google.Chrome", "com.apple.Safari"]
-    /// The setup entry that holds the shared Accessibility permission for these browsers.
-    nonisolated static let accessEntry = "org.mozilla.firefox"
     private static let scanLimit = 400
     private static let returnKeyCode: CGKeyCode = 36
     private static let webAreaRole = "AXWebArea"
@@ -24,13 +20,13 @@ final class AccessibilityBrowserProtection {
         let mayHaveRedirected: Bool
     }
 
-    /// Every installed app that can open web links, except Chrome, Safari, and Hard Pause.
+    /// Every installed app that can open web links, except Hard Pause.
     func browserIdentifiers() -> Set<String> {
         if let discoveredAt, Date().timeIntervalSince(discoveredAt) < Self.discoveryInterval { return discovered }
         guard let probe = URL(string: "https://example.com") else { return discovered }
         discovered = Set(
             NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { Bundle(url: $0)?.bundleIdentifier }
-        ).filter { !Self.appleEventBrowsers.contains($0) && !$0.hasPrefix("org.hardpause.") }
+        ).filter { !$0.hasPrefix("org.hardpause.") }
         discoveredAt = Date()
         return discovered
     }
@@ -48,8 +44,7 @@ final class AccessibilityBrowserProtection {
     }
 
     func check(
-        rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil,
-        adultRating: (URL) -> Bool = { _ in false }
+        rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil
     ) async -> Outcome {
         func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
         guard AXIsProcessTrusted() else { return done("Allow Hard Pause in Accessibility.") }
@@ -72,20 +67,16 @@ final class AccessibilityBrowserProtection {
             let observedURL = Self.url(from: Self.attribute(target.document, kAXURLAttribute))
         else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
         guard observedURL != page,
-            BrowserURLMatcher.matches(
-                observedURL, rules: rules, adultDomains: adultDomains, hasAdultRating: adultRating(observedURL))
+            BrowserURLMatcher.matches(observedURL, rules: rules, adultDomains: adultDomains)
         else {
-            if rules.contains(where: \.blocksAdultWebsites) {
-                return done(
-                    adultDomains == nil
-                        ? "Adult website list unavailable · check Settings"
-                        : "Checking current tab · local list and saved ratings; RTA detection unavailable")
+            if adultDomains == nil && rules.contains(where: \.blocksAdultWebsites) {
+                return done("Adult website list unavailable · check Settings")
             }
             return done("Checking current tab")
         }
 
         // Re-read every mutable reference immediately before changing the browser. A tab switch,
-        // navigation, window change, or focus change makes this check a no-op until the next poll.
+        // navigation, window change, or focus change makes this check a no-op until the next change.
         guard let current = NSWorkspace.shared.frontmostApplication,
             current.processIdentifier == pid,
             let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
@@ -94,8 +85,7 @@ final class AccessibilityBrowserProtection {
             CFEqual(currentTarget.document, target.document),
             let currentURL = Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)),
             currentURL.absoluteString == observedURL.absoluteString,
-            BrowserURLMatcher.matches(
-                currentURL, rules: rules, adultDomains: adultDomains, hasAdultRating: adultRating(currentURL))
+            BrowserURLMatcher.matches(currentURL, rules: rules, adultDomains: adultDomains)
         else { return done("The browser changed before the blocked page could be redirected.") }
 
         if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),
@@ -333,5 +323,64 @@ final class AccessibilityBrowserProtection {
     private static func belongsToProcess(_ element: AXUIElement, pid: pid_t) -> Bool {
         var owner = pid_t()
         return AXUIElementGetPid(element, &owner) == .success && owner == pid
+    }
+}
+
+/// Wakes browser checks when the front app, window, tab title, or page load changes, instead of polling.
+/// It watches only the front browser, so other apps cause no work.
+@MainActor
+final class BrowserActivityMonitor {
+    private static let notifications = [
+        kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification,
+        "AXLoadComplete",
+    ]
+    private let isBrowser: (String) -> Bool
+    private let onChange: () -> Void
+    private var observer: AXObserver?
+    private var observedPID: pid_t?
+    private var tokens: [NSObjectProtocol] = []
+
+    init(isBrowser: @escaping (String) -> Bool, onChange: @escaping () -> Void) {
+        self.isBrowser = isBrowser
+        self.onChange = onChange
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification] {
+            tokens.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.frontmostChanged() }
+                })
+        }
+        frontmostChanged()
+    }
+
+    private func frontmostChanged() {
+        let front = NSWorkspace.shared.frontmostApplication
+        observe(front.flatMap { $0.bundleIdentifier.map(isBrowser) == true ? $0.processIdentifier : nil })
+        onChange()
+    }
+
+    private func observe(_ pid: pid_t?) {
+        guard pid != observedPID else { return }
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        observedPID = nil
+        guard let pid, AXIsProcessTrusted() else { return }
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, context in
+            guard let context else { return }
+            let monitor = Unmanaged<BrowserActivityMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { monitor.onChange() }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else { return }
+        let application = AXUIElementCreateApplication(pid)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for name in Self.notifications {
+            AXObserverAddNotification(created, application, name as CFString, context)
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+        observedPID = pid
     }
 }

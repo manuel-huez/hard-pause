@@ -583,11 +583,9 @@ final class AppModel: ObservableObject {
                         permission: permission)
                 }
             } else if pendingBuild != nil {
+                let installed = !browserProtection.browserIdentifiers().isEmpty
                 browsers = BrowserProtection.browsers.map { browser in
-                    let installed =
-                        NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.id) != nil
-                        || !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty
-                    return BrowserSetupState(
+                    BrowserSetupState(
                         id: browser.id, name: browser.name, isInstalled: installed,
                         permission: installed ? .unknown : .unavailable)
                 }

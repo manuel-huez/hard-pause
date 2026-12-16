@@ -121,7 +121,8 @@ final class AdultWebsiteRulesTests: XCTestCase {
                 URL(string: "file://adult.example/path")!, rules: [enabled], adultDomains: database))
     }
 
-    func testAdultRatingDoesNotApplyDuringBreakOrAfterEnd() throws {
+    func testAdultListDoesNotApplyDuringBreakOrAfterEnd() throws {
+        let database = try AdultDomainDatabase(data: fixture(["unlisted.example"]), minimumCount: 1)
         let rules = ProtectedRules(
             blockedDomains: [], blockedApplications: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
         let draft = ProtectedBlockDraft(
@@ -142,55 +143,10 @@ final class AdultWebsiteRulesTests: XCTestCase {
                     blockedDomains: [], blockedApplications: [], contributingBlockIDs: []),
                 protection: .unavailable)
             XCTAssertEqual(
-                BrowserURLMatcher.matches(url, rules: BrowserURLMatcher.rules(from: latest), hasAdultRating: true),
+                BrowserURLMatcher.matches(
+                    url, rules: BrowserURLMatcher.rules(from: latest), adultDomains: database),
                 expected)
         }
-    }
-
-    func testRatingCacheExpiresWithoutExtendingOnHitsAndStaysPageScoped() {
-        var cache = AdultRatingCache(lifetime: 10, capacity: 2)
-        let adult = URL(string: "https://mixed.example/adult?id=1")!
-        cache.record(adult, now: 0)
-        XCTAssertTrue(cache.contains(adult, now: 5))
-        cache.record(adult, now: 5)
-        XCTAssertFalse(cache.contains(URL(string: "https://mixed.example/news")!, now: 5))
-        XCTAssertFalse(cache.contains(URL(string: "https://mixed.example/adult?id=2")!, now: 5))
-        XCTAssertFalse(cache.contains(adult, now: 10))
-        cache.record(adult, now: 11)
-        XCTAssertTrue(cache.contains(adult, now: 12))
-        cache.record(URL(string: "https://second.example/")!, now: 12)
-        cache.record(URL(string: "https://third.example/")!, now: 13)
-        XCTAssertFalse(cache.contains(adult, now: 13))
-    }
-
-    func testRatingCacheSurvivesRestartWithoutStoringPlainURLs() throws {
-        let url = URL(string: "https://mixed.example/private-page?token=secret")!
-        var original = AdultRatingCache(lifetime: 10)
-        original.record(url, now: 0)
-        let data = try original.encoded(now: 5)
-        let text = String(decoding: data, as: UTF8.self)
-        XCTAssertFalse(text.contains("mixed.example"))
-        XCTAssertFalse(text.contains("private-page"))
-        XCTAssertFalse(text.contains("secret"))
-        var restored = AdultRatingCache(data: data, lifetime: 10, now: 5)
-        XCTAssertTrue(restored.contains(url, now: 6))
-        XCTAssertFalse(restored.contains(url, now: 10))
-        let expired = AdultRatingCache(data: data, lifetime: 10, now: 11)
-        XCTAssertEqual(String(decoding: try expired.encoded(now: 11), as: UTF8.self), "{}")
-    }
-
-    @MainActor
-    func testRatingStorePersistsPositiveCacheWithPrivatePermissions() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("ratings.json")
-        let url = URL(string: "https://mixed.example/labelled-page")!
-        let store = AdultRatingStore(file: file)
-        store.record(url)
-        XCTAssertFalse(store.saveFailed)
-        XCTAssertTrue(AdultRatingStore(file: file).contains(url))
-        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
-        XCTAssertEqual(permissions?.intValue, 0o600)
     }
 
     func testUnexpectedLargeListShrinkKeepsPreviousDatabase() async throws {

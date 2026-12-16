@@ -67,11 +67,7 @@ struct BrowserWorkerReadiness: Codable, Equatable {
 
     var readyForHandoff: Bool {
         serviceReady && pausePageReady && adultDatabaseReady && pausePageURL != nil
-            && browserAccess.count == 3
-            && Set(browserAccess.map(\.identifier))
-                == Set([
-                    "com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox",
-                ])
+            && !browserAccess.isEmpty
             && browserAccess.allSatisfy {
                 $0.ready || (checksPermissionsOnLaunch == true && $0.accessCanBeCheckedOnOpen)
             }

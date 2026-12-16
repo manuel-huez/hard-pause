@@ -5,19 +5,26 @@ import Foundation
 private final class BrowserWorkerRuntime {
     private let service = ProtectedServiceClient()
     private let protection = BrowserProtection()
-    private lazy var permissionGuard = BrowserPermissionGuard { [protection] in
-        AccessibilityBrowserProtection.appleEventBrowsers.union(protection.accessibilityBrowserIdentifiers())
-    }
+    private lazy var permissionGuard = BrowserPermissionGuard { [protection] in protection.browserIdentifiers() }
     private let menu = AppStatusMenu()
     private let machServiceName: String
+    /// Browser events wake checks. This slow check only covers missed events and rule changes.
+    private static let safetyInterval: TimeInterval = 30
 
     init(machServiceName: String) { self.machServiceName = machServiceName }
     private var cachedSnapshot: ProtectedServiceSnapshot?
     private var lastSuccessfulCheck: Date?
     private var retryServiceAfter = Date.distantPast
     private var drainingUntil: Date?
+    private var monitor: BrowserActivityMonitor?
+    private var checkScheduled = false
+    private var isCheckingTabs = false
+    private var tabsChangedDuringCheck = false
 
     func run() async {
+        monitor = BrowserActivityMonitor(
+            isBrowser: { [protection] in protection.browserIdentifiers().contains($0) },
+            onChange: { [weak self] in self?.scheduleCheck() })
         let launches = Task { [self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(
                 named: NSWorkspace.didLaunchApplicationNotification)
@@ -28,7 +35,8 @@ private final class BrowserWorkerRuntime {
         let accessChecks = Task { [self] in
             while !Task.isCancelled {
                 await checkBrowserAccess()
-                try? await Task.sleep(for: .seconds(1))
+                // A browser without access closes only after repeated checks, so check often only then.
+                try? await Task.sleep(for: .seconds(AXIsProcessTrusted() ? Self.safetyInterval : 1))
             }
         }
         defer {
@@ -36,16 +44,37 @@ private final class BrowserWorkerRuntime {
             accessChecks.cancel()
         }
         while !Task.isCancelled {
-            if let drainingUntil, Date() < drainingUntil {
-                try? await Task.sleep(for: .seconds(1))
-                continue
-            }
+            await checkTabs()
+            try? await Task.sleep(for: .seconds(Self.safetyInterval))
+        }
+    }
+
+    private func scheduleCheck() {
+        guard !checkScheduled else { return }
+        checkScheduled = true
+        Task { [self] in
+            // Join bursts of events, such as a page that changes its title many times.
+            try? await Task.sleep(for: .milliseconds(300))
+            checkScheduled = false
+            await checkTabs()
+        }
+    }
+
+    private func checkTabs() async {
+        guard !isCheckingTabs else {
+            tabsChangedDuringCheck = true
+            return
+        }
+        isCheckingTabs = true
+        defer { isCheckingTabs = false }
+        repeat {
+            tabsChangedDuringCheck = false
+            if let drainingUntil, Date() < drainingUntil { return }
             drainingUntil = nil
             let snapshot = await latestSnapshot()
             await protection.check(snapshot: snapshot) { [self] in await latestSnapshot() }
             if snapshot != nil { lastSuccessfulCheck = Date() }
-            try? await Task.sleep(for: .seconds(1))
-        }
+        } while tabsChangedDuringCheck
     }
 
     func readiness() async -> BrowserWorkerReadiness {
@@ -74,7 +103,7 @@ private final class BrowserWorkerRuntime {
         }
         let serviceReady =
             (live != nil || standby != nil || cachedActive)
-            && lastSuccessfulCheck.map { Date().timeIntervalSince($0) < 8 } == true
+            && lastSuccessfulCheck.map { Date().timeIntervalSince($0) < Self.safetyInterval + 15 } == true
         let browsers = await protection.readiness()
         return BrowserWorkerReadiness(
             observedAt: Date(),
@@ -107,10 +136,7 @@ private final class BrowserWorkerRuntime {
         menu.update(snapshot: current, ownsMenu: ownsMenu)
         let closed = await permissionGuard.check(
             active: current.map(Self.hasActiveBrowserRestrictions) == true,
-            permission: { [self] process in
-                await protection.permissionStatus(
-                    for: process.signingIdentifier, processIdentifier: process.processIdentifier)
-            },
+            permission: { [self] _ in protection.permissionStatus() },
             currentRules: { [self] in
                 guard let live = try? await service.list(), live.protection.isEnforcing,
                     live.protection.issues.isEmpty
@@ -218,7 +244,7 @@ private final class BrowserWorkerServer: NSObject, NSXPCListenerDelegate, Browse
     func requestPermission(
         _ identifier: NSString, challenge: NSString, withReply reply: @escaping (NSData) -> Void
     ) {
-        guard BrowserProtection.browsers.contains(where: { $0.id == identifier as String }) else {
+        guard identifier as String == BrowserProtection.accessEntry else {
             reply(NSData())
             return
         }

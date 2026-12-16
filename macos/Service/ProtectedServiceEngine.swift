@@ -383,7 +383,6 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             }
             if reading.continuousTime - lastApplicationScanContinuous >= applicationScanInterval {
                 closeApplicationsLocked(at: reading.wallTime)
-                if state.liveUpdateGate == nil && !readOnlyUntilFinalize { repairHostsLocked() }
                 lastApplicationScanContinuous = reading.continuousTime
             }
             if needsEnforcementRetry,
@@ -577,6 +576,14 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     }
 
     /// Someone with administrator access can edit the hosts file at any time; put the entries back.
+    /// A live update owns enforcement until it ends.
+    func repairHosts() {
+        withLock {
+            guard state.liveUpdateGate == nil && !readOnlyUntilFinalize else { return }
+            repairHostsLocked()
+        }
+    }
+
     private func repairHostsLocked() {
         let projection = currentSafetyProjection()
         do {

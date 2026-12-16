@@ -16,6 +16,8 @@ final class POSIXManagedTextFile: ManagedTextFile {
     }
 
     func read() throws -> String {
+        // A deleted hosts file is rebuilt with the owned section.
+        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         if let size = attributes[.size] as? NSNumber, size.intValue > maximumBytes {
             throw ServiceRuntimeError.enforcementFailed("\(url.path) is too large")
@@ -61,6 +63,54 @@ final class POSIXManagedTextFile: ManagedTextFile {
             throw ServiceRuntimeError.enforcementFailed(String(cString: strerror(errno)))
         }
         installed = true
+    }
+}
+
+/// Calls `onChange` when the hosts file changes, so repairs need no polling. It also watches the
+/// folder, because many editors save by replacing the file, which ends a watch on the old file.
+/// The folder changes rarely, and the repair reads one small file, so events cost almost nothing.
+final class HostsFileWatcher {
+    private let path: String
+    private let onChange: () -> Void
+    private let queue = DispatchQueue(label: "org.hardpause.service.hosts-watch")
+    private var fileSource: DispatchSourceFileSystemObject?
+    private var folderSource: DispatchSourceFileSystemObject?
+
+    init(path: String, onChange: @escaping () -> Void) {
+        self.path = path
+        self.onChange = onChange
+    }
+
+    func start() {
+        queue.async { [self] in
+            folderSource = watch((path as NSString).deletingLastPathComponent, events: .write) { [weak self] _ in
+                self?.watchFile()
+                self?.onChange()
+            }
+            watchFile()
+        }
+    }
+
+    private func watchFile() {
+        fileSource?.cancel()
+        fileSource = watch(path, events: [.write, .extend, .delete, .rename, .attrib]) { [weak self] events in
+            if !events.isDisjoint(with: [.delete, .rename]) { self?.watchFile() }
+            self?.onChange()
+        }
+    }
+
+    private func watch(
+        _ path: String, events: DispatchSource.FileSystemEvent,
+        handler: @escaping (DispatchSource.FileSystemEvent) -> Void
+    ) -> DispatchSourceFileSystemObject? {
+        let descriptor = Darwin.open(path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: events, queue: queue)
+        source.setEventHandler { [unowned source] in handler(source.data) }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        source.resume()
+        return source
     }
 }
 

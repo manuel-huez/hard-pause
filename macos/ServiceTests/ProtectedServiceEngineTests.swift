@@ -83,15 +83,15 @@ final class ProtectedServiceEngineTests: XCTestCase {
         engine.tickForTesting()
         XCTAssertEqual(store.mainSaveCount, frozenSaveCount)
         XCTAssertEqual(enforcer.applicationScans.last?.blockedDomains, ["a.example"])
+        engine.repairHosts()
         XCTAssertTrue(enforcer.hostsRepairs.isEmpty)
 
         _ = try engine.endLiveUpdate(token: gate.token, finalized: false)
         XCTAssertNil(store.persisted.liveUpdateGate)
         XCTAssertEqual(store.persisted.lastLiveUpdateCompletion?.phase, .cancelled)
         XCTAssertEqual(store.persisted.effectiveRestrictions().blockedDomains, ["a.example"])
-        // Outside an update, every scan puts back hosts entries that someone removed.
-        clock.reading = serviceTestReading(133)
-        engine.tickForTesting()
+        // Outside an update, a hosts file change puts back the entries.
+        engine.repairHosts()
         XCTAssertEqual(enforcer.hostsRepairs.last?.blockedDomains, ["a.example"])
     }
 
