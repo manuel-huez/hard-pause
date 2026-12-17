@@ -42,6 +42,8 @@ final class AppleLockdownEngine: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var state: AppleLockdownState
     private var frozenForLiveUpdate: Bool
+    private var filter: ManagedWebFilter?
+    private let driftChanged: () -> Void
 
     init(
         stateStore: AppleLockdownStateStoring,
@@ -49,6 +51,7 @@ final class AppleLockdownEngine: @unchecked Sendable {
         passcodeGenerator: AppleLockdownPasscodeGenerating = SecureAppleLockdownPasscodeGenerator(),
         clock: ServiceClock = SystemServiceClock(),
         preloadedState: AppleLockdownState? = nil,
+        driftChanged: @escaping () -> Void = {},
         websiteSyncWriterIsRunning: @escaping (AppleWebsiteSyncWriter) throws -> Bool = AppleWebsiteSyncProcess
             .isRunning
     ) throws {
@@ -56,6 +59,7 @@ final class AppleLockdownEngine: @unchecked Sendable {
         self.credentialVault = credentialVault
         self.passcodeGenerator = passcodeGenerator
         self.clock = clock
+        self.driftChanged = driftChanged
         self.websiteSyncWriterIsRunning = websiteSyncWriterIsRunning
         state = try preloadedState ?? stateStore.load()
         frozenForLiveUpdate = preloadedState != nil
@@ -88,8 +92,27 @@ final class AppleLockdownEngine: @unchecked Sendable {
             if state.phase == .inactive, try credentialVault.containsAnyCredential() {
                 throw AppleLockdownError.stateUnavailable
             }
-            return state.snapshot()
+            var snapshot = state.snapshot()
+            snapshot.screenTimeDrift = drift
+            return snapshot
         }
+    }
+
+    func refreshWebFilter(read: () throws -> Data) {
+        do {
+            let filter = try ManagedWebFilter(data: read())
+            withLock { self.filter = filter }
+        } catch CocoaError.fileReadNoSuchFile {
+            withLock { filter = ManagedWebFilter() }
+        } catch {
+            // An unreadable or partially written preference is not proof of a change.
+        }
+    }
+
+    private var drift: Bool? {
+        let snapshot = state.snapshot()
+        guard snapshot.expectsScreenTime, snapshot.enablesAdultFilter else { return nil }
+        return filter.map { !$0.covers(snapshot.confirmedWebsiteTargets) }
     }
 
     func beginSetup(
@@ -191,6 +214,19 @@ final class AppleLockdownEngine: @unchecked Sendable {
             try stateStore.save(candidate)
             state = candidate
             return state.snapshot()
+        }
+    }
+
+    /// Only the signed app can request the current credential for backup and repair.
+    func currentProtection() throws -> AppleLockdownCredentialOperation {
+        try withLock {
+            try requireNotFrozen()
+            let snapshot = state.snapshot()
+            guard snapshot.expectsScreenTime,
+                let credentialID = state.credentialID
+            else { throw AppleLockdownError.protectionNotActive }
+            return AppleLockdownCredentialOperation(
+                operationID: UUID(), passcode: try credentialVault.read(credentialID: credentialID), snapshot: snapshot)
         }
     }
 
@@ -515,7 +551,39 @@ final class AppleLockdownEngine: @unchecked Sendable {
 
     private func withLock<T>(_ operation: () throws -> T) rethrows -> T {
         lock.lock()
-        defer { lock.unlock() }
+        let before = drift
+        defer {
+            let changed = before != drift
+            lock.unlock()
+            if changed { driftChanged() }
+        }
         return try operation()
+    }
+}
+
+/// Cached hint from Apple's ParentalControlsContentFilter payload. Only AX can confirm the code.
+private struct ManagedWebFilter {
+    var enabled = false
+    var denied = Set<String>()
+    var allowed = Set<String>()
+
+    init() {}
+
+    init(data: Data) throws {
+        guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { throw CocoaError(.propertyListReadCorrupt) }
+        enabled = values["restrictWeb"] as? Bool == true && values["useContentFilter"] as? Bool == true
+        func sites(_ current: String, _ previous: String) -> [String] {
+            (values[current] ?? values[previous]) as? [String] ?? []
+        }
+        let additional = (values["siteAllowList"] ?? values["siteWhitelist"]) as? [[String: Any]] ?? []
+        denied = Set(sites("filterDenyList", "filterBlacklist").compactMap(URLPatternRule.exactDomain))
+        allowed = Set(
+            (sites("filterAllowList", "filterWhitelist") + additional.compactMap { $0["address"] as? String })
+                .compactMap(URLPatternRule.exactDomain))
+    }
+
+    func covers(_ targets: AppleWebsiteSyncTargets?) -> Bool {
+        enabled && denied.isSuperset(of: targets?.restricted ?? []) && allowed.isSuperset(of: targets?.allowed ?? [])
     }
 }

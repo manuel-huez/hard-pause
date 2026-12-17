@@ -657,6 +657,16 @@ final class ProtectedServiceUpdateEndpoint: NSObject, ProtectedServiceUpdateXPC 
         self.websiteSyncWriter = websiteSyncWriter
     }
 
+    func currentAppleProtection(withReply reply: @escaping (NSData) -> Void) {
+        let response: AppleLockdownServiceReply
+        do {
+            response = .success(try coordinator.perform { try appleLockdown.currentProtection() })
+        } catch {
+            response = .failure(code: "protection_unavailable", message: error.localizedDescription)
+        }
+        reply((try? ProtectedServiceCodec.encode(response)) ?? NSData())
+    }
+
     func inspectWebsiteSync(withReply reply: @escaping (NSData) -> Void) {
         let response: AppleWebsiteSyncReply
         do {

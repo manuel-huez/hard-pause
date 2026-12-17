@@ -24,7 +24,23 @@ final class AppModel: ObservableObject {
     @Published private(set) var startsAtLogin = false
     private let adultDatabase = AdultWebsiteDatabase()
     private var browserWorker = BrowserWorkerClient()
-    @Published private(set) var browserWorkerReadiness: BrowserWorkerReadiness?
+    @Published private(set) var browserWorkerReadiness: BrowserWorkerReadiness? {
+        didSet {
+            if let report = browserWorkerReadiness, Self.readyForReplacement(report) {
+                lastConfirmedBrowserChecks = .now
+                missedBrowserProbe = false
+            } else if browserWorkerReadiness?.cachedServiceReachability == true && !needsBrowserAccess {
+                // Skipping a call during backoff is not a second failed call.
+                return
+            } else if missedBrowserProbe || needsBrowserAccess {
+                lastConfirmedBrowserChecks = nil
+            } else {
+                missedBrowserProbe = true
+            }
+        }
+    }
+    private var lastConfirmedBrowserChecks: ContinuousClock.Instant?
+    private var missedBrowserProbe = false
     @Published private(set) var installedAppBuild: UInt64?
     private var replacementBuild: UInt64? {
         guard let installedAppBuild, let build = UInt64(ReleaseVersion.build), installedAppBuild > build else {
@@ -163,8 +179,11 @@ final class AppModel: ObservableObject {
     }
 
     var browserChecksReady: Bool {
-        guard let worker = displayedWorker else { return false }
-        return Self.readyForReplacement(worker)
+        if let worker = displayedWorker, Self.readyForReplacement(worker) { return true }
+        // Only the card can bridge a slow reply. Handoff and permission checks always use the current probe.
+        guard replacementBuild == nil, !needsBrowserAccess, let lastConfirmedBrowserChecks else { return false }
+        let grace: Duration = displayedWorker?.cachedServiceReachability == true ? .seconds(15) : .seconds(10)
+        return lastConfirmedBrowserChecks.duration(to: .now) < grace
     }
 
     var needsBrowserAccess: Bool {
@@ -181,7 +200,9 @@ final class AppModel: ObservableObject {
         if !browserChecksReady {
             actions.append(needsBrowserAccess ? .allowAccess : .retryBrowsers)
         }
-        if appleProtection.automationRequest != nil || appleProtection.snapshot?.phase == .pendingSetup {
+        if appleProtection.needsRestore {
+            actions.insert(.screenTime, at: 0)
+        } else if appleProtection.automationRequest != nil || appleProtection.snapshot?.phase == .pendingSetup {
             actions.append(.screenTime)
         }
         if !startsAtLogin { actions.append(.enableLogin) }
@@ -500,6 +521,7 @@ final class AppModel: ObservableObject {
 
     static func readyForReplacement(_ report: BrowserWorkerReadiness) -> Bool {
         WorkerPermission.accessibility.confirmed(by: report) && report.readyForRetirement && report.serviceReachable
+            && report.cachedServiceReachability != true
             && report.pausePageURL.map(BrowserWorkerIdentity.isLocalPausePage) == true
     }
 
@@ -529,7 +551,9 @@ final class AppModel: ObservableObject {
         browserWorkerProbeGeneration += 1
         let generation = browserWorkerProbeGeneration
         if let replacementWorkerProbe {
-            browserWorkerReadiness = await replacementWorkerProbe(browserWorker.machServiceName)
+            let report = await replacementWorkerProbe(browserWorker.machServiceName)
+            guard generation == browserWorkerProbeGeneration else { return false }
+            browserWorkerReadiness = report
             return browserWorkerReadyForHandoff
         }
         var candidates = BrowserWorkerClient.installedMachServices()
@@ -793,7 +817,7 @@ final class AppModel: ObservableObject {
             appleProtection.clearWebsiteSyncRequest()
             return
         }
-        guard appleProtection.pendingWebsiteOverwrite == nil else { return }
+        guard !appleProtection.needsRestore, appleProtection.pendingWebsiteOverwrite == nil else { return }
         if status.websiteSyncOperationID != nil {
             appleProtection.requestAutomation(
                 .syncWebsites, automatically: true,

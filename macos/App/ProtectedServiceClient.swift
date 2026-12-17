@@ -76,6 +76,7 @@ protocol ProtectedServiceServing {
     func completeAppleLockdownRelease(operationID: UUID) async throws -> AppleLockdownSnapshot
     func restoreAppleLockdown(_ request: AppleLockdownRestoreRequest) async throws -> AppleLockdownSnapshot
     func lastAppleLockdownCode() async throws -> String?
+    func currentAppleProtection() async throws -> AppleLockdownCredentialOperation
     func beginAppleWebsiteSync() async throws -> AppleWebsiteSyncOperation
     func claimAppleWebsiteSync(
         domains: [String], allowedDomains: [String], expectedDomains: [String], expectedAllowedDomains: [String]
@@ -167,6 +168,10 @@ extension ProtectedServiceServing {
 
     func lastAppleLockdownCode() async throws -> String? {
         throw ProtectedServiceClientError.unavailable("Screen Time protection is unavailable in this service client.")
+    }
+
+    func currentAppleProtection() async throws -> AppleLockdownCredentialOperation {
+        throw AppleLockdownError.unavailable
     }
 
     func beginAppleWebsiteSync() async throws -> AppleWebsiteSyncOperation {
@@ -263,6 +268,14 @@ final class ProtectedServiceClient: ProtectedServiceServing {
         if let error = reply.error { throw ProtectedServiceClientError.service(error.message) }
         guard let status = reply.status else { throw ProtectedServiceClientError.invalidReply }
         return status
+    }
+
+    func currentAppleProtection() async throws -> AppleLockdownCredentialOperation {
+        let reply: AppleLockdownServiceReply = try await performUpdate { service, callback in
+            service.currentAppleProtection(withReply: callback)
+        }
+        if let error = reply.error { throw ProtectedServiceClientError.service(error.message) }
+        return try appleCredential(from: reply)
     }
 
     func beginAppleWebsiteSync() async throws -> AppleWebsiteSyncOperation {

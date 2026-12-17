@@ -80,6 +80,20 @@ final class ScreenTimeUIStringsTests: XCTestCase {
         XCTAssertFalse(strings.matches("", keys: ["Missing key"]))
     }
 
+    func testLocalizedRowsUseOnlyTheLeadingLabelAndRejectConflictingSummaries() {
+        let strings = ScreenTimeUIStrings(values: [
+            "Filtering": ["Filtrage"], "Full Web Access": ["Accès libre"],
+            "Limit Adult Websites": ["Limiter les sites pour adultes"], "18+": ["18+"],
+        ])
+        XCTAssertTrue(strings.rowMatches("Filtrage, Accès libre", keys: ["Filtering"]))
+        XCTAssertFalse(strings.rowMatches("Autre, Filtrage", keys: ["Filtering"]))
+        XCTAssertEqual(strings.rowValue(["Apps، 18+، Accès libre"], decode: strings.webFilterLevel), 0)
+        XCTAssertEqual(strings.rowValue(["Âge、18+"], decode: strings.appAgeRating), .eighteen)
+        XCTAssertNil(
+            strings.rowValue(
+                ["Filtrage, Accès libre", "Limiter les sites pour adultes"], decode: strings.webFilterLevel))
+    }
+
     func testConflictingPolicyTranslationsFailSafely() {
         let strings = ScreenTimeUIStrings(values: [
             "Unrestricted": ["Same label"],

@@ -39,6 +39,10 @@ struct ContentView: View {
     @State private var sidebarMascotFrame: CGRect = .zero
     @State private var hoveredControl: CGPoint?
 
+    private var hideWorkspaceToolbar: Bool {
+        model.appleProtection.isBusy || model.appleProtection.automationResult != nil
+    }
+
     var body: some View {
         Group {
             if model.setupState == .checking && !model.hasCompletedSetup
@@ -63,6 +67,7 @@ struct ContentView: View {
                     .listStyle(.sidebar)
                     .tint(PauseTheme.coral)
                     .navigationTitle("Hard Pause")
+                    .toolbar(removing: hideWorkspaceToolbar ? .sidebarToggle : nil)
                     .navigationSplitViewColumnWidth(min: 180, ideal: 205, max: 240)
                     .safeAreaInset(edge: .bottom) {
                         VStack(spacing: 4) {
@@ -122,7 +127,7 @@ struct ContentView: View {
                         }
                         .navigationTitle((selection ?? .home).rawValue)
                         .toolbar {
-                            if selection == .blocks {
+                            if selection == .blocks && !hideWorkspaceToolbar {
                                 ToolbarItem(placement: .primaryAction) {
                                     Button {
                                         editor = BlockEditorPresentation(block: nil)
@@ -139,9 +144,17 @@ struct ContentView: View {
                 }
             }
         }
+        .toolbar(removing: hideWorkspaceToolbar ? .title : nil)
         .modifier(ScreenTimeAutomationScreen(model: model.appleProtection))
         .environment(\.mascotHoverChanged, { hoveredControl = editor == nil ? $0 : nil })
         .onOpenURL { url in
+            if url.scheme == "hardpause", url.host == "restore-screen-time" {
+                selection = .home
+                NSApp.activate()
+                NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+                model.appleProtection.requestAutomation(.repairProtection)
+                return
+            }
             if url.scheme == "hardpause", url.host == "check-for-updates" {
                 NSApp.activate()
                 NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
@@ -2452,79 +2465,6 @@ private struct SettingsPanelModifier: ViewModifier {
     }
 }
 
-struct PauseButtonStyle: ButtonStyle {
-    var primary = false
-    var compact = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(PauseFont.body(compact ? 12 : 13))
-            .foregroundStyle(isEnabled ? (primary ? PauseTheme.background : PauseTheme.ink) : PauseTheme.muted)
-            .padding(.horizontal, compact ? 11 : 13)
-            .frame(height: compact ? 26 : 32)
-            .background(
-                (isEnabled && primary ? PauseTheme.coral : PauseTheme.stroke)
-                    .opacity(configuration.isPressed ? 0.78 : 1),
-                in: Capsule()
-            )
-            .opacity(isEnabled ? 1 : 0.68)
-            .mascotHoverTarget()
-    }
-}
-
-private struct MascotHoverActionKey: EnvironmentKey {
-    static let defaultValue: (CGPoint?) -> Void = { _ in }
-}
-
-extension EnvironmentValues {
-    fileprivate var mascotHoverChanged: (CGPoint?) -> Void {
-        get { self[MascotHoverActionKey.self] }
-        set { self[MascotHoverActionKey.self] = newValue }
-    }
-}
-
-private struct MascotHoverTarget: ViewModifier {
-    @Environment(\.mascotHoverChanged) private var hoverChanged
-    @Environment(\.isEnabled) private var isEnabled
-    // Position changes during scrolling must not invalidate the control's view.
-    private final class TrackingState {
-        var frame = CGRect.zero
-        var isHovering = false
-    }
-    @State private var tracking = TrackingState()
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
-            } action: {
-                tracking.frame = $0
-            }
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point):
-                    guard isEnabled else { return }
-                    tracking.isHovering = true
-                    hoverChanged(CGPoint(x: tracking.frame.minX + point.x, y: tracking.frame.minY + point.y))
-                case .ended:
-                    endHover()
-                }
-            }
-            .onDisappear(perform: endHover)
-            .onChange(of: isEnabled) { _, enabled in
-                if !enabled { endHover() }
-            }
-    }
-
-    private func endHover() {
-        guard tracking.isHovering else { return }
-        tracking.isHovering = false
-        hoverChanged(nil)
-    }
-
-}
-
 extension View {
     func screenTimeWebsiteOverwriteSheet(
         model: AppleProtectionModel, isActive: Bool = true
@@ -2532,7 +2472,6 @@ extension View {
         modifier(ScreenTimeWebsiteOverwriteSheetModifier(model: model, isActive: isActive))
     }
 
-    fileprivate func mascotHoverTarget() -> some View { modifier(MascotHoverTarget()) }
     func settingsPanel() -> some View { modifier(SettingsPanelModifier()) }
 }
 

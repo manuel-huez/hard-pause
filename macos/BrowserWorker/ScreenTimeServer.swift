@@ -44,9 +44,9 @@ extension ScreenTimeRequest {
         case .inspect(let filter, let apps, let code):
             return .inspection(
                 try await automation.inspect(checkAdultFilter: filter, checkAdultApps: apps, passcode: code))
-        case .install(let code, let old, let filter, let age):
+        case .install(let code, let old, let filter, let age, let repairing):
             try await automation.install(
-                passcode: code, replacing: old, enableAdultFilter: filter, appAgeRestriction: age)
+                passcode: code, replacing: old, enableAdultFilter: filter, appAgeRestriction: age, repairing: repairing)
         case .verify(let code, let filter, let age, let sharing):
             return .inspection(
                 try await automation.verify(

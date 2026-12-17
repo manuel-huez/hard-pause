@@ -56,9 +56,11 @@ struct ScreenTimeClient: AppleScreenTimeAutomating {
 
     func install(
         passcode: String, replacing existingPasscode: String?, enableAdultFilter: Bool,
-        appAgeRestriction: AppleAppAgeRestriction?
+        appAgeRestriction: AppleAppAgeRestriction?, repairing: Bool
     ) async throws {
-        guard case .done = try await call(.install(passcode, existingPasscode, enableAdultFilter, appAgeRestriction))
+        guard
+            case .done = try await call(
+                .install(passcode, existingPasscode, enableAdultFilter, appAgeRestriction, repairing))
         else { throw Failure.unavailable }
     }
 

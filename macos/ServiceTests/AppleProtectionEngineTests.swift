@@ -342,6 +342,28 @@ final class AppleProtectionEngineTests: XCTestCase {
         XCTAssertEqual(status.confirmedWebsiteTargets, targets)
         XCTAssertEqual(status.mirroredDomains, [])
         XCTAssertEqual(status.mirroredAllowedDomains, [])
+
+        var payload: [String: Any] = [
+            "restrictWeb": true, "useContentFilter": true,
+            "filterDenyList": ["https://example.com"], "filterAllowList": ["safe.example"],
+        ]
+        func read() throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        }
+        engine.refreshWebFilter(read: read)
+        XCTAssertEqual(try engine.status().screenTimeDrift, false)
+        payload.removeValue(forKey: "filterDenyList")
+        engine.refreshWebFilter(read: read)
+        XCTAssertEqual(try engine.status().screenTimeDrift, true)
+        payload = ["limitWebProxies": false]
+        engine.refreshWebFilter(read: read)
+        XCTAssertEqual(try engine.status().screenTimeDrift, true)
+        payload = [
+            "restrictWeb": true, "useContentFilter": true,
+            "filterBlacklist": ["example.com"], "siteWhitelist": [["address": "https://safe.example/"]],
+        ]
+        engine.refreshWebFilter(read: read)
+        XCTAssertEqual(try engine.status().screenTimeDrift, false)
     }
 
     func testWebsitePermitCannotBeSharedWithAnotherRunningApp() throws {
@@ -660,7 +682,9 @@ final class AppleProtectionEngineTests: XCTestCase {
             passcodeGenerator: FakeAppleLockdownPasscodeGenerator(["4820"]),
             clock: FakeServiceClock(serviceTestReading(0))
         )
+        XCTAssertThrowsError(try engine.currentProtection())
         let setup = try engine.beginSetup(setupRequest())
+        XCTAssertThrowsError(try engine.currentProtection())
 
         XCTAssertThrowsError(
             try engine.confirmSetupNotApplied(
@@ -678,12 +702,15 @@ final class AppleProtectionEngineTests: XCTestCase {
         let vault = FakeAppleLockdownVault()
         let clock = FakeServiceClock(serviceTestReading(0))
         let engine = try configuredEngine(store: store, vault: vault, clock: clock)
+        XCTAssertEqual(try engine.currentProtection().passcode, "4820")
         _ = try engine.requestEnd()
+        XCTAssertEqual(try engine.currentProtection().passcode, "4820")
 
         clock.reading = serviceTestReading(120, boot: "boot-b")
         XCTAssertEqual(try engine.status().remainingDelay, 60)
         clock.reading = serviceTestReading(180, boot: "boot-b")
         XCTAssertEqual(try engine.status().phase, .readyForRelease)
+        XCTAssertEqual(try engine.currentProtection().passcode, "4820")
 
         XCTAssertThrowsError(
             try engine.beginRelease(normalProtectionIsInactiveAndHealthy: false)
@@ -696,6 +723,7 @@ final class AppleProtectionEngineTests: XCTestCase {
         XCTAssertEqual(store.persisted.phase, .waitingForFullUnlock)
 
         let release = try engine.beginRelease(normalProtectionIsInactiveAndHealthy: true)
+        XCTAssertThrowsError(try engine.currentProtection())
         XCTAssertEqual(release.passcode, "4820")
         XCTAssertEqual(release.snapshot.phase, .releaseInProgress)
         XCTAssertFalse(vault.values.isEmpty)

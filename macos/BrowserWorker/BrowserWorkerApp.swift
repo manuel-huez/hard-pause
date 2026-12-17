@@ -8,6 +8,11 @@ private final class BrowserWorkerRuntime {
     private let protection = BrowserProtection()
     private lazy var permissionGuard = BrowserPermissionGuard { [protection] in protection.browserIdentifiers() }
     private let menu = AppStatusMenu()
+    private let reminder = ScreenTimeReminder()
+    private var screenTimeDrift = false
+    private var awaitingService = true
+    private var ownsMenu = false
+
     private let machServiceName: String
     /// Browser events and service rule changes wake checks. This slow check only covers missed events.
     private static let safetyInterval: TimeInterval = 30
@@ -16,6 +21,7 @@ private final class BrowserWorkerRuntime {
     private var cachedSnapshot: ProtectedServiceSnapshot?
     private var lastSuccessfulCheck: Date?
     private var retryServiceAfter = Date.distantPast
+    private var lastServiceSuccess: ContinuousClock.Instant?
     private var drainingUntil: Date?
     private var monitor: BrowserActivityMonitor?
     private var checkScheduled = false
@@ -29,6 +35,23 @@ private final class BrowserWorkerRuntime {
             [weak self] _ in MainActor.assumeIsolated { self?.scheduleCheck() }
         }
         defer { notify_cancel(rulesToken) }
+        var driftToken: Int32 = 0
+        notify_register_dispatch(ProtectedServiceContract.screenTimeChangedNotification, &driftToken, .main) {
+            [weak self] _ in Task { @MainActor in await self?.checkScreenTime() }
+        }
+        defer { notify_cancel(driftToken) }
+        let activations = Task { [self] in
+            for await event in NSWorkspace.shared.notificationCenter.notifications(
+                named: NSWorkspace.didActivateApplicationNotification)
+            {
+                if let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                    app.bundleIdentifier == "org.hardpause.app"
+                {
+                    reminder.appOpened()
+                }
+            }
+        }
+        defer { activations.cancel() }
         monitor = BrowserActivityMonitor(
             isBrowser: { [protection] in protection.browserIdentifiers().contains($0) },
             onChange: { [weak self] in self?.scheduleCheck() })
@@ -85,18 +108,10 @@ private final class BrowserWorkerRuntime {
     }
 
     func readiness() async -> BrowserWorkerReadiness {
-        let live: ProtectedServiceSnapshot?
-        if Date() >= retryServiceAfter {
-            live = try? await service.list()
-            if live == nil { retryServiceAfter = Date().addingTimeInterval(5) }
-        } else {
-            live = nil
-        }
+        let retrying = Date() < retryServiceAfter
+        let live = retrying ? nil : await liveSnapshot()
         let standby = live == nil ? await validatedStandbySnapshot() : nil
-        if let current = live ?? standby {
-            cachedSnapshot = current
-            retryServiceAfter = .distantPast
-        }
+        if let standby { cachedSnapshot = standby }
         let cachedActive = cachedSnapshot.map(Self.hasActiveBrowserRestrictions) == true
         let adultRulesActive =
             cachedSnapshot.map {
@@ -116,10 +131,11 @@ private final class BrowserWorkerRuntime {
         let browserRunning = NSWorkspace.shared.runningApplications.contains {
             $0.bundleIdentifier.map(browserIDs.contains) == true
         }
+        let recentlyReachable = retrying && lastServiceSuccess.map { $0.duration(to: .now) < .seconds(15) } == true
         return BrowserWorkerReadiness(
             observedAt: Date(),
             serviceReady: serviceReady,
-            serviceReachable: live != nil,
+            serviceReachable: live != nil || recentlyReachable,
             standbyReady: standby != nil,
             cachedActiveRestrictions: cachedActive,
             pausePageReady: protection.isPausePageReady,
@@ -133,9 +149,23 @@ private final class BrowserWorkerRuntime {
                     permission: Self.permissionName(browser.permission))
             },
             browserStatuses: protection.statuses,
+            cachedServiceReachability: recentlyReachable,
             checksPermissionsOnLaunch: serviceReady && live?.protection.isEnforcing == true
                 && live?.protection.issues.isEmpty == true,
             browsersClosedForMissingAccess: Array(permissionGuard.blockedBrowsers).sorted())
+    }
+
+    private func checkScreenTime() async {
+        guard ownsMenu else { return }
+        guard let status = try? await service.appleLockdownStatus(), ownsMenu else {
+            awaitingService = true
+            return
+        }
+        awaitingService = false
+        if status.expectsScreenTime, status.enablesAdultFilter, status.screenTimeDrift == nil { return }
+        screenTimeDrift = status.screenTimeDrift == true
+        reminder.update(needed: screenTimeDrift)
+        menu.update(snapshot: cachedSnapshot, ownsMenu: ownsMenu, drift: screenTimeDrift)
     }
 
     private func checkBrowserAccess() async {
@@ -144,7 +174,11 @@ private final class BrowserWorkerRuntime {
         let ownsMenu =
             current?.protection.releaseBuild.map { $0 == ReleaseVersion.build }
             ?? (BrowserWorkerClient.installedMachServices().first == machServiceName)
-        menu.update(snapshot: current, ownsMenu: ownsMenu)
+        if self.ownsMenu != ownsMenu || (ownsMenu && awaitingService && current != nil) {
+            self.ownsMenu = ownsMenu
+            if ownsMenu { await checkScreenTime() } else { reminder.update(needed: false) }
+        }
+        menu.update(snapshot: current, ownsMenu: ownsMenu, drift: screenTimeDrift)
         let closed = await permissionGuard.check(
             active: current.map(Self.hasActiveBrowserRestrictions) == true,
             permission: { [self] _ in protection.permissionStatus() },
@@ -180,13 +214,31 @@ private final class BrowserWorkerRuntime {
             configuration: configuration)
     }
 
+    private func liveSnapshot() async -> ProtectedServiceSnapshot? {
+        do {
+            let live = try await service.list()
+            lastServiceSuccess = .now
+            cachedSnapshot = live
+            retryServiceAfter = .distantPast
+            return live
+        } catch {
+            // Keep the failure category, never the request, response, or browser data.
+            let reason: String
+            switch error {
+            case ProtectedServiceClientError.timedOut: reason = "timeout"
+            case ProtectedServiceClientError.invalidReply, is DecodingError: reason = "invalid response"
+            case ProtectedServiceClientError.service: reason = "service error"
+            default: reason = "connection error"
+            }
+            NSLog("Browser protection could not read the service snapshot (%@).", reason)
+            retryServiceAfter = Date().addingTimeInterval(5)
+            return nil
+        }
+    }
+
     private func latestSnapshot() async -> ProtectedServiceSnapshot? {
         guard Date() >= retryServiceAfter else { return cachedSnapshot }
-        if let live = try? await service.list() {
-            cachedSnapshot = live
-            return live
-        }
-        retryServiceAfter = Date().addingTimeInterval(5)
+        if let live = await liveSnapshot() { return live }
         if let standby = await validatedStandbySnapshot() {
             cachedSnapshot = standby
             return standby

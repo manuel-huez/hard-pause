@@ -12,12 +12,20 @@ struct AppleScreenTimeWebsites: Equatable, Codable {
     let allowed: Set<String>
     let restrictedEntries: [String]
     let allowedEntries: [String]
+
+    func matches(_ targets: AppleWebsiteSyncTargets) -> Bool {
+        restricted == Set(targets.restricted) && allowed == Set(targets.allowed)
+            && restrictedEntries.count == targets.restricted.count && allowedEntries.count == targets.allowed.count
+    }
 }
 
 enum AppleScreenTimeAutomationError: LocalizedError, Codable {
     case unavailable
     case accessibilityRequired
     case unsupportedScreen
+    case protectionMissing
+    case missingControl(String)
+    case installationNotStarted(String)
     case unsupportedPasscodeFlow
     case existingPasscodeRequired
     case verificationRequired
@@ -47,6 +55,12 @@ enum AppleScreenTimeAutomationError: LocalizedError, Codable {
             return "Hard Pause Browser Protection is unavailable. Check protection on Home."
         case .accessibilityRequired:
             return "Allow Hard Pause Browser Protection in Accessibility."
+        case .missingControl(let name):
+            return "Could not identify the Screen Time control “\(name)”. Keep System Settings open and try again."
+        case .installationNotStarted(let reason):
+            return reason
+        case .protectionMissing:
+            return "Screen Time protection was removed outside Hard Pause."
         case .unsupportedScreen:
             return
                 "Screen Time controls were not recognized. Keep System Settings open and try again. Any saved code is retained."
@@ -93,7 +107,7 @@ protocol AppleScreenTimeAutomating {
         -> AppleScreenTimeInspection
     func install(
         passcode: String, replacing existingPasscode: String?, enableAdultFilter: Bool,
-        appAgeRestriction: AppleAppAgeRestriction?
+        appAgeRestriction: AppleAppAgeRestriction?, repairing: Bool
     ) async throws
     func verify(
         passcode: String, requiresAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?, requiresSharing: Bool
@@ -139,7 +153,7 @@ enum ScreenTimeRequest: Codable {
     case inspectCode
     case enableSharing(String?)
     case inspect(Bool, Bool, String?)
-    case install(String, String?, Bool, AppleAppAgeRestriction?)
+    case install(String, String?, Bool, AppleAppAgeRestriction?, Bool)
     case verify(String, Bool, AppleAppAgeRestriction?, Bool)
     case release(String, Bool, AppleAppAgeRestriction?)
     case restoreAppAge(String, AppleAppAgeRestriction)

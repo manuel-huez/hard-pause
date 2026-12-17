@@ -64,6 +64,8 @@ struct BrowserWorkerReadiness: Codable, Equatable {
     let browserAccess: [BrowserWorkerAccess]
     let browserStatuses: [String: String]
 
+    /// Display only. A replacement still needs a successful live service call.
+    var cachedServiceReachability: Bool? = nil
     var checksPermissionsOnLaunch: Bool? = nil
     var browsersClosedForMissingAccess: [String]? = nil
 

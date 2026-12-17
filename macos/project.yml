@@ -123,6 +123,11 @@ targets:
     platform: macOS
     sources:
       - BrowserWorker
+      - App/Theme.swift
+      - path: Resources/Fonts/Recursive-OFL.txt
+        buildPhase: resources
+      - path: ../web/mascot/first-frame.svg
+        buildPhase: resources
       - Core
       - App/ScreenTimeIPC.swift
       - App/BrowserWorkerIPC.swift

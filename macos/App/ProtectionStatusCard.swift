@@ -5,6 +5,7 @@ struct ProtectionStatusCard: View {
     @EnvironmentObject private var updater: AppUpdater
     var showsAllActions = false
     @State private var showsSetup = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,6 +30,7 @@ struct ProtectionStatusCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(PauseButtonStyle(primary: true))
         .settingsPanel()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.protectionStatus)
         .sheet(isPresented: $showsSetup) {
             AppleProtectionSetupView(model: model.appleProtection)
         }
@@ -82,10 +84,15 @@ struct ProtectionStatusCard: View {
                 }
             }
         case .screenTime:
-            Button("Continue Screen Time update") {
-                switch model.appleProtection.automationRequest {
-                case .setup, .inspectCode, nil: showsSetup = true
-                default: model.appleProtection.showAutomationConfirmation()
+            if model.appleProtection.needsRestore {
+                Text("Screen Time protection was removed outside Hard Pause.")
+                Button("Restore Screen Time protection") { model.appleProtection.requestAutomation(.repairProtection) }
+            } else {
+                Button("Continue Screen Time update") {
+                    switch model.appleProtection.automationRequest {
+                    case .setup, .inspectCode, nil: showsSetup = true
+                    default: model.appleProtection.showAutomationConfirmation()
+                    }
                 }
             }
         case .enableLogin:
