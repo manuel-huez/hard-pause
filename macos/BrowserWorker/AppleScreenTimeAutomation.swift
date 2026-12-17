@@ -877,11 +877,13 @@ private actor ScreenTimeAccessibilityWorker {
             guard start.focusedField != nil else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
             try await bringToFront(start.processID)
             for digit in code.utf8 {
-                let current = try codePrompt(expecting: stage)
-                guard current.stage == start.stage, let field = current.focusedField,
-                    current.processID == start.processID
+                // macOS 27 replaces the empty box with one "Passcode" dot per typed digit, so
+                // count fields only at the start. Then follow the focused element in the same prompt.
+                guard let prompt = try credentialPrompt(),
+                    promptStage(in: try nodes(prompt), expecting: stage) == start.stage,
+                    let field = try focusedPasscodeField(in: prompt, processID: start.processID)
                 else { throw AppleScreenTimeAutomationError.verificationRequired }
-                try typeDigit(digit, into: field, of: current.processID)
+                try typeDigit(digit, into: field, of: start.processID)
                 try await Task.sleep(for: .milliseconds(90))
             }
         }
@@ -928,6 +930,23 @@ private actor ScreenTimeAccessibilityWorker {
             }
         }
         throw AppleScreenTimeAutomationError.verificationRequired
+    }
+
+    private func focusedPasscodeField(in prompt: AXUIElement, processID: pid_t) throws -> AXUIElement? {
+        var owner: pid_t = 0
+        guard let focused = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
+            AXUIElementGetPid(focused, &owner) == .success, owner == processID,
+            try strings.passcodeField(
+                role: role(focused), subrole: text(focused, kAXSubroleAttribute), labels: try matchingLabels(focused),
+                focusable: true)
+        else { return nil }
+        var node = focused
+        for _ in 0..<30 {
+            if CFEqual(node, prompt) { return focused }
+            guard let parent = element(node, kAXParentAttribute) else { return nil }
+            node = parent
+        }
+        return nil
     }
 
     private func typeDigit(_ digit: UInt8, into field: AXUIElement, of processID: pid_t) throws {
