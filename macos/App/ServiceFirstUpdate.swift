@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Sparkle
 
-struct ServiceFirstUpdate {
+struct ServiceFirstUpdate: Equatable {
     let build: UInt64
     let archiveURL: URL
     let signature: Data
@@ -11,6 +11,7 @@ struct ServiceFirstUpdate {
     enum Failure: LocalizedError {
         case timedOut
         case appUnavailable
+        case changed
         case invalidFeed
         case invalidArchive
         case serviceDidNotUpdate
@@ -22,6 +23,7 @@ struct ServiceFirstUpdate {
             switch self {
             case .timedOut: "This step took too long. Keep Hard Pause open and try again."
             case .appUnavailable: "The app update for the installed protection is not available yet."
+            case .changed: "The update changed after protection was checked."
             case .invalidFeed: "The signed update feed is invalid."
             case .invalidArchive: "The downloaded update did not pass signature checks."
             case .serviceDidNotUpdate: "Protection did not finish updating. The app was not replaced."
@@ -63,12 +65,12 @@ struct ServiceFirstUpdate {
         return Self(build: build, archiveURL: archiveURL, signature: signature, length: length)
     }
 
-    func matches(_ item: SUAppcastItem) -> Bool {
-        let enclosure = item.propertiesDictionary["enclosure"] as? [String: String]
-        return UInt64(item.versionString) == build
-            && item.fileURL == archiveURL
-            && item.contentLength == length
-            && Data(base64Encoded: enclosure?["sparkle:edSignature"] ?? "") == signature
+    static func offer(_ item: SUAppcastItem) -> Self? {
+        guard !item.isInformationOnlyUpdate, let build = UInt64(item.versionString),
+            let url = item.fileURL, let enclosure = item.propertiesDictionary["enclosure"] as? [String: String],
+            let encoded = enclosure["sparkle:edSignature"], let signature = Data(base64Encoded: encoded)
+        else { return nil }
+        return Self(build: build, archiveURL: url, signature: signature, length: item.contentLength)
     }
 
     func verifiedBundle() async throws -> (bundle: URL, directory: URL) {

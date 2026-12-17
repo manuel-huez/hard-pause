@@ -29,11 +29,20 @@ struct ScreenTimeClient: AppleScreenTimeAutomating {
                 return
             }
             proxy.perform(data as NSData) { completion.finish($0 as Data) }
+            if case .appUpdate = request {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 12) { completion.finish(nil) }
+            }
         }
         guard let response, let reply = try? JSONDecoder().decode(ScreenTimeReply.self, from: response)
         else { throw Failure.unavailable }
         if case .failure(let error) = reply { throw error }
         return reply
+    }
+
+    // Renew the worker's one-minute quiet period without running any automation.
+    func appUpdateInProgress() async -> Bool {
+        guard case .done = try? await call(.appUpdate) else { return false }
+        return true
     }
 
     func inspectCode() async throws -> Bool {

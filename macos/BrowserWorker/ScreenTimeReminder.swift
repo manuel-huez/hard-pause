@@ -45,6 +45,7 @@ final class ScreenTimeReminder {
             guard panel != nil else { return }
             wake?.cancel()
             wake = nil
+            snoozedUntil = nil
             panel?.orderOut(nil)
             panel = nil
             openingRestore = false
@@ -112,9 +113,10 @@ final class ScreenTimeReminder {
         guard panel != nil else { return }
         panel?.orderOut(nil)
         wake?.cancel()
-        snoozedUntil = Date().addingTimeInterval(TimeInterval(seconds))
+        let delay = max(TimeInterval(seconds), snoozedUntil?.timeIntervalSinceNow ?? 0)
+        snoozedUntil = Date().addingTimeInterval(delay)
         wake = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             self?.show()
         }
     }
@@ -136,7 +138,10 @@ final class ScreenTimeReminder {
 
     private func notify() async {
         let center = UNUserNotificationCenter.current()
-        guard (try? await center.requestAuthorization(options: [.alert])) == true, panel != nil else { return }
+        guard !ScreenTimeAutomationActivity.shared.isBusy,
+            (try? await center.requestAuthorization(options: [.alert])) == true,
+            !ScreenTimeAutomationActivity.shared.isBusy, panel != nil
+        else { return }
         let content = UNMutableNotificationContent()
         content.title = "Screen Time protection was removed outside Hard Pause"
         content.body = "You set up this protection. Restore it to keep your plan working."

@@ -149,22 +149,34 @@ final class AppModel: ObservableObject {
     }
 
     enum UpdateStep: String, CaseIterable {
+        case prepare = "Prepare"
+        case protection = "Protection"
+        case access = "Access"
         case download = "Download"
-        case protection = "Update protection"
-        case access = "Allow access"
-        case install = "Install app"
+        case install = "Install"
         case restart = "Restart"
     }
 
     enum UpdateProgress: Equatable {
         case running(UpdateStep)
+        case downloadingProtection
+        case downloading(Int)
         case needsAccess
         case failed(UpdateStep, String)
+
+        var isRunning: Bool {
+            switch self {
+            case .running, .downloadingProtection, .downloading: true
+            case .needsAccess, .failed: false
+            }
+        }
 
         var step: UpdateStep {
             switch self {
             case .running(let step), .failed(let step, _): step
             case .needsAccess: .access
+            case .downloadingProtection: .prepare
+            case .downloading: .download
             }
         }
     }

@@ -167,6 +167,7 @@ enum ScreenTimeCode {
 
 // Only the app has the operation lock and service credentials. Never include a code in a reply.
 enum ScreenTimeRequest: Codable {
+    case appUpdate
     case inspectCode
     case enableSharing(String?)
     case inspect(Bool, Bool, String?)

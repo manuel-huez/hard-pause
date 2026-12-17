@@ -68,6 +68,8 @@ final class ScreenTimeServer: NSObject, NSXPCListenerDelegate, ScreenTimeXPC {
 extension ScreenTimeRequest {
     @MainActor func run(using automation: any AppleScreenTimeAutomating) async throws -> ScreenTimeReply {
         switch self {
+        case .appUpdate:
+            return .done
         case .inspectCode:
             return .codePresent(try await automation.inspectCode())
         case .enableSharing(let code):
