@@ -158,6 +158,11 @@ targets:
       properties:
         CFBundleDisplayName: Hard Pause Browser Protection
         CFBundleName: Hard Pause Browser Protection
+        # Allow HTTP rating checks. Keep default transport security for the blocklist.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSExceptionDomains:
+            blocklistproject.github.io: {}
         HardPauseRequiredPermissions:
           - Accessibility
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -217,6 +222,7 @@ targets:
       - BrowserWorker/RunningProcessAuthentication.swift
       - App/AppModel.swift
       - BrowserWorker/BrowserPermissionGuard.swift
+      - BrowserWorker/AdultRating.swift
       - App/AppleProtectionModel.swift
       - BrowserWorker/AppleScreenTimeAutomation.swift
       - BrowserWorker/LocalPausePageServer.swift

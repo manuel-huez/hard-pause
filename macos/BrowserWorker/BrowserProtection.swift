@@ -62,6 +62,7 @@ final class BrowserProtection: ObservableObject {
 
     func check(
         snapshot: ProtectedServiceSnapshot?,
+        onPositiveRating: @escaping @MainActor () -> Void,
         currentSnapshot: @escaping @MainActor @Sendable () async -> ProtectedServiceSnapshot?
     ) async {
         guard !isChecking, !isMigratingLocalPauseTabs else { return }
@@ -79,7 +80,8 @@ final class BrowserProtection: ObservableObject {
             return
         }
         let rules = await currentSnapshot().map(BrowserURLMatcher.rules) ?? []
-        let outcome = await accessibility.check(rules: rules, page: page, adultDomains: database)
+        let outcome = await accessibility.check(
+            rules: rules, page: page, adultDomains: database, onPositiveRating: onPositiveRating)
         if outcome.mayHaveRedirected { possiblePauseTabs += 1 }
         statuses[BrowserWorkerIdentity.accessEntry] = outcome.status
     }

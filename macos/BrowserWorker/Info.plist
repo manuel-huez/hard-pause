@@ -28,5 +28,15 @@
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>blocklistproject.github.io</key>
+			<dict/>
+		</dict>
+	</dict>
 </dict>
 </plist>

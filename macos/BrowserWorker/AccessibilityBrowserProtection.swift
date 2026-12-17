@@ -11,6 +11,7 @@ final class AccessibilityBrowserProtection {
     private static let returnKeyCode: CGKeyCode = 36
     private static let webAreaRole = "AXWebArea"
     private static let discoveryInterval: TimeInterval = 30
+    private let ratings = AdultRatingStore()
     private var discovered: Set<String> = []
     private var discoveredAt: Date?
     private var lastNewTab: (pid: pid_t, url: URL, at: Date)?
@@ -57,8 +58,17 @@ final class AccessibilityBrowserProtection {
     }
 
     func check(
-        rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil
+        rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase?,
+        onPositiveRating: @escaping @MainActor () -> Void
     ) async -> Outcome {
+        var checkedRating = false
+        defer { if !checkedRating { ratings.resetNavigation() } }
+        func matches(_ url: URL) -> Bool {
+            BrowserURLMatcher.matches(url, rules: rules, adultDomains: adultDomains) {
+                checkedRating = true
+                return ratings.blocked(url, onPositive: onPositiveRating)
+            }
+        }
         func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
         guard AXIsProcessTrusted() else { return done("Allow Hard Pause Browser Protection in Accessibility.") }
         guard let browser = NSWorkspace.shared.frontmostApplication,
@@ -82,7 +92,7 @@ final class AccessibilityBrowserProtection {
             let observedURL = Self.url(from: Self.attribute(target.document, kAXURLAttribute))
         else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
         guard observedURL != page,
-            BrowserURLMatcher.matches(observedURL, rules: rules, adultDomains: adultDomains)
+            matches(observedURL)
         else {
             if adultDomains == nil && rules.contains(where: \.blocksAdultWebsites) {
                 return done("Adult website list unavailable · check Settings")
@@ -100,7 +110,7 @@ final class AccessibilityBrowserProtection {
             CFEqual(currentTarget.document, target.document),
             let currentURL = Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)),
             currentURL.absoluteString == observedURL.absoluteString,
-            BrowserURLMatcher.matches(currentURL, rules: rules, adultDomains: adultDomains)
+            matches(currentURL)
         else { return done("The browser changed before the blocked page could be redirected.") }
 
         if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),

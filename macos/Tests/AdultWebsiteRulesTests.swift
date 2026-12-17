@@ -149,6 +149,137 @@ final class AdultWebsiteRulesTests: XCTestCase {
         }
     }
 
+    func testRatingMatchesOnlyHeaderOrExactHeadMetadata() throws {
+        let rta = "RTA-5042-1996-1400-1577-RTA"
+        let tag = "<meta name='rating' content='\(rta)'>"
+        func classify(_ html: String, _ headers: [String: String] = [:], status: Int = 200) -> AdultRating {
+            let response = HTTPURLResponse(
+                url: URL(string: "https://example.org")!, statusCode: status,
+                httpVersion: nil, headerFields: headers)!
+            return AdultRating.classify(response, body: Data(html.utf8))
+        }
+        XCTAssertEqual(classify("", ["rAtInG": "other, \(rta.lowercased())"]), .positive)
+        for html in [
+            "<head><meta NAME=' RaTiNg ' content=' \(rta.lowercased()) '></head>",
+            "<HEAD><META content=\"\(rta)\" http-equiv=Rating></HEAD>",
+            "<!doctype html><html><title>A</title><script>1</script>\(tag)",
+            "<style>p { color: red }</style><!-- comment -->\(tag)",
+        ] {
+            XCTAssertEqual(classify(html), .positive, html)
+        }
+        for html in [
+            "<head></head><body>\(rta)\(tag)</body>", "<head><!-- \(tag) --></head>",
+            "<meta name='description' content='\(rta)'>", "<meta name=rating content='NOT-\(rta)'>",
+            "<script>const text = '\(tag)'</script>", "<title>\(tag)</title>", "<div>\(tag)",
+            "<meta name=other http-equiv=rating content='\(rta)'>", "text \(tag)",
+            "<head><meta name=rating content='\(rta)'",
+        ] {
+            XCTAssertEqual(classify(html), .negative, html)
+        }
+        XCTAssertEqual(classify(tag, ["Content-Type": "text/plain"]), .negative)
+        XCTAssertEqual(classify("<title>Just a moment...</title>"), .unknown)
+        XCTAssertEqual(classify("<script>cf-chl</script>"), .unknown)
+        XCTAssertEqual(classify("", ["CF-Mitigated": "challenge"]), .unknown)
+        XCTAssertEqual(classify("captcha", status: 403), .unknown)
+        XCTAssertEqual(classify("challenge", status: 503), .unknown)
+    }
+
+    func testRatingDoesNotFetchBlockedOrExceptedPages() throws {
+        let database = try AdultDomainDatabase(data: fixture(["adult.example"]), minimumCount: 1)
+        let rule = ProtectedRules(
+            blockedDomains: [], allowedDomains: ["allowed.example"],
+            blocksStarterAdultSites: false, blocksAdultWebsites: true)
+        let manual = ProtectedRules(blockedDomains: ["manual.example"], blocksStarterAdultSites: false)
+        for host in ["adult.example", "manual.example", "allowed.example"] {
+            let url = try XCTUnwrap(URL(string: "https://\(host)/"))
+            let matched = BrowserURLMatcher.matches(url, rules: [rule, manual], adultDomains: database) {
+                XCTFail("Unexpected rating request")
+                return false
+            }
+            XCTAssertEqual(matched, host != "allowed.example")
+        }
+        let url = try XCTUnwrap(URL(string: "https://unlisted.example/"))
+        XCTAssertFalse(BrowserURLMatcher.matches(url, rules: [manual], adultRating: { true }))
+        XCTAssertTrue(BrowserURLMatcher.matches(url, rules: [rule], adultRating: { true }))
+    }
+
+    func testRatingExcludesLocalAndCredentialedDestinations() throws {
+        for value in [
+            "file:///index.html", "http://127.0.0.1:8000/BlockedPage/index.html", "http://127.1/",
+            "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://[fd00::1]/", "https://10.1.1.1/",
+            "http://192.168.1.1/", "http://169.254.169.254/", "https://localhost./", "http://printer/",
+            "http://example.local/", "https://user:pass@example.org/",
+        ] {
+            XCTAssertNil(RatingDestination.host(try XCTUnwrap(URL(string: value))), value)
+        }
+        XCTAssertEqual(RatingDestination.host(URL(string: "https://WWW.Example.org/")!), "www.example.org")
+    }
+
+    @MainActor
+    func testRatingRechecksOnNavigationAndPersistsBySite() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("ratings.json")
+        var time = Date(timeIntervalSince1970: 0)
+        var requests: [URL] = []
+        var result = AdultRating.unknown
+        var notifications = 0
+        func load() -> AdultRatingStore {
+            AdultRatingStore(
+                file: file, now: { time },
+                fetch: { url in
+                    requests.append(url)
+                    if result == .unknown { throw URLError(.timedOut) }
+                    return result
+                })
+        }
+        var store = load()
+        func visit(_ path: String) -> Bool {
+            store.blocked(URL(string: "https://\(path)")!) { notifications += 1 }
+        }
+        XCTAssertFalse(visit("video.example.co.uk/private?token=secret"))
+        XCTAssertFalse(visit("example.co.uk/second"))
+        await store.waitForChecks()
+        XCTAssertEqual(requests.count, 1)
+        store = load()
+        time.addTimeInterval(299)
+        XCTAssertFalse(visit("example.co.uk/third"))
+        time.addTimeInterval(1)
+        XCTAssertFalse(visit("example.co.uk/third"))  // Safety check is not a navigation.
+        await store.waitForChecks()
+        XCTAssertEqual(requests.count, 1)
+
+        result = .negative
+        XCTAssertFalse(visit("example.co.uk/fourth"))
+        await store.waitForChecks()
+        XCTAssertEqual(requests.last?.path, "/fourth")
+        store = load()
+        time.addTimeInterval(86_399)
+        XCTAssertFalse(visit("video.example.co.uk/next"))
+        await store.waitForChecks()
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(notifications, 0)
+
+        result = .positive
+        time.addTimeInterval(1)
+        XCTAssertFalse(visit("video.example.co.uk/labelled"))
+        await store.waitForChecks()
+        XCTAssertEqual(notifications, 1)
+        XCTAssertTrue(visit("example.co.uk/different"))
+        store = load()
+        time.addTimeInterval(31 * 86_400)
+        XCTAssertTrue(visit("other.example.co.uk/"))
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertFalse(visit("different.co.uk/"))
+        await store.waitForChecks()
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(text.contains("example"))
+        XCTAssertFalse(text.contains("secret"))
+        XCTAssertFalse(text.contains("labelled"))
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+    }
+
     func testUnexpectedLargeListShrinkKeepsPreviousDatabase() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

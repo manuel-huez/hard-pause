@@ -5,6 +5,7 @@ pub mod encrypted_state;
 pub mod lifecycle;
 pub mod policy;
 pub mod protection;
+mod rating;
 pub mod restrictions;
 pub mod transaction;
 
@@ -195,6 +196,16 @@ fn dispatch_result(input: &[u8]) -> Result<Value, &'static str> {
             let input: restrictions::UnionRequest = args(request.args)?;
             Ok(json!(restrictions::union(input)))
         }
+        "rating.site" => {
+            let input: TextArgs = args(request.args)?;
+            let host = input.value.as_str();
+            Ok(json!(if policy::is_literal_ip_address(host) {
+                host
+            } else {
+                psl::domain_str(host).unwrap_or(host)
+            }))
+        }
+        "rating.labelled" => Ok(json!(rating::labelled(args(request.args)?))),
         "policy.normalize_domain" => {
             let input: TextArgs = args(request.args)?;
             Ok(json!({"value": policy::normalize_domain(&input.value)}))

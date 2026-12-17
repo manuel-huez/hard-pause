@@ -13,7 +13,8 @@ enum BrowserURLMatcher {
     }
 
     static func matches(
-        _ url: URL, rules: [ProtectedRules], adultDomains: AdultDomainDatabase? = nil
+        _ url: URL, rules: [ProtectedRules], adultDomains: AdultDomainDatabase? = nil,
+        adultRating: () -> Bool = { false }
     ) -> Bool {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
             let host = url.host,
@@ -28,17 +29,25 @@ enum BrowserURLMatcher {
         } catch {
             return true  // Do not allow a URL during an unexpected shared-core failure.
         }
-        return rules.contains { rule in
+        var needsRating = false
+        for rule in rules {
             if rule.allowedDomains.contains(where: {
                 DomainRule.browserHost($0) == DomainRule.browserHost(normalizedHost)
             }) {
-                return false
+                continue
             }
-            return (rule.blocksAdultWebsites && adultDomains?.contains(normalizedHost) == true)
-                || rule.allBlockedDomains.contains(where: {
-                    DomainRule.browserHost($0) == DomainRule.browserHost(normalizedHost)
-                })
-                || rule.blockedURLPatterns.contains { URLPatternRule.matches(url, pattern: $0) }
+            if rule.blocksAdultWebsites {
+                if adultDomains?.contains(normalizedHost) == true { return true }
+                needsRating = true
+            }
+            if rule.allBlockedDomains.contains(where: {
+                DomainRule.browserHost($0) == DomainRule.browserHost(normalizedHost)
+            })
+                || rule.blockedURLPatterns.contains(where: { URLPatternRule.matches(url, pattern: $0) })
+            {
+                return true
+            }
         }
+        return needsRating && adultRating()
     }
 }
