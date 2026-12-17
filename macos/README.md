@@ -34,9 +34,11 @@ builds can reset macOS permissions. Signing does not grant permissions; setup
 still needs approval. CI tests can use `CODE_SIGNING_ALLOWED=NO`.
 
 The app uses an iCloud Keychain group for the Screen Time code backup, so its
-signature needs a provisioning profile with Keychain Sharing for `org.hardpause.app`:
-`Hard Pause Mac Development` for Debug and `Hard Pause Developer ID` for Release.
-The release workflow installs the Developer ID profile from the
+signature needs a provisioning profile. Development builds let Xcode create it:
+sign in to Xcode with team `ZBX6C7BJ5X`, and the build scripts pass
+`-allowProvisioningUpdates`. A new Mac must be registered in that team; add
+`-allowProvisioningDeviceRegistration` to one build to register it. The Developer ID
+workflow installs the `Hard Pause Developer ID` profile from the
 `APPLE_DEVELOPER_ID_PROFILE_BASE64` secret.
 
 The build produces `HardPause.app`, `hard-pause-service`, and the `hard-pause`

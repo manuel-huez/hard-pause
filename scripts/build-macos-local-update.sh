@@ -15,13 +15,10 @@ app="$archive/Products/Applications/HardPause.app"
 command -v xcodegen >/dev/null || { echo 'xcodegen is required' >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo 'Xcode is required' >&2; exit 1; }
 
-identity="${HARD_PAUSE_SIGN_IDENTITY:-}"
-if [[ -z "$identity" ]]; then
-    identity="$(security find-identity -v -p codesigning \
-        | sed -nE 's/^[[:space:]]*[0-9]+\) [[:xdigit:]]{40} "(Apple Development: [^"]+)".*$/\1/p')"
-fi
+identity="$(security find-identity -v -p codesigning \
+    | sed -nE 's/^[[:space:]]*[0-9]+\) [[:xdigit:]]{40} "(Apple Development: [^"]+)".*$/\1/p')"
 [[ -n "$identity" && "$identity" != *$'\n'* ]] || {
-    echo 'Set HARD_PAUSE_SIGN_IDENTITY to one enrolled Apple Development identity.' >&2
+    echo 'Expected exactly one valid Apple Development identity.' >&2
     exit 1
 }
 
@@ -32,8 +29,7 @@ xcodebuild -quiet archive \
     -configuration Release -destination 'generic/platform=macOS' \
     -archivePath "$archive" \
     -derivedDataPath "$output/DerivedData" \
-    CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=ZBX6C7BJ5X \
-    CODE_SIGN_IDENTITY="$identity" \
+    -allowProvisioningUpdates DEVELOPMENT_TEAM=ZBX6C7BJ5X \
     CURRENT_PROJECT_VERSION="$build_number" \
     SPARKLE_EDDSA_PUBLIC_KEY='hqO11mB5r81uup2mbAJ1oYRwbVbEFxczONdXHFZVD8U='
 

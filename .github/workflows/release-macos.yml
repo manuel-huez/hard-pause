@@ -112,6 +112,7 @@ jobs:
             -clonedSourcePackagesDirPath "$PWD/build/release/packages" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_IDENTITY="$APPLE_DEVELOPER_ID_IDENTITY" \
+            HARD_PAUSE_APP_PROFILE='Hard Pause Developer ID' \
             SPARKLE_EDDSA_PUBLIC_KEY="$SPARKLE_EDDSA_PUBLIC_KEY"
           app='build/release/HardPause.xcarchive/Products/Applications/HardPause.app'
           [[ -d "$app" ]] || { echo 'Archive has no app' >&2; exit 1; }

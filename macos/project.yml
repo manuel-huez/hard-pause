@@ -82,11 +82,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.hardpause.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_HARDENED_RUNTIME: YES
-      configs:
-        Debug:
-          PROVISIONING_PROFILE_SPECIFIER: Hard Pause Mac Development
-        Release:
-          PROVISIONING_PROFILE_SPECIFIER: Hard Pause Developer ID
+        # Xcode manages the development profile. The Developer ID release names its own.
+        CODE_SIGN_STYLE: Automatic
+        PROVISIONING_PROFILE_SPECIFIER: $(HARD_PAUSE_APP_PROFILE)
     dependencies:
       - target: HardPauseService
         embed: false

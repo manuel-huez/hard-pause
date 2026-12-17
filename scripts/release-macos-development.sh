@@ -91,8 +91,7 @@ if [[ "$mode" == prepare ]]; then
         -configuration Release -destination 'generic/platform=macOS' \
         -archivePath "$out/HardPause.xcarchive" \
         -clonedSourcePackagesDirPath "$packages" \
-        CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$team" \
-        CODE_SIGN_IDENTITY="$identity" \
+        -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" \
         SPARKLE_EDDSA_PUBLIC_KEY="$public_key"
 
     [[ -d "$app" ]] || fail 'Archive has no app'
