@@ -156,8 +156,6 @@ struct ContentView: View {
                 return
             }
             if url.scheme == "hardpause", url.host == "check-for-updates" {
-                NSApp.activate()
-                NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
                 selection = .home
                 updater.checkForUpdates()
                 return

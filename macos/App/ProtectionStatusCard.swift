@@ -143,12 +143,12 @@ struct ProtectionStatusCard: View {
             Text(updateTitle(progress)).font(PauseFont.display(24))
             Text(updateDetail(progress)).font(PauseFont.body(14)).foregroundStyle(PauseTheme.muted)
         }
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             ForEach(Array(steps.enumerated()), id: \.element) { index, step in
                 if index > 0 {
                     Capsule()
                         .fill(index <= current ? PauseTheme.coral : PauseTheme.stroke)
-                        .frame(width: 18, height: 2)
+                        .frame(width: 12, height: 2)
                 }
                 HStack(spacing: 6) {
                     stepMarker(index: index, current: current, progress: progress)
@@ -161,8 +161,10 @@ struct ProtectionStatusCard: View {
         .padding(.top, 4)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: progress)
         switch progress {
-        case .running:
+        case .running, .downloadingProtection:
             EmptyView()
+        case .downloading(let percent):
+            ProgressView(value: Double(percent), total: 100)
         case .needsAccess:
             accessButton
         case .failed:
@@ -192,7 +194,7 @@ struct ProtectionStatusCard: View {
         switch progress {
         case .failed(let step, _): "\(step.rawValue) failed"
         case .needsAccess: "One step needs you"
-        case .running: "Updating Hard Pause"
+        case .running, .downloadingProtection, .downloading: "Updating Hard Pause"
         }
     }
 
@@ -201,11 +203,14 @@ struct ProtectionStatusCard: View {
         case .failed(_, let message): message
         case .needsAccess:
             "Allow Hard Pause Browser Protection in Accessibility. The update continues by itself."
-        case .running(.download): "Downloading the new version…"
+        case .running(.prepare): "Checking for updates…"
+        case .downloadingProtection: "Downloading the protection update…"
+        case .running(.download): "Downloading…"
+        case .downloading(let percent): "Downloading… \(percent)%"
         case .running(.protection): "Installing the new protection. Your blocks stay on."
         case .running(.access): "Checking browser access…"
-        case .running(.install): "Continue in the app update window."
-        case .running(.restart): "Restarting Hard Pause…"
+        case .running(.install): "Installing…"
+        case .running(.restart): "Restarting…"
         }
     }
 }

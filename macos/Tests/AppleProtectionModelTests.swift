@@ -153,6 +153,26 @@ final class AppleProtectionModelTests: XCTestCase {
         XCTAssertTrue(model.hasError)
     }
 
+    func testUpdateHidesScreenTimeReminderAndKeepsItHiddenBetweenRequests() async throws {
+        let activity = ScreenTimeAutomationActivity.shared
+        let server = ScreenTimeServer()
+        defer {
+            server.listener.invalidate()
+            activity.changed = { _ in }
+        }
+        var changes: [Bool] = []
+        activity.changed = { changes.append($0) }
+        let request = try JSONEncoder().encode(ScreenTimeRequest.appUpdate)
+        let response = await withCheckedContinuation { continuation in
+            server.perform(request as NSData) { continuation.resume(returning: $0 as Data) }
+        }
+        guard case .done = try JSONDecoder().decode(ScreenTimeReply.self, from: response) else {
+            return XCTFail("The worker refused the update activity")
+        }
+        XCTAssertEqual(changes, [true, false])
+        XCTAssertTrue(activity.isBusy)
+    }
+
     func testScreenTimeEndpointRefusesUnsignedCallerBeforeDispatch() async {
         let server = ScreenTimeServer()
         defer { server.listener.invalidate() }

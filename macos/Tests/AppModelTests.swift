@@ -1,4 +1,5 @@
 import Foundation
+import Sparkle
 import XCTest
 
 @MainActor
@@ -133,16 +134,39 @@ final class AppModelTests: XCTestCase {
         while updater.isPreparingUpdate && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.updateProgress, .failed(.access, ServiceFirstUpdate.Failure.timedOut.localizedDescription))
         permission = "granted"
-        var installed = false
-        updater.beginUpdate(latest: { update }, install: { installed = true })
+        let driver = updater.driver
+        var choice: SPUUserUpdateChoice?
+        updater.beginUpdate(
+            latest: { update },
+            install: {
+                choice = driver.choice(for: update, stage: .notDownloaded)
+            })
         while updater.isPreparingUpdate && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(installed)
+        XCTAssertEqual(choice, .install)
+        XCTAssertEqual(model.updateProgress, .running(.download))
+        driver.showDownloadInitiated(cancellation: {})
+        driver.showDownloadDidReceiveExpectedContentLength(200)
+        driver.showDownloadDidReceiveData(ofLength: 30)
+        driver.showDownloadDidReceiveData(ofLength: 70)
+        XCTAssertEqual(model.updateProgress, .downloading(50))
+        driver.showDownloadDidStartExtractingUpdate()
         XCTAssertEqual(model.updateProgress, .running(.install))
+        choice = nil
+        driver.showReady { choice = $0 }
+        XCTAssertEqual(choice, .install)
         let safe = await updater.checkInstallationSafety(build: build)
         XCTAssertTrue(safe)
         service.installedBuild += 1
         let changed = await updater.checkInstallationSafety(build: build)
         XCTAssertFalse(changed)
+
+        let other = ServiceFirstUpdate(
+            build: build + 1, archiveURL: update.archiveURL, signature: update.signature, length: update.length)
+        XCTAssertEqual(driver.choice(for: other, stage: .installing), .skip)
+        choice = nil
+        driver.showReady { choice = $0 }
+        XCTAssertEqual(choice, .skip)
+        XCTAssertEqual(model.updateProgress, .failed(.install, ServiceFirstUpdate.Failure.changed.localizedDescription))
         XCTAssertEqual(service.managedRequests, 0)
         XCTAssertEqual(service.listCalls, 1)
     }

@@ -6,7 +6,9 @@ import Sparkle
 @MainActor
 final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     private weak var model: AppModel?
-    private var controller: SPUStandardUpdaterController?
+    private var sparkle: SPUUpdater?
+    private(set) lazy var driver = AppUpdateDriver(owner: self)
+    private var reminderTask: Task<Void, Never>?
     nonisolated private static let updateTimeout: Duration = .seconds(300)
     private var preparation: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -27,35 +29,36 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     private(set) var installationIsStarting = false
     private(set) var recoveryTerminationIsPending = false
 
-    var isConfigured: Bool { controller != nil }
+    var isConfigured: Bool { sparkle != nil }
 
     var canCheckForUpdates: Bool {
-        controller?.updater.canCheckForUpdates == true && Self.canUpdate(model)
+        sparkle?.canCheckForUpdates == true && sparkle?.sessionInProgress == false && Self.canUpdate(model)
             && !installationIsStarting && !isPreparingUpdate
     }
 
     func checkForUpdates() {
-        guard !isPreparingUpdate else { return }
-        guard canCheckForUpdates else {
-            if installationIsStarting { return }
+        bringUpdateForward()
+        guard !isPreparingUpdate, !installationIsStarting else { return }
+        if sparkle?.sessionInProgress == true {
+            if case .failed(let step, _) = model?.updateProgress {
+                model?.updateProgress = .failed(step, "The previous update is still stopping. Try again shortly.")
+            }
+            return
+        }
+        guard canCheckForUpdates, let sparkle else {
             model?.updateProgress = .failed(
-                .download,
+                .prepare,
                 isConfigured
                     ? "Wait for Screen Time and protection checks to finish."
                     : "App updates are unavailable in this build.")
             return
         }
-        if let controller, controller.updater.sessionInProgress, approvedUpdate != nil {
-            if case .failed = model?.updateProgress {
-                model?.updateProgress = .running(.install)
-                startDeadline(Self.updateTimeout)
-            }
-            controller.checkForUpdates(nil)
-            return
-        }
-        beginUpdate(latest: ServiceFirstUpdate.latest) { [weak self] in
-            self?.controller?.checkForUpdates(nil)
-        }
+        beginUpdate(latest: ServiceFirstUpdate.latest) { sparkle.checkForUpdates() }
+    }
+
+    private func bringUpdateForward() {
+        NSApp?.activate()
+        NSApp?.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
     }
 
     func beginUpdate(
@@ -63,7 +66,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         latest: @escaping () async throws -> ServiceFirstUpdate,
         install: @escaping () -> Void
     ) {
-        model?.updateProgress = .running(.download)
+        model?.updateProgress = .running(.prepare)
+        keepReminderHidden()
         isPreparingUpdate = true
         approvedUpdate = nil
         installationApproval = nil
@@ -82,7 +86,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
                 try await prepareService(for: update)
                 try Task.checkCancellation()
                 approvedUpdate = update
-                model?.updateProgress = .running(.install)
+                startDeadline(timeout)
+                model?.updateProgress = .running(.download)
                 install()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -104,6 +109,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             self.isPreparingUpdate = false
             self.cancelInstallationCheck()
             self.failUpdate(ServiceFirstUpdate.Failure.timedOut)
+            self.driver.cancel()
         }
     }
 
@@ -117,8 +123,13 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     func mayFinishInstallation() -> Bool {
         if let approval = installationApproval {
             installationApproval = nil
-            return installationIsStarting && approvedUpdate?.build == approval.build
-                && approval.checkedAt.duration(to: .now) < .seconds(5) && Self.canUpdate(model)
+            guard installationIsStarting, approvedUpdate?.build == approval.build,
+                approval.checkedAt.duration(to: .now) < .seconds(5), Self.canUpdate(model)
+            else {
+                failUpdate(ServiceFirstUpdate.Failure.restartNotSafe)
+                return false
+            }
+            return true
         }
         guard installationIsStarting, installationCheck == nil, let approvedUpdate else { return false }
         installationCheck = Task { @MainActor [weak self] in
@@ -159,11 +170,25 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             Task { @MainActor [weak self] in self?.recoverAfterUpdateIfNeeded() }
         }
         guard Self.hasReleaseConfiguration else { return }
-        controller = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: self,
-            userDriverDelegate: nil
-        )
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+        do {
+            try updater.start()
+            sparkle = updater
+        } catch {
+            model.updateProgress = .failed(.prepare, error.localizedDescription)
+        }
+    }
+
+    private func keepReminderHidden() {
+        guard isConfigured else { return }
+        reminderTask?.cancel()
+        reminderTask = Task {
+            let client = ScreenTimeClient()
+            while !Task.isCancelled {
+                let acknowledged = await client.appUpdateInProgress()
+                do { try await Task.sleep(for: .seconds(acknowledged ? 20 : 2)) } catch { return }
+            }
+        }
     }
 
     private func recoverAfterUpdateIfNeeded(reusing existingApplication: NSRunningApplication? = nil) {
@@ -300,7 +325,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     private enum RecoveryFailure: Error { case unsafe, runningImageRemoved }
 
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        guard approvedUpdate != nil, Self.canUpdate(model) else {
+        guard updateCheck == .updates, approvedUpdate != nil, Self.canUpdate(model) else {
             throw NSError(
                 domain: "org.hardpause.app.updates",
                 code: 1,
@@ -317,21 +342,29 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         shouldProceedWithUpdate item: SUAppcastItem,
         updateCheck: SPUUpdateCheck
     ) throws {
-        let currentBuild =
-            UInt64(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
-        guard let approvedUpdate, approvedUpdate.build > currentBuild, approvedUpdate.matches(item) else {
-            throw NSError(
-                domain: "org.hardpause.app.updates",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "The update changed after protection was checked."]
-            )
-        }
+        guard isApproved(.offer(item)) else { throw ServiceFirstUpdate.Failure.changed }
+    }
+
+    fileprivate func isApproved(_ offer: ServiceFirstUpdate?) -> Bool {
+        guard let approvedUpdate, let current = UInt64(ReleaseVersion.build),
+            approvedUpdate.build > current, model?.updateProgress?.isRunning == true
+        else { return false }
+        return approvedUpdate == offer
+    }
+
+    fileprivate func report(_ progress: AppModel.UpdateProgress) {
+        guard model?.updateProgress?.isRunning == true, model?.updateProgress != progress else { return }
+        model?.updateProgress = progress
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         installationIsStarting = true
-        if case .failed = model?.updateProgress { return }
-        model?.updateProgress = .running(.restart)
+        guard let approvedUpdate, approvedUpdate == ServiceFirstUpdate.offer(item) else {
+            self.approvedUpdate = nil
+            failUpdate(ServiceFirstUpdate.Failure.changed)
+            return
+        }
+        report(.running(.restart))
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
@@ -347,6 +380,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         guard let approvedUpdate else { return }
         if error == nil && installationIsStarting { return }
         deadline?.cancel()
+        reminderTask?.cancel()
         self.approvedUpdate = nil
         installationIsStarting = false
         cancelInstallationCheck()
@@ -359,10 +393,10 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
                 failUpdate(error)
                 return
             }
-            if approvedUpdate.build > UInt64(ReleaseVersion.build) ?? 0 {
-                failUpdate(ServiceFirstUpdate.Failure.appUnavailable)
-                return
-            }
+        }
+        if approvedUpdate.build > UInt64(ReleaseVersion.build) ?? 0 {
+            failUpdate(ServiceFirstUpdate.Failure.appUnavailable)
+            return
         }
         model?.updateProgress = nil
     }
@@ -378,8 +412,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             throw ServiceFirstUpdate.Failure.invalidFeed
         }
         let appOnly = model.needsAppUpdate
-        model.updateProgress = .running(appOnly ? .install : .protection)
         let status = try await model.updateInstallationStatus()
+        try Task.checkCancellation()
         if update.build <= currentBuild {
             guard !appOnly && !model.needsAppUpdate else { throw ServiceFirstUpdate.Failure.appUnavailable }
             return
@@ -388,7 +422,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             guard !appOnly, !model.needsAppUpdate, status.installedAppBuild < update.build else {
                 throw ServiceFirstUpdate.Failure.appUnavailable
             }
-            model.updateProgress = .running(.download)
+            model.updateProgress = .downloadingProtection
             let staged = try await update.verifiedBundle()
             defer { try? FileManager.default.removeItem(at: staged.directory) }
             try Task.checkCancellation()
@@ -407,6 +441,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             else { throw ServiceFirstUpdate.Failure.serviceDidNotUpdate }
             try await model.requestServiceUpdate(from: staged.bundle)
             try await waitForService(build: update.build)
+            try Task.checkCancellation()
+            // The replacement worker has its own reminder.
+            keepReminderHidden()
         } else if !status.readyForRestart(build: update.build) {
             throw ServiceFirstUpdate.Failure.serviceDidNotUpdate
         }
@@ -440,7 +477,10 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             if let report = readiness, report.isFresh(),
                 !permissions.allSatisfy({ $0.confirmed(by: report) })
             {
-                model?.updateProgress = .needsAccess
+                if model?.updateProgress != .needsAccess {
+                    model?.updateProgress = .needsAccess
+                    bringUpdateForward()
+                }
             } else if let report = readiness, report.isFresh(), !replacing || AppModel.readyForReplacement(report) {
                 return
             } else {
@@ -456,8 +496,10 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         throw ServiceFirstUpdate.Failure.workerNotReady
     }
 
-    private func failUpdate(_ error: Error) {
+    fileprivate func failUpdate(_ error: Error) {
         deadline?.cancel()
+        reminderTask?.cancel()
+        bringUpdateForward()
         guard let progress = model?.updateProgress else { return }
         let reason = error is DecodingError ? "Protection sent an unreadable reply." : error.localizedDescription
         model?.updateProgress = .failed(progress.step, reason)
@@ -465,6 +507,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func retryUpdate() {
         if installationIsStarting {
+            guard approvedUpdate != nil else { return }
+            keepReminderHidden()
             startDeadline(Self.updateTimeout)
             model?.updateProgress = .running(.restart)
             NSApplication.shared.terminate(nil)
@@ -487,4 +531,94 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             return feed == "https://github.com/manuel-huez/hard-pause/releases/latest/download/appcast.xml"
         #endif
     }
+}
+
+/// Sparkle owns verification and installation. The app card owns all update UI.
+@MainActor
+final class AppUpdateDriver: NSObject, SPUUserDriver {
+    private weak var owner: AppUpdater?
+    private var accepted: ServiceFirstUpdate?
+    private var cancellation: (() -> Void)?
+    private var expected: UInt64 = 0
+    private var received: UInt64 = 0
+
+    init(owner: AppUpdater) { self.owner = owner }
+
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        self.cancellation = cancellation
+    }
+
+    func showUpdateFound(
+        with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void
+    ) {
+        // Sparkle skips shouldProceedWithUpdate when resuming an earlier session.
+        reply(choice(for: .offer(item), stage: state.stage))
+    }
+
+    func choice(for offer: ServiceFirstUpdate?, stage: SPUUserUpdateStage) -> SPUUserUpdateChoice {
+        cancellation = nil
+        guard let offer, owner?.isApproved(offer) == true else {
+            accepted = nil
+            owner?.failUpdate(ServiceFirstUpdate.Failure.changed)
+            // Dismiss would keep a stale download or let a staged build install on quit.
+            return stage == .notDownloaded ? .dismiss : .skip
+        }
+        accepted = offer
+        if stage != .notDownloaded { owner?.report(.running(.install)) }
+        return .install
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        self.cancellation = cancellation
+        expected = accepted?.length ?? 0
+        received = 0
+        owner?.report(.running(.download))
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ length: UInt64) {
+        if length > 0 { expected = length }
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        received += length
+        guard expected > 0 else { return }
+        let percent = Int(min(100, 100 * Double(received) / Double(expected)))
+        owner?.report(.downloading(percent))
+    }
+
+    func showDownloadDidStartExtractingUpdate() {
+        cancellation = nil
+        owner?.report(.running(.install))
+    }
+
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        reply(owner?.isApproved(accepted) == true ? .install : .skip)
+    }
+
+    func cancel() {
+        cancellation?()
+        dismissUpdateInstallation()
+    }
+
+    func dismissUpdateInstallation() {
+        cancellation = nil
+        accepted = nil
+    }
+
+    // The updater delegate handles errors and restart safety for the entire cycle.
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) { acknowledgement() }
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) { acknowledgement() }
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        acknowledgement()
+    }
+    func showInstallingUpdate(
+        withApplicationTerminated terminated: Bool, retryTerminatingApplication: @escaping () -> Void
+    ) {}
+    func showExtractionReceivedProgress(_ progress: Double) {}
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
 }
