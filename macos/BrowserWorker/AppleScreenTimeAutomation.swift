@@ -843,7 +843,7 @@ private actor ScreenTimeAccessibilityWorker {
             return
         }
         // Some Settings views expose only the native keyboard action.
-        try postKey(53, character: nil, into: try codePrompt().processID)
+        try postKey(53, character: nil, into: try codePrompt().processID, field: nil)
     }
 
     private func enterCode(
@@ -875,12 +875,13 @@ private actor ScreenTimeAccessibilityWorker {
             else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
         } else {
             guard start.focusedField != nil else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
+            try await bringToFront(start.processID)
             for digit in code.utf8 {
                 let current = try codePrompt(expecting: stage)
-                guard current.stage == start.stage, current.focusedField != nil,
+                guard current.stage == start.stage, let field = current.focusedField,
                     current.processID == start.processID
                 else { throw AppleScreenTimeAutomationError.verificationRequired }
-                try typeDigit(digit, into: current.processID)
+                try typeDigit(digit, into: field, of: current.processID)
                 try await Task.sleep(for: .milliseconds(90))
             }
         }
@@ -929,26 +930,56 @@ private actor ScreenTimeAccessibilityWorker {
         throw AppleScreenTimeAutomationError.verificationRequired
     }
 
-    private func typeDigit(_ digit: UInt8, into processID: pid_t) throws {
+    private func typeDigit(_ digit: UInt8, into field: AXUIElement, of processID: pid_t) throws {
         guard let key = Self.keypadCode(for: digit) else {
             throw AppleScreenTimeAutomationError.unsupportedScreen
         }
-        try postKey(key, character: UniChar(digit), into: processID)
+        try postKey(key, character: UniChar(digit), into: processID, field: field)
     }
 
-    private func postKey(_ key: CGKeyCode, character: UniChar?, into processID: pid_t) throws {
-        guard ScreenTimeAX.isScreenTimeProcess(processID), let source = CGEventSource(stateID: .privateState),
+    // The macOS 27 passcode box ignores keys posted to its process. It accepts only keys from the
+    // system keyboard path, which go to the focused app, so the code must never type elsewhere.
+    private func bringToFront(_ processID: pid_t) async throws {
+        guard ScreenTimeAX.isScreenTimeProcess(processID),
+            let app = NSRunningApplication(processIdentifier: processID)
+        else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
+        for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != processID {
+            app.activate()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == processID else {
+            throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow
+        }
+    }
+
+    private func postKey(_ key: CGKeyCode, character: UniChar?, into processID: pid_t, field: AXUIElement?) throws {
+        guard ScreenTimeAX.isScreenTimeProcess(processID), let source = CGEventSource(stateID: .hidSystemState),
             let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
         else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
+        // Check right before each key. Another app or field must never receive it.
+        // Check once per press, so a key is never left down.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == processID,
+            field.map(Self.hasKeyboardFocus) ?? true
+        else { throw AppleScreenTimeAutomationError.verificationRequired }
         for event in [down, up] {
             if let character {
                 var unicode = [character]
                 event.flags = .maskNumericPad
                 event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unicode)
             }
-            event.postToPid(processID)
+            event.post(tap: .cghidEventTap)
         }
+    }
+
+    private static func hasKeyboardFocus(_ field: AXUIElement) -> Bool {
+        var focused: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(
+                AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+            let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return false }
+        return CFEqual(focused, field)
     }
 
     private static func keypadCode(for digit: UInt8) -> CGKeyCode? {
