@@ -23,7 +23,6 @@ struct ProtectionStatusCard: View {
                     actionRow(action)
                 }
             case .updating(let progress):
-                Text(coverage).font(.headline)
                 update(progress)
             }
         }
@@ -111,25 +110,76 @@ struct ProtectionStatusCard: View {
     }
 
     @ViewBuilder private func update(_ progress: AppModel.UpdateProgress) -> some View {
-        HStack {
-            ForEach(AppModel.UpdateStep.allCases, id: \.self) { step in
-                if step != .download { Image(systemName: "chevron.right") }
-                Text(step.rawValue)
-                    .fontWeight(step == progress.step ? .bold : .regular)
-                    .foregroundStyle(step == progress.step ? PauseTheme.coral : PauseTheme.muted)
+        let steps = AppModel.UpdateStep.allCases
+        let current = steps.firstIndex(of: progress.step) ?? 0
+        VStack(alignment: .leading, spacing: 6) {
+            Text(updateTitle(progress)).font(PauseFont.display(24))
+            Text(updateDetail(progress)).font(PauseFont.body(14)).foregroundStyle(PauseTheme.muted)
+        }
+        HStack(spacing: 10) {
+            ForEach(Array(steps.enumerated()), id: \.element) { index, step in
+                if index > 0 {
+                    Capsule()
+                        .fill(index <= current ? PauseTheme.coral : PauseTheme.stroke)
+                        .frame(width: 18, height: 2)
+                }
+                HStack(spacing: 6) {
+                    stepMarker(index: index, current: current, progress: progress)
+                    Text(step.rawValue)
+                        .font(PauseFont.body(13))
+                        .foregroundStyle(index <= current ? PauseTheme.ink : PauseTheme.muted)
+                }
             }
         }
-        .font(.callout)
+        .padding(.top, 4)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: progress)
         switch progress {
-        case .running(let step):
-            ProgressView(step == .access ? "Checking browser access…" : step.rawValue + "…")
-                .controlSize(.small)
+        case .running:
+            EmptyView()
         case .needsAccess:
-            access
-            Text("The update will continue automatically.").foregroundStyle(PauseTheme.muted)
-        case .failed(_, let message):
-            Text(message)
+            Button("Open Accessibility Settings") {
+                Task { await model.connectBrowser(BrowserWorkerIdentity.accessEntry) }
+            }
+            .disabled(model.connectingBrowserID != nil)
+        case .failed:
             Button("Retry update") { updater.retryUpdate() }
+        }
+    }
+
+    @ViewBuilder private func stepMarker(index: Int, current: Int, progress: AppModel.UpdateProgress) -> some View {
+        Group {
+            if index < current {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(PauseTheme.coral)
+            } else if index > current {
+                Image(systemName: "circle").foregroundStyle(PauseTheme.stroke)
+            } else if case .failed = progress {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            } else if case .needsAccess = progress {
+                Image(systemName: "hand.raised.circle.fill").foregroundStyle(PauseTheme.coral)
+            } else {
+                ProgressView().controlSize(.mini)
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+
+    private func updateTitle(_ progress: AppModel.UpdateProgress) -> String {
+        switch progress {
+        case .failed: "The update did not finish"
+        case .needsAccess: "One step needs you"
+        case .running: "Updating Hard Pause"
+        }
+    }
+
+    private func updateDetail(_ progress: AppModel.UpdateProgress) -> String {
+        switch progress {
+        case .failed(_, let message): message
+        case .needsAccess:
+            "Allow Hard Pause Browser Protection in Accessibility. The update continues by itself."
+        case .running(.download): "Downloading the new version…"
+        case .running(.protection): "Installing the new protection. Your blocks stay on."
+        case .running(.access): "Checking browser access…"
+        case .running(.restart): "Restarting Hard Pause…"
         }
     }
 }
