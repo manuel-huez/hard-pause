@@ -484,6 +484,11 @@ struct ScreenTimeAutomationScreen: ViewModifier {
                                     model.dismissAutomationResult()
                                     onCancel?()
                                 }.buttonStyle(PauseButtonStyle())
+                                if let report = model.diagnosticURL {
+                                    Button("Show in Finder") {
+                                        NSWorkspace.shared.activateFileViewerSelecting([report])
+                                    }.buttonStyle(PauseButtonStyle())
+                                }
                                 Button("Retry") {
                                     if model.automationRequest == .setup, let retrySetup {
                                         model.dismissAutomationResult()

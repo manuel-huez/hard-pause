@@ -121,6 +121,14 @@ Screen Time can sync settings to an iPhone or iPad when each device uses the sam
 
 ## Development checks
 
+After a macOS update, first run `scripts/probe-screen-time-ax.swift` from the
+repository root in a terminal with Accessibility access. It opens Screen Time
+and Passcode & Management and prints their accessibility trees. It does NOT
+enter a code or change settings. Review the output before sharing it.
+
+If automation fails on an unfamiliar screen, select **Show in Finder** to find
+the report. Hard Pause keeps the last five in `~/Library/Logs/Hard Pause/`.
+
 Run `scripts/check-native.sh` from the repository root for native checks, or
 `cargo test --manifest-path core/rust/Cargo.toml --locked` for portable policy tests. These
 checks do not install protection. Real service, reboot, browser, and Screen Time

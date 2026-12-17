@@ -228,6 +228,7 @@ targets:
       - BrowserWorker/AdultRating.swift
       - App/AppleProtectionModel.swift
       - BrowserWorker/AppleScreenTimeAutomation.swift
+      - BrowserWorker/ScreenTimeAX.swift
       - BrowserWorker/LocalPausePageServer.swift
       - BrowserWorker/ScreenTimeServer.swift
       - App/ScreenTimeClient.swift
