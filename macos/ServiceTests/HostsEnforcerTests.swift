@@ -66,40 +66,28 @@ final class HostsEnforcerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let hosts = folder.appendingPathComponent("hosts")
         try Data("one\n".utf8).write(to: hosts)
-        let changes = TestEventLog()
-        let lock = NSLock()
-        let watcher = HostsFileWatcher(path: hosts.path) { lock.withLock { changes.values.append("change") } }
-        watcher.start()
-
-        func expectChange(after edit: () throws -> Void) throws {
-            let before = lock.withLock { changes.values.count }
-            try edit()
-            let deadline = Date().addingTimeInterval(5)
-            while lock.withLock({ changes.values.count }) == before, Date() < deadline {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let started = expectation(description: "Initial repair")
+        let replaced = expectation(description: "Replacement observed")
+        let edited = expectation(description: "Edit on the replacement observed")
+        let watcher = HostsFileWatcher(path: hosts.path) {
+            switch try? String(contentsOf: hosts, encoding: .utf8) {
+            case "one\n": started.fulfill()
+            case "two\n": replaced.fulfill()
+            case "two\nthree\n": edited.fulfill()
+            default: break
             }
-            XCTAssertGreaterThan(lock.withLock { changes.values.count }, before)
         }
-        // The first repair runs when the watch starts.
-        let deadline = Date().addingTimeInterval(5)
-        while lock.withLock({ changes.values.isEmpty }), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        }
-        XCTAssertFalse(lock.withLock { changes.values.isEmpty })
-        Thread.sleep(forTimeInterval: 0.2)
-        try expectChange { try Data("two\n".utf8).write(to: hosts, options: .atomic) }
-        // Let late repairs from the replace finish, so only the watch on the new file can count next.
-        var settled = lock.withLock { changes.values.count }
-        repeat {
-            settled = lock.withLock { changes.values.count }
-            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        } while lock.withLock({ changes.values.count }) != settled
-        // The replaced file has a new inode; edits to it must still be seen.
-        try expectChange {
+        try withExtendedLifetime(watcher) {
+            watcher.start()
+            wait(for: [started], timeout: 5)
+            try Data("two\n".utf8).write(to: hosts, options: .atomic)
+            wait(for: [replaced], timeout: 5)
+
             let handle = try FileHandle(forWritingTo: hosts)
             try handle.seekToEnd()
             try handle.write(contentsOf: Data("three\n".utf8))
             try handle.close()
+            wait(for: [edited], timeout: 5)
         }
     }
 

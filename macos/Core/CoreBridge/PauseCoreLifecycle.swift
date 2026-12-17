@@ -18,18 +18,6 @@ struct PauseCoreLifecycleState: Codable, Equatable, Sendable {
     var breakEndsAt: TimeInterval?
 }
 
-enum PauseCoreFullUnlockDuringBreak: Equatable, Sendable {
-    case keepBreakOpen
-    case resumeBlocking
-}
-
-struct PauseCoreLifecycleProfile: Equatable, Sendable {
-    let fullUnlockDuringBreak: PauseCoreFullUnlockDuringBreak
-
-    static let macOS = PauseCoreLifecycleProfile(fullUnlockDuringBreak: .keepBreakOpen)
-    static let iOS = PauseCoreLifecycleProfile(fullUnlockDuringBreak: .resumeBlocking)
-}
-
 enum PauseCoreLifecycleError: Error, Equatable, Sendable {
     case inactive
     case pendingRequestExists
@@ -67,7 +55,6 @@ enum PauseCoreLifecycle {
         let state: PauseCoreLifecycleState
         let now: TimeInterval
         let delay: TimeInterval
-        let profile: String
     }
 
     private struct Mutation: Decodable {
@@ -117,16 +104,14 @@ enum PauseCoreLifecycle {
     static func requestFullUnlock(
         _ state: inout PauseCoreLifecycleState,
         at now: TimeInterval,
-        delay: TimeInterval,
-        profile: PauseCoreLifecycleProfile
+        delay: TimeInterval
     ) throws {
         state = try mutate(
             "lifecycle.request_full_unlock",
             UnlockRequest(
                 state: state,
                 now: now,
-                delay: delay,
-                profile: profile.fullUnlockDuringBreak == .keepBreakOpen ? "macOS" : "iOS"
+                delay: delay
             )
         ).state
     }

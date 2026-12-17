@@ -4,7 +4,7 @@
 
 Low Light uses deep plum surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and native screens sparse. Use literal product language and show permission, storage, and enforcement errors.
 
-Bundle fonts locally with their OFL licenses. Support Dynamic Type, keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and both native apps. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden. Native controls stay native around the bundled character view.
+Bundle fonts locally with their OFL licenses. Support Dynamic Type, keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and the Mac app. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden. Native controls stay native around the bundled character view.
 
 The website is a static product page. It has no blocking controls, simulated clocks, persistence, or enforcement.
 
@@ -17,16 +17,6 @@ Each block has a UUID, name, editable inactive draft, and immutable active polic
 A pending request cannot be shortened or replaced. A break suspends only its block's restrictions. The block stays active and immutable during the break. Other active blocks continue to contribute their rules. A natural end releases only its block and takes priority over a pending request or break.
 
 Enforcement uses the union of all active block snapshots. A state change that adds rules must apply the tightening union before the state commits. The service can apply any relaxation only after the new state is durable. A failed state write must not open access early.
-
-## iOS and iPadOS
-
-Support iOS 26 and iPadOS 26 or later with SwiftUI and system Liquid Glass.
-
-Use Family Controls for selection and authorization, Managed Settings for shields, and Device Activity for background transitions. Each active block uses a named Managed Settings store and Device Activity schedule. The platform limit is 16 active blocks. App-group storage lets the app and extensions share immutable policies. No server, VPN, or browser extension is part of this route.
-
-Optional `application.denyAppRemoval` affects all app deletion, not only Hard Pause. Explain this before activation. A protected block can also require automatic date and time to reduce clock changes. Individual Family Controls authorization is not device management. Test permission revocation, deletion, reboot, background delivery, and Screen Time passcode behavior on every supported release. Do not advertise an unbreakable lock.
-
-Apple's automatic adult filter is the initial iOS option. Manual domain rules supplement it. This does not prove perfect classification or browser coverage.
 
 ## macOS
 
@@ -56,7 +46,7 @@ Store only rules, selected app code identities, lock state, deadlines, enforceme
 The Screen Time code has no Apple Account recovery: setup skips Apple's recovery step, so an account password cannot reset it. Hard Pause must therefore never lose the code:
 
 - The service keeps it in the System Keychain. Release replaces the "last code" with it and only then removes the active copy. Recovery cleanup keeps every code.
-- The Mac app keeps a copy in iCloud Keychain, in a keychain group of the Hard Pause team. The iPhone app confirms that it received the copy. This is the only cloud data.
+- The Mac app keeps a copy in iCloud Keychain, in a keychain group of the Hard Pause team. Saving the copy does not confirm delivery to another Mac. This is the only cloud data.
 - On a Mac without its own code, the app can restore protection from that copy. A restore only adds protection: before the code can be removed, it waits the longest wait that the copy recorded, and never less than one day. Only the Mac that set or restored the code updates the copy.
 - The app shows a code only after Hard Pause removed it, for a device that still asks for it.
 
@@ -66,21 +56,12 @@ Elapsed time uses a continuous clock tied to the current boot. A restart or unav
 
 ## Release checks
 
-- Signed-device iOS checks: permission approval and revocation, uninstall protection, automatic time, reboot, and missed or delayed callbacks.
 - Installed-service Mac checks: launchd restart, GUI deletion, CLI access, client rejection, state ownership, backup recovery, and normal and administrator uninstall paths.
 - Per-block rules remain fixed across relaunch, duplicate requests, and breaks. Ending one block preserves overlapping restrictions.
 - Mixed transitions apply new restrictions before commit and release old restrictions only after a durable commit, including state-write failures.
 - Exact-domain, subdomain, IDN, IPv4, IPv6, browser, encrypted DNS, VPN, and offline checks.
 - PF tests prove owned-anchor and owned-token cleanup without main-ruleset changes or global flushes.
 - App-close tests bind process identity to the audited executable and never act on a bare PID or process name.
-- Audit CPU, memory, disk writes, and runtime network traffic. The apps must not start external service requests.
+- Audit CPU, memory, disk writes, and runtime network traffic. The app must not start external service requests.
 - Validate VoiceOver, keyboard navigation, Dynamic Type, contrast, and reduced motion.
 - Choose a source license and obtain Apple distribution capabilities before release.
-
-## Sources checked 2026-09-12
-
-- [Apple: Family Controls](https://developer.apple.com/documentation/familycontrols)
-- [Apple: Managed Settings](https://developer.apple.com/documentation/managedsettings)
-- [Apple: Device Activity](https://developer.apple.com/documentation/deviceactivity)
-- [Apple: prevent app deletion](https://developer.apple.com/forums/thread/729637)
-- [Opal: uninstall protection and its device-wide effect](https://opalapp.com/help/what-is-app-uninstall-protection)

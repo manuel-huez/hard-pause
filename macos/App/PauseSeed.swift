@@ -1,14 +1,9 @@
+import AppKit
 import SwiftUI
 import WebKit
 
 #if DEBUG
     import OSLog
-#endif
-
-#if os(macOS)
-    import AppKit
-#elseif os(iOS)
-    import UIKit
 #endif
 
 enum PauseSeedMood: String, Equatable {
@@ -21,7 +16,7 @@ enum PauseSeedMood: String, Equatable {
     private let mascotLogger = Logger(subsystem: "org.hardpause.app", category: "PauseSeed")
 #endif
 
-/// The Low Light character used by the iOS and macOS apps.
+/// The Low Light character used by the Mac app.
 struct PauseSeed: View {
     let mood: PauseSeedMood
     var size: CGFloat = 220
@@ -59,36 +54,26 @@ struct PauseSeed: View {
 
 private struct MascotFirstFrame: View {
     let mood: PauseSeedMood
-    #if os(macOS)
-        private static let image: NSImage? = {
-            guard let url = Bundle.main.url(forResource: "first-frame", withExtension: "svg") else {
-                return nil
-            }
-            return NSImage(contentsOf: url)
-        }()
-        private static let awakeImage: NSImage? = {
-            guard
-                let url = Bundle.main.url(
-                    forResource: "first-frame-awake", withExtension: "svg", subdirectory: "mascot")
-            else {
-                return nil
-            }
-            return NSImage(contentsOf: url)
-        }()
-        private var firstImage: NSImage? { mood == .resting ? Self.awakeImage ?? Self.image : Self.image }
-    #elseif os(iOS)
-        private static let image = UIImage(named: "LowLightCharacter")
-        private static let awakeImage = UIImage(named: "LowLightCharacterAwake")
-        private var firstImage: UIImage? { mood == .resting ? Self.awakeImage ?? Self.image : Self.image }
-    #endif
+    private static let image: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "first-frame", withExtension: "svg") else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }()
+    private static let awakeImage: NSImage? = {
+        guard
+            let url = Bundle.main.url(
+                forResource: "first-frame-awake", withExtension: "svg", subdirectory: "mascot")
+        else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }()
+    private var firstImage: NSImage? { mood == .resting ? Self.awakeImage ?? Self.image : Self.image }
 
     var body: some View {
         if let image = firstImage {
-            #if os(macOS)
-                firstFrame(Image(nsImage: image))
-            #elseif os(iOS)
-                firstFrame(Image(uiImage: image))
-            #endif
+            firstFrame(Image(nsImage: image))
         }
     }
 

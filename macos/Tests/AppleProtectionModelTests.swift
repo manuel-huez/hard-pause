@@ -522,10 +522,9 @@ final class AppleProtectionModelTests: XCTestCase {
         XCTAssertEqual(saved?.passcode, "1234")
         XCTAssertEqual(saved?.released, false)
         XCTAssertEqual(saved?.enablesAdultFilter, true)
-        XCTAssertEqual(model.backupStatus, .waitingForOtherDevice)
-        backups.receipt = saved?.backupID
+        XCTAssertEqual(model.backupStatus, .saved)
         await model.refresh()
-        XCTAssertEqual(model.backupStatus, .confirmed)
+        XCTAssertEqual(model.backupStatus, .saved)
 
         service.releaseOperation = makeOperation(id: UUID(), snapshot: makeSnapshot(phase: .releaseInProgress))
         await model.finishEnd()
@@ -606,12 +605,9 @@ final class AppleProtectionModelTests: XCTestCase {
 
 private final class FakeScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring, @unchecked Sendable {
     var backup: ScreenTimeCodeBackup?
-    var receipt: UUID?
 
     func read() throws -> ScreenTimeCodeBackup? { backup }
     func save(_ backup: ScreenTimeCodeBackup) throws { self.backup = backup }
-    func confirmedBackupID() throws -> UUID? { receipt }
-    func confirmReceipt() throws { receipt = backup?.backupID }
     private(set) var ownedBackupID: UUID?
     func setOwnedBackupID(_ id: UUID) { ownedBackupID = id }
 }

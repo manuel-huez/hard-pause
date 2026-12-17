@@ -1,6 +1,5 @@
 [
   {
-    "profile": "macOS",
     "commands": [
       { "kind": "break", "at": 0, "delay": 60, "duration": 180, "phase": "waitingForBreak" },
       { "kind": "reconcile", "at": 60, "phase": "breakActive" },
@@ -10,16 +9,6 @@
     ]
   },
   {
-    "profile": "iOS",
-    "commands": [
-      { "kind": "break", "at": 0, "delay": 60, "duration": 180, "phase": "waitingForBreak" },
-      { "kind": "reconcile", "at": 60, "phase": "breakActive" },
-      { "kind": "unlock", "at": 90, "delay": 180, "phase": "waitingForFullUnlock" },
-      { "kind": "reconcile", "at": 270, "phase": "inactive" }
-    ]
-  },
-  {
-    "profile": "iOS",
     "naturalEndAt": 120,
     "commands": [
       { "kind": "break", "at": 0, "delay": 60, "duration": 300, "phase": "waitingForBreak" },
@@ -28,7 +17,6 @@
     ]
   },
   {
-    "profile": "iOS",
     "commands": [
       { "kind": "break", "at": 0, "delay": 60, "duration": 180, "phase": "waitingForBreak" },
       { "kind": "cancelBreak", "at": 30, "phase": "active" }

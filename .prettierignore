@@ -10,3 +10,4 @@ playwright-report/**
 test-results/**
 build/**
 dist/**
+core/rust/target/

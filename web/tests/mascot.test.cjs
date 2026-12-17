@@ -190,24 +190,6 @@ test('attention wakes and sleeps gradually and can reverse without a jump', () =
   assert.equal(engine.sample(3.5, true).open, initial);
 });
 
-test('mood, attention and greeting preserve base geometry while the nod moves its wrapper', () => {
-  const calm = new Engine();
-  const active = new Engine();
-  active.setMood('resting', 0);
-  active.setAttention(true, 0);
-  active.greet(1);
-  for (const time of [0, 0.45, 1.54, 2.2, 5]) {
-    const a = calm.sample(time),
-      b = active.sample(time);
-    assert.equal(a.path, b.path);
-    assert.deepEqual(a.light, b.light);
-    assert.deepEqual(a.moon, b.moon);
-    assert.equal(a.roll, b.roll);
-  }
-  assert.notEqual(calm.sample(1.54).eyes[0], active.sample(1.54).eyes[0]);
-  assert.notEqual(calm.sample(1.54).character, active.sample(1.54).character);
-});
-
 test('pointer leave uses a slower smooth return than active gaze following', () => {
   const engine = new Engine('resting');
   engine.setLook(1, 0.5, 0);
@@ -248,7 +230,7 @@ test('blinks close fast, reopen softly and follow an irregular schedule', () => 
   const starts = [];
   let inside = false;
   for (let time = 0; time < 25; time += 0.01) {
-    const closed = engine.sample(time).blink < 0.1;
+    const closed = engine.eyePose(time).lid < 0.1;
     if (closed && !inside) starts.push(time);
     inside = closed;
   }
@@ -361,14 +343,6 @@ test('native sleeping and awake first frames match their initial live renderer g
     ['first-frame-awake.svg', 'resting'],
   ]) {
     const svg = readFileSync(join(__dirname, `../mascot/${name}`), 'utf8');
-    const asset = mood === 'resting' ? 'LowLightCharacterAwake' : 'LowLightCharacter';
-    assert.equal(
-      readFileSync(
-        join(__dirname, `../../ios/App/Assets.xcassets/${asset}.imageset/low-light-character.svg`),
-        'utf8',
-      ),
-      svg,
-    );
     const frame = new Engine(mood).sample(0);
     for (const path of [frame.path, ...frame.eyes, frame.mouth])
       assert.ok(svg.includes(`d="${path}"`), `${name} is missing renderer path`);

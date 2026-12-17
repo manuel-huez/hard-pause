@@ -17,7 +17,7 @@ plan is active; see [updates](#updates).
 
 - macOS 26.0 or later.
 - Xcode with the macOS SDK selected with `SDKROOT=macosx`.
-- XcodeGen.
+- XcodeGen (CI uses 2.49.1).
 - An Apple Development signing identity in the login keychain for local app builds.
 
 Build from the repository root:
@@ -115,6 +115,10 @@ is required.
 - Normal window closure and Quit leave the app running while a website block is active. System logout is allowed. Starting a page-pattern block in the GUI requires browser permission and login startup.
 - Direct CLI activation is an administrative interface: configure browser access and login startup first. The root service does not perform browser automation.
 
+## Screen Time on other devices
+
+Screen Time can sync settings to an iPhone or iPad when each device uses the same Apple Account and has Share Across Devices turned on. Check the restrictions on each device. The Mac app saves the Screen Time code in iCloud Keychain for restore on another Mac. It cannot verify delivery to that Mac.
+
 ## Development checks
 
 Run `scripts/check-native.sh` from the repository root for native checks, or
@@ -123,7 +127,7 @@ checks do not install protection. Real service, reboot, browser, and Screen Time
 checks remain separate.
 
 The shared artwork is in `web/mascot/`. After changing its static first frame,
-run `swift scripts/render-icons.swift` to refresh both app icon sets.
+run `swift scripts/render-icons.swift` to refresh the Mac app icons.
 
 ## Agent maintenance guidance
 

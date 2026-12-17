@@ -134,19 +134,12 @@ final class ApplicationEnforcerTests: XCTestCase {
                 matchingSigningIdentifiers: ["org.example.Unrelated"]
             ).contains { $0.processIdentifier == process.processIdentifier }
         )
-        var audited: AuditedRunningProcess?
-        let deadline = Date().addingTimeInterval(3)
-        repeat {
-            audited = authenticator.runningProcesses(
+        let found = try XCTUnwrap(
+            authenticator.runningProcesses(
                 effectiveUserIdentifier: geteuid(),
                 matchingSigningIdentifiers: ["org.hardpause.tests.background-probe"]
-            ).first {
-                $0.processIdentifier == process.processIdentifier
-            }
-            if audited == nil { Thread.sleep(forTimeInterval: 0.05) }
-        } while audited == nil && Date() < deadline
-
-        let found = try XCTUnwrap(audited)
+            ).first { $0.processIdentifier == process.processIdentifier }
+        )
         XCTAssertEqual(found.effectiveUserIdentifier, geteuid())
         XCTAssertEqual(
             URL(fileURLWithPath: found.executablePath).resolvingSymlinksInPath(),
