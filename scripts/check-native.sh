@@ -9,7 +9,7 @@ xcrun swift-format lint --strict --recursive macos/App macos/BrowserWorker macos
 cargo fmt --manifest-path core/rust/Cargo.toml --check
 cargo clippy --manifest-path core/rust/Cargo.toml --locked --all-targets -- -D warnings
 cargo test --manifest-path core/rust/Cargo.toml --locked
-xcodegen generate --spec macos/project.yml
+scripts/xcodegen.sh generate --spec macos/project.yml
 python3 scripts/check-project-settings.py
 
 xcodebuild -project macos/HardPause.xcodeproj -scheme HardPause \

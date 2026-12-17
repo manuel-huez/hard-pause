@@ -72,9 +72,8 @@ PY
 if [[ "$mode" == prepare ]]; then
     [[ -z "$(git status --porcelain)" ]] || fail 'Commit all source and project changes before preparing a release'
     [[ ! -e "$out" ]] || fail "Output already exists: $out"
-    command -v xcodegen >/dev/null || fail 'xcodegen is required'
     command -v xcodebuild >/dev/null || fail 'Xcode is required'
-    xcodegen generate --spec macos/project.yml
+    scripts/xcodegen.sh generate --spec macos/project.yml
     [[ -z "$(git status --porcelain)" ]] || fail 'Generated Xcode project differs from the committed source'
     xcodebuild -resolvePackageDependencies -project macos/HardPause.xcodeproj -scheme HardPause -clonedSourcePackagesDirPath "$packages" -quiet
     [[ -x "$signer" && -x "$keytool" ]] || fail 'Pinned Sparkle signing tools are unavailable'

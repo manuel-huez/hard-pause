@@ -23,7 +23,7 @@ plan is active; see [updates](#updates).
 Build from the repository root:
 
 ```sh
-xcodegen generate --spec macos/project.yml
+scripts/xcodegen.sh generate --spec macos/project.yml
 xcodebuild -project macos/HardPause.xcodeproj -scheme HardPause -configuration Release -destination 'platform=macOS' -derivedDataPath build/macos build
 ```
 

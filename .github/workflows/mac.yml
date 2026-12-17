@@ -17,7 +17,6 @@ jobs:
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "HARD_PAUSE_RUST_TARGET_DIR=$GITHUB_WORKSPACE/core/rust/target" >> "$GITHUB_ENV"
-          scripts/install-xcodegen.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core/rust

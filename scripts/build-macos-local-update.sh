@@ -12,7 +12,6 @@ output="$PWD/build/local-updates/$build_number"
 archive="$output/HardPause.xcarchive"
 app="$archive/Products/Applications/HardPause.app"
 [[ ! -e "$output" ]] || { echo "Build already exists: $output" >&2; exit 1; }
-command -v xcodegen >/dev/null || { echo 'xcodegen is required' >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo 'Xcode is required' >&2; exit 1; }
 
 identity="$(security find-identity -v -p codesigning \
@@ -22,7 +21,7 @@ identity="$(security find-identity -v -p codesigning \
     exit 1
 }
 
-xcodegen generate --spec macos/project.yml
+scripts/xcodegen.sh generate --spec macos/project.yml
 mkdir -p "$output"
 xcodebuild -quiet archive \
     -project macos/HardPause.xcodeproj -scheme HardPause \

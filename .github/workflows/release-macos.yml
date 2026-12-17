@@ -53,8 +53,6 @@ jobs:
           if len(key) != 32:
               raise SystemExit('Sparkle public key must decode to 32 bytes')
           PY
-      - name: Install XcodeGen
-        run: scripts/install-xcodegen.sh
       - name: Import Developer ID certificate
         shell: bash
         env:
@@ -105,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          xcodegen generate --spec macos/project.yml
+          scripts/xcodegen.sh generate --spec macos/project.yml
           xcodebuild -quiet archive \
             -project macos/HardPause.xcodeproj -scheme HardPause \
             -configuration Release -destination 'generic/platform=macOS' \
