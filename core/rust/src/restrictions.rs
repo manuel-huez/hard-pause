@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{Application, Rules};
+use crate::policy::Rules;
 
 #[derive(Deserialize)]
 pub struct Block {
@@ -26,7 +26,6 @@ pub struct Request {
 #[derive(Serialize)]
 pub struct EffectiveRestrictions {
     pub blocked_domains: Vec<String>,
-    pub blocked_applications: Vec<Application>,
     #[serde(rename = "contributingBlockIDs")]
     pub contributing_block_ids: Vec<String>,
     #[serde(rename = "blockedURLPatterns")]
@@ -36,7 +35,6 @@ pub struct EffectiveRestrictions {
 #[derive(Deserialize)]
 pub struct RestrictionSet {
     pub blocked_domains: Vec<String>,
-    pub blocked_applications: Vec<Application>,
     pub contributing_ids: Vec<String>,
     pub blocked_url_patterns: Vec<String>,
 }
@@ -49,20 +47,15 @@ pub struct UnionRequest {
 
 pub fn union(request: UnionRequest) -> EffectiveRestrictions {
     let mut domains = BTreeSet::new();
-    let mut applications = BTreeMap::new();
     let mut block_ids = BTreeSet::new();
     let mut url_patterns = BTreeSet::new();
     for set in [request.current, request.candidate] {
         domains.extend(set.blocked_domains);
         block_ids.extend(set.contributing_ids);
         url_patterns.extend(set.blocked_url_patterns);
-        for application in set.blocked_applications {
-            applications.insert(application.id(), application);
-        }
     }
     EffectiveRestrictions {
         blocked_domains: domains.into_iter().collect(),
-        blocked_applications: applications.into_values().collect(),
         contributing_block_ids: block_ids.into_iter().collect(),
         blocked_url_patterns: url_patterns.into_iter().collect(),
     }
@@ -70,7 +63,6 @@ pub fn union(request: UnionRequest) -> EffectiveRestrictions {
 
 pub fn compose(request: Request) -> EffectiveRestrictions {
     let mut domains = BTreeSet::new();
-    let mut applications = BTreeMap::new();
     let mut block_ids = BTreeSet::new();
     let mut url_patterns = BTreeSet::new();
     for block in request.blocks {
@@ -100,13 +92,9 @@ pub fn compose(request: Request) -> EffectiveRestrictions {
                 .cloned(),
         );
         url_patterns.extend(activation.rules.blocked_url_patterns);
-        for application in activation.rules.blocked_applications {
-            applications.insert(application.id(), application);
-        }
     }
     EffectiveRestrictions {
         blocked_domains: domains.into_iter().collect(),
-        blocked_applications: applications.into_values().collect(),
         contributing_block_ids: block_ids.into_iter().collect(),
         blocked_url_patterns: url_patterns.into_iter().collect(),
     }

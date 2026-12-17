@@ -1,10 +1,5 @@
 import Foundation
 
-private struct SafetyProjection {
-    let restrictions: EffectiveRestrictions
-    let state: ProtectedState
-}
-
 final class ProtectedServiceEngine: @unchecked Sendable {
     private let stateStore: ProtectedStateStoring
     private let enforcer: ProtectionEnforcing
@@ -15,40 +10,36 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
 
     private var state: ProtectedState
-    private var pendingSafetyProjection: SafetyProjection?
+    private var pendingRestrictions: EffectiveRestrictions?
     private var pendingCommitCandidate: ProtectedState?
     private var journalCleanupPending = false
     private var enforcementIssues: [ProtectionIssue] = []
     private var runtimeIssues: [ProtectionIssue] = []
-    private var applicationIssues: [ProtectionIssue] = []
-    private var recentClosures: [ClosedApplicationNotice] = []
     private var lastAppliedAt: Date?
     private var lastCheckpointContinuous: TimeInterval
-    private var lastApplicationScanContinuous: TimeInterval
     private var lastRetryContinuous: TimeInterval
     private var needsEnforcementRetry = false
-    private var readOnlyUntilFinalize: Bool
+    private var preloadedDigest: String?
+    private var readOnlyUntilFinalize: Bool { preloadedDigest != nil }
 
     private let checkpointInterval: TimeInterval = 30
-    private let applicationScanInterval: TimeInterval = 2
     private let enforcementRetryInterval: TimeInterval = 5
 
     init(
         stateStore: ProtectedStateStoring,
         enforcer: ProtectionEnforcing,
         clock: ServiceClock = SystemServiceClock(),
-        preloadedState: ProtectedState? = nil,
+        preloadedState: StoredProtectedState? = nil,
         rulesChanged: @escaping () -> Void = {}
     ) throws {
         self.stateStore = stateStore
         self.enforcer = enforcer
         self.clock = clock
         self.rulesChanged = rulesChanged
-        state = try preloadedState ?? stateStore.load()
-        readOnlyUntilFinalize = preloadedState != nil
+        state = try preloadedState?.state ?? stateStore.load()
+        preloadedDigest = preloadedState?.digest
         let reading = clock.read()
         lastCheckpointContinuous = reading.continuousTime
-        lastApplicationScanContinuous = reading.continuousTime
         lastRetryContinuous = reading.continuousTime
         if preloadedState == nil && state.liveUpdateGate == nil {
             do {
@@ -57,7 +48,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 recordRuntimeIssue(
                     code: "state_checkpoint_failed",
                     message: error.localizedDescription,
-                    blockIDs: currentSafetyProjection().restrictions.contributingBlockIDs
+                    blockIDs: currentRestrictions().contributingBlockIDs
                 )
             }
         }
@@ -97,7 +88,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 recordRuntimeIssue(
                     code: "state_checkpoint_failed",
                     message: error.localizedDescription,
-                    blockIDs: currentSafetyProjection().restrictions.contributingBlockIDs
+                    blockIDs: currentRestrictions().contributingBlockIDs
                 )
             }
             return snapshotLocked(at: reading.wallTime)
@@ -179,7 +170,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             let snapshot = snapshotLocked(at: reading.wallTime)
             guard state.blocks.allSatisfy({ $0.activation == nil }),
                 state.effectiveRestrictions().contributingBlockIDs.isEmpty,
-                pendingSafetyProjection == nil,
+                pendingRestrictions == nil,
                 pendingCommitCandidate == nil,
                 !journalCleanupPending,
                 snapshot.protection.isEnforcing,
@@ -240,13 +231,13 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 state.liveUpdateGate == nil,
                 allowsActiveLegacyMigration || state.blocks.allSatisfy({ $0.activation == nil }),
                 !allowsActiveLegacyMigration
-                    || (enforcementIssues.isEmpty && applicationIssues.isEmpty && lastAppliedAt != nil)
+                    || (enforcementIssues.isEmpty && lastAppliedAt != nil)
             else { throw ProtectedStateError.updateUnavailable }
             var candidate = state
             candidate.completeInactiveMigration(token: token)
             try stateStore.save(candidate)
             state = candidate
-            readOnlyUntilFinalize = false
+            preloadedDigest = nil
             return snapshotLocked(at: clock.read().wallTime)
         }
     }
@@ -263,7 +254,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             try reconcileLocked(at: reading, forceCheckpoint: true)
             let health = snapshotLocked(at: reading.wallTime).protection
             guard state.updateGateToken == nil,
-                pendingSafetyProjection == nil,
+                pendingRestrictions == nil,
                 pendingCommitCandidate == nil,
                 !journalCleanupPending,
                 health.isEnforcing,
@@ -301,7 +292,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 saveRequired: true,
                 durableIntentRequiredBeforeTightening: false
             )
-            readOnlyUntilFinalize = false
+            preloadedDigest = nil
             applyCurrentRestrictionsLocked(at: reading.wallTime)
             return snapshotLocked(at: reading.wallTime)
         }
@@ -335,7 +326,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             return ProtectedLiveUpdateStatus(
                 phase: phase,
                 generation: gate.generation,
-                stateDigest: try ServiceStateDigest.hash(state),
+                stateDigest: try preloadedDigest ?? ServiceStateDigest.hash(state),
                 appleStateDigest: appleStateDigest,
                 successorDigest: gate.successorDigest,
                 isEnforcing: protection.isEnforcing && protection.lastAppliedAt != nil,
@@ -381,12 +372,8 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 recordRuntimeIssue(
                     code: "state_checkpoint_failed",
                     message: error.localizedDescription,
-                    blockIDs: currentSafetyProjection().restrictions.contributingBlockIDs
+                    blockIDs: currentRestrictions().contributingBlockIDs
                 )
-            }
-            if reading.continuousTime - lastApplicationScanContinuous >= applicationScanInterval {
-                closeApplicationsLocked(at: reading.wallTime)
-                lastApplicationScanContinuous = reading.continuousTime
             }
             if needsEnforcementRetry,
                 reading.continuousTime - lastRetryContinuous >= enforcementRetryInterval
@@ -439,7 +426,6 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         )
         let stages = try plan.orderedStages
         let needsPrecommitApply = stages.contains(.applyTightening)
-        var stagedOutcome = EnforcementOutcome.success
         var intentWasSaved = false
 
         if needsPrecommitApply {
@@ -455,14 +441,10 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 if plan.intentFailurePolicy == .stop { throw error }
             }
             do {
-                stagedOutcome = try enforcer.apply(stagedRestrictions, state: candidate, at: reading.wallTime)
-                updateOutcome(stagedOutcome, at: reading.wallTime)
+                try applyLocked(stagedRestrictions, at: reading.wallTime)
                 clearRuntimeIssues(codes: ["enforcement_apply_failed"])
             } catch {
-                pendingSafetyProjection = SafetyProjection(
-                    restrictions: stagedRestrictions,
-                    state: candidate
-                )
+                pendingRestrictions = stagedRestrictions
                 if intentWasSaved { pendingCommitCandidate = candidate }
                 recordRuntimeIssue(
                     code: "enforcement_apply_failed",
@@ -477,10 +459,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         do {
             if stages.contains(.saveCandidate) { try stateStore.save(candidate) }
         } catch {
-            pendingSafetyProjection = SafetyProjection(
-                restrictions: stagedRestrictions,
-                state: candidate
-            )
+            pendingRestrictions = stagedRestrictions
             if intentWasSaved { pendingCommitCandidate = candidate }
             recordRuntimeIssue(
                 code: "state_write_failed",
@@ -497,7 +476,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         state = candidate
         if browserRulesChanged { rulesChanged() }
         pendingCommitCandidate = nil
-        pendingSafetyProjection = nil
+        pendingRestrictions = nil
         lastCheckpointContinuous = reading.continuousTime
         clearRuntimeIssues(codes: ["state_write_failed", "state_checkpoint_failed"])
         if intentWasSaved {
@@ -517,12 +496,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         }
         if stages.contains(.applyRelaxation) {
             do {
-                let outcome = try enforcer.apply(
-                    candidateRestrictions,
-                    state: candidate,
-                    at: reading.wallTime
-                )
-                updateOutcome(outcome, at: reading.wallTime)
+                try applyLocked(candidateRestrictions, at: reading.wallTime)
                 clearRuntimeIssues(codes: ["enforcement_relaxation_failed"])
             } catch {
                 recordRuntimeIssue(
@@ -532,8 +506,6 @@ final class ProtectedServiceEngine: @unchecked Sendable {
                 )
                 needsEnforcementRetry = true
             }
-        } else if needsPrecommitApply {
-            updateOutcome(stagedOutcome, at: reading.wallTime)
         }
     }
 
@@ -564,20 +536,15 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     }
 
     private func applyCurrentRestrictionsLocked(at date: Date) {
-        let projection = currentSafetyProjection()
+        let restrictions = currentRestrictions()
         do {
-            let outcome = try enforcer.apply(
-                projection.restrictions,
-                state: projection.state,
-                at: date
-            )
-            updateOutcome(outcome, at: date)
+            try applyLocked(restrictions, at: date)
             clearRuntimeIssues(codes: ["enforcement_apply_failed"])
         } catch {
             recordRuntimeIssue(
                 code: "enforcement_apply_failed",
                 message: error.localizedDescription,
-                blockIDs: projection.restrictions.contributingBlockIDs
+                blockIDs: restrictions.contributingBlockIDs
             )
             needsEnforcementRetry = true
         }
@@ -588,41 +555,24 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     func repairHosts() {
         withLock {
             guard state.liveUpdateGate == nil && !readOnlyUntilFinalize else { return }
-            let projection = currentSafetyProjection()
+            let restrictions = currentRestrictions()
             do {
-                try enforcer.repairHosts(projection.restrictions)
+                try enforcer.repairHosts(restrictions)
             } catch {
                 recordRuntimeIssue(
                     code: "enforcement_apply_failed",
                     message: error.localizedDescription,
-                    blockIDs: projection.restrictions.contributingBlockIDs
+                    blockIDs: restrictions.contributingBlockIDs
                 )
                 needsEnforcementRetry = true
             }
         }
     }
 
-    private func closeApplicationsLocked(at date: Date) {
-        let projection = currentSafetyProjection()
-        let outcome = enforcer.closeApplications(
-            projection.restrictions,
-            state: projection.state,
-            at: date
-        )
-        applicationIssues = outcome.issues
-        appendClosures(outcome.closedApplications)
-    }
-
-    private func updateOutcome(_ outcome: EnforcementOutcome, at date: Date) {
-        enforcementIssues = outcome.issues.filter { !$0.code.hasPrefix("application_") }
-        applicationIssues = outcome.issues.filter { $0.code.hasPrefix("application_") }
-        appendClosures(outcome.closedApplications)
+    private func applyLocked(_ restrictions: EffectiveRestrictions, at date: Date) throws {
+        enforcementIssues = try enforcer.apply(restrictions)
         lastAppliedAt = date
         needsEnforcementRetry = !enforcementIssues.isEmpty
-    }
-
-    private func appendClosures(_ notices: [ClosedApplicationNotice]) {
-        recentClosures = Array((notices + recentClosures).prefix(8))
     }
 
     private func recordRuntimeIssue(code: String, message: String, blockIDs: [UUID]) {
@@ -638,23 +588,19 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         runtimeIssues.removeAll { codes.contains($0.code) }
     }
 
-    private func currentSafetyProjection() -> SafetyProjection {
-        pendingSafetyProjection
-            ?? SafetyProjection(
-                restrictions: state.liveUpdateGate == nil
-                    ? state.effectiveRestrictions() : state.conservativeUpdateRestrictions(),
-                state: state
-            )
+    private func currentRestrictions() -> EffectiveRestrictions {
+        pendingRestrictions
+            ?? (state.liveUpdateGate == nil
+                ? state.effectiveRestrictions() : state.conservativeUpdateRestrictions())
     }
 
     private func snapshotLocked(at date: Date) -> ProtectedServiceSnapshot {
-        let issues = Array((runtimeIssues + enforcementIssues + applicationIssues).prefix(16))
+        let issues = Array((runtimeIssues + enforcementIssues).prefix(16))
         let status = ProtectionStatus(
             serviceVersion: ProtectedServiceContract.serviceVersion,
             isEnforcing: issues.isEmpty,
             lastAppliedAt: lastAppliedAt,
             issues: issues,
-            recentApplicationClosures: recentClosures,
             releaseVersion: ReleaseVersion.version,
             releaseBuild: ReleaseVersion.build
         )
@@ -691,51 +637,35 @@ final class ProtectedStandbyEngine: @unchecked Sendable {
     private let state: ProtectedState
     private let gate: ProtectedLiveUpdateGate
     private let appleStateDigest: String
+    private let stateDigest: String
     private let lock = NSLock()
-    private let timerQueue = DispatchQueue(label: "org.hardpause.service.standby.timer")
-    private var timer: DispatchSourceTimer?
     private var enforcementIssues: [ProtectionIssue] = []
-    private var applicationIssues: [ProtectionIssue] = []
     private var lastAppliedAt: Date?
     private var retired = false
 
     init(
         stateStore: ProtectedStateStoring,
-        state: ProtectedState,
+        stored: StoredProtectedState,
         appleStateDigest: String,
         token: UUID,
         runningDigest: String,
         enforcer: ProtectionEnforcing,
         clock: ServiceClock = SystemServiceClock()
     ) throws {
+        let state = stored.state
         guard let gate = state.liveUpdateGate,
             gate.token == token,
             gate.successorDigest == runningDigest
         else { throw ProtectedStateError.updateNotOwned }
         self.stateStore = stateStore
         self.state = state
+        stateDigest = stored.digest
         self.gate = gate
         self.appleStateDigest = appleStateDigest
         self.enforcer = enforcer
         self.clock = clock
-        let now = clock.read().wallTime
-        let outcome = try enforcer.apply(state.conservativeUpdateRestrictions(), state: state, at: now)
-        enforcementIssues = outcome.issues.filter { !$0.code.hasPrefix("application_") }
-        applicationIssues = outcome.issues.filter { $0.code.hasPrefix("application_") }
-        lastAppliedAt = now
-    }
-
-    deinit { timer?.cancel() }
-
-    func start() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard timer == nil else { return }
-        let source = DispatchSource.makeTimerSource(queue: timerQueue)
-        source.schedule(deadline: .now() + 1, repeating: 2)
-        source.setEventHandler { [weak self] in self?.scan() }
-        timer = source
-        source.resume()
+        enforcementIssues = try enforcer.apply(state.conservativeUpdateRestrictions())
+        lastAppliedAt = clock.read().wallTime
     }
 
     func readiness(token: UUID) throws -> ProtectedLiveUpdateStatus {
@@ -745,27 +675,24 @@ final class ProtectedStandbyEngine: @unchecked Sendable {
         return ProtectedLiveUpdateStatus(
             phase: .standbyReady,
             generation: gate.generation,
-            stateDigest: try ServiceStateDigest.hash(state),
+            stateDigest: stateDigest,
             appleStateDigest: appleStateDigest,
             successorDigest: gate.successorDigest,
-            isEnforcing: enforcementIssues.isEmpty && applicationIssues.isEmpty
-                && lastAppliedAt != nil,
-            issues: enforcementIssues + applicationIssues
+            isEnforcing: enforcementIssues.isEmpty && lastAppliedAt != nil,
+            issues: enforcementIssues
         )
     }
 
     func list() -> ProtectedServiceSnapshot {
         lock.lock()
         defer { lock.unlock() }
-        let issues = enforcementIssues + applicationIssues
         return state.snapshot(
             at: clock.read().wallTime,
             protection: ProtectionStatus(
                 serviceVersion: ProtectedServiceContract.serviceVersion,
-                isEnforcing: !retired && issues.isEmpty && lastAppliedAt != nil,
+                isEnforcing: !retired && enforcementIssues.isEmpty && lastAppliedAt != nil,
                 lastAppliedAt: lastAppliedAt,
-                issues: issues,
-                recentApplicationClosures: [],
+                issues: enforcementIssues,
                 releaseVersion: ReleaseVersion.version,
                 releaseBuild: ReleaseVersion.build
             )
@@ -784,17 +711,8 @@ final class ProtectedStandbyEngine: @unchecked Sendable {
             completion.successorDigest == gate.successorDigest,
             completion.phase == .finalized || completion.phase == .cancelled
         else { throw ProtectedStateError.updateUnavailable }
-        let outcome: EnforcementOutcome
         do {
-            outcome = try enforcer.apply(
-                EffectiveRestrictions(
-                    blockedDomains: [],
-                    blockedApplications: [],
-                    contributingBlockIDs: []
-                ),
-                state: current,
-                at: clock.read().wallTime
-            )
+            enforcementIssues = try enforcer.apply(EffectiveRestrictions(blockedDomains: [], contributingBlockIDs: []))
         } catch {
             enforcementIssues = [
                 ProtectionIssue(
@@ -805,9 +723,7 @@ final class ProtectedStandbyEngine: @unchecked Sendable {
             ]
             throw error
         }
-        enforcementIssues = outcome.issues.filter { !$0.code.hasPrefix("application_") }
-        applicationIssues = outcome.issues.filter { $0.code.hasPrefix("application_") }
-        guard outcome.issues.isEmpty else { throw ProtectedStateError.updateUnavailable }
+        guard enforcementIssues.isEmpty else { throw ProtectedStateError.updateUnavailable }
         retired = true
         return ProtectedLiveUpdateStatus(
             phase: completion.phase,
@@ -818,17 +734,5 @@ final class ProtectedStandbyEngine: @unchecked Sendable {
             isEnforcing: false,
             issues: []
         )
-    }
-
-    private func scan() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !retired else { return }
-        let outcome = enforcer.closeApplications(
-            state.conservativeUpdateRestrictions(),
-            state: state,
-            at: clock.read().wallTime
-        )
-        applicationIssues = outcome.issues
     }
 }

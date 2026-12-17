@@ -194,10 +194,7 @@ final class ClientAuthorizerTests: XCTestCase {
                 ]
             ))
         let enforcer = FakeProtectionEnforcer()
-        enforcer.outcome = EnforcementOutcome(
-            issues: [ProtectionIssue(code: "pf_failed", message: "injected", blockIDs: [])],
-            closedApplications: []
-        )
+        enforcer.issues = [ProtectionIssue(code: "pf_failed", message: "injected", blockIDs: [])]
         let vault = FakeAppleLockdownVault()
         let apple = try AppleLockdownEngine(
             stateStore: FakeAppleLockdownStateStore(), credentialVault: vault

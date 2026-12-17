@@ -734,7 +734,7 @@ private enum PlanIntention: String, CaseIterable, Identifiable {
         case .stayAway:
             return "An ongoing plan with a one-day break wait and a one-week wait to end it."
         case .custom:
-            return "Choose your own sites, apps, and waiting periods."
+            return "Choose your own sites and waiting periods."
         }
     }
 
@@ -805,7 +805,6 @@ private struct BlockEditorView: View {
     @State private var domains: [String]
     @State private var allowedDomains: [String]
     @State private var urlPatterns: [String]
-    @State private var applications: [ProtectedApplication]
     @State private var protectionMode: ProtectionMode
     @State private var breakDelay: TimeInterval
     @State private var fullUnlockDelay: TimeInterval
@@ -815,7 +814,6 @@ private struct BlockEditorView: View {
     @State private var validationMessage: String?
     @State private var addedDomains: [String] = []
     @State private var addedURLPatterns: [String] = []
-    @State private var addedApplications: [ProtectedApplication] = []
     @State private var enableAdultWebsites = false
     @State private var isSubmitting = false
     @State private var mascotTracking = EditorMascotTracking()
@@ -844,7 +842,6 @@ private struct BlockEditorView: View {
         _domains = State(initialValue: editableDomains)
         _allowedDomains = State(initialValue: draft?.rules.allowedDomains ?? [])
         _urlPatterns = State(initialValue: patterns)
-        _applications = State(initialValue: draft?.rules.blockedApplications ?? [])
         _protectionMode = State(initialValue: draft?.protectionMode ?? .softLock)
         _breakDelay = State(initialValue: draft?.breakDelay ?? 3_600)
         _fullUnlockDelay = State(initialValue: draft?.fullUnlockDelay ?? 86_400)
@@ -969,7 +966,7 @@ private struct BlockEditorView: View {
         }
         switch step {
         case .intention: return "Start with a suggestion that fits what you want to change."
-        case .boundaries: return "Name your plan and choose the websites and apps it will block."
+        case .boundaries: return "Name your plan and choose the websites it will block."
         case .commitment: return "Review your plan and choose when you can get access."
         }
     }
@@ -977,7 +974,7 @@ private struct BlockEditorView: View {
     private func activeRulesStep(for block: ProtectedBlockSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Label(
-                "You can add websites and apps. You cannot remove existing rules or change the waiting periods while this plan is active.",
+                "You can add websites. You cannot remove existing rules or change the waiting periods while this plan is active.",
                 systemImage: "lock.fill"
             )
             .foregroundStyle(PauseTheme.coral)
@@ -1018,27 +1015,6 @@ private struct BlockEditorView: View {
                     Toggle("Block adult websites", isOn: $enableAdultWebsites)
                         .toggleStyle(.switch)
                         .controlSize(.mini)
-                }
-            }
-
-            editorSection("Add applications") {
-                PagedPlanRules(addedApplications) { application in
-                    RemovableRule(title: application.displayName, symbol: "app") {
-                        addedApplications.removeAll { $0.id == application.id }
-                    }
-                }
-                Button {
-                    Task {
-                        let selected = await model.chooseApplications()
-                        for application in selected
-                        where !block.draft.rules.blockedApplications.contains(where: { $0.id == application.id })
-                            && !addedApplications.contains(where: { $0.id == application.id })
-                        {
-                            addedApplications.append(application)
-                        }
-                    }
-                } label: {
-                    Label("Add applications…", systemImage: "plus")
                 }
             }
         }
@@ -1232,29 +1208,6 @@ private struct BlockEditorView: View {
                 .font(.caption)
                 .foregroundStyle(PauseTheme.muted)
             }
-
-            editorSection("Applications") {
-                PagedPlanRules(applications) { application in
-                    RemovableRule(
-                        title: application.displayName, symbol: "app",
-                        detail: application.bundleIdentifier
-                    ) { applications.removeAll { $0.id == application.id } }
-                }
-                Button {
-                    Task {
-                        let selected = await model.chooseApplications()
-                        for application in selected
-                        where !applications.contains(where: { $0.id == application.id }) {
-                            applications.append(application)
-                        }
-                    }
-                } label: {
-                    Label("Add applications…", systemImage: "plus")
-                }
-                Text("Selected apps close while the plan is active. Save your work before starting it.")
-                    .font(.caption)
-                    .foregroundStyle(PauseTheme.muted)
-            }
         }
     }
 
@@ -1346,16 +1299,6 @@ private struct BlockEditorView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            if !applications.isEmpty {
-                Label(
-                    "Selected apps close when the plan starts. Save your work first.",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.callout)
-                .foregroundStyle(PauseTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
@@ -1418,10 +1361,7 @@ private struct BlockEditorView: View {
         if blocksAdultWebsites {
             parts.append("Adult websites")
         }
-        if !applications.isEmpty {
-            parts.append("\(applications.count) app\(applications.count == 1 ? "" : "s")")
-        }
-        return parts.isEmpty ? "No websites or apps" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "No websites" : parts.joined(separator: " · ")
     }
 
     private var canSetUpScreenTime: Bool {
@@ -1505,15 +1445,6 @@ private struct BlockEditorView: View {
             Text("Adult websites").font(.body.weight(.semibold)).padding(.top, 4)
             Text(blocksAdultWebsites ? "Block adult websites" : "Do not block adult websites")
                 .foregroundStyle(PauseTheme.muted)
-
-            if applications.isEmpty {
-                Text("No applications").foregroundStyle(PauseTheme.muted)
-            } else {
-                Text("Applications").font(.body.weight(.semibold)).padding(.top, 4)
-                PagedPlanRules(applications) { application in
-                    Text(application.displayName).textSelection(.enabled)
-                }
-            }
         }
     }
 
@@ -1531,7 +1462,7 @@ private struct BlockEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityFocused($errorFocused)
             } else if step == .boundaries && !canContinue {
-                Text("Add a plan name and at least one website, app, or adult website filter to continue.")
+                Text("Name the plan and add a website or turn on the adult website filter.")
                     .font(.caption)
                     .foregroundStyle(PauseTheme.muted)
             }
@@ -1603,11 +1534,11 @@ private struct BlockEditorView: View {
     }
 
     private var hasRules: Bool {
-        !domains.isEmpty || !urlPatterns.isEmpty || !applications.isEmpty || blocksAdultWebsites
+        !domains.isEmpty || !urlPatterns.isEmpty || blocksAdultWebsites
     }
 
     private var hasAddedRules: Bool {
-        !addedDomains.isEmpty || !addedURLPatterns.isEmpty || !addedApplications.isEmpty
+        !addedDomains.isEmpty || !addedURLPatterns.isEmpty
             || enableAdultWebsites || !domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -1825,7 +1756,6 @@ private struct BlockEditorView: View {
             rules: ProtectedRules(
                 blockedDomains: domains,
                 allowedDomains: allowedDomains,
-                blockedApplications: applications,
                 blocksStarterAdultSites: false,
                 blockedURLPatterns: urlPatterns,
                 blocksAdultWebsites: blocksAdultWebsites
@@ -1885,11 +1815,10 @@ private struct BlockEditorView: View {
         let rules = current.rules.adding(
             domains: addedDomains,
             urlPatterns: addedURLPatterns,
-            applications: addedApplications,
             adultWebsites: enableAdultWebsites
         )
         guard rules != current.rules else {
-            validationMessage = "Add at least one new website, application, or adult-site rule."
+            validationMessage = "Add a new website or turn on the adult website filter."
             return
         }
         do {
@@ -2090,14 +2019,6 @@ private struct FixedRulesView: View {
             Text("Adult websites").font(.body.weight(.semibold)).padding(.top, 4)
             Text(draft.rules.blocksAdultWebsites ? "Block adult websites" : "Do not block adult websites")
                 .foregroundStyle(PauseTheme.muted)
-            if !draft.rules.blockedApplications.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Applications").font(.body.weight(.semibold))
-                    ForEach(draft.rules.blockedApplications) { application in
-                        Text(application.displayName).foregroundStyle(PauseTheme.muted)
-                    }
-                }
-            }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 RuleSummaryLine(title: "Plan type", value: draft.protectionMode.displayName)
@@ -2136,21 +2057,13 @@ private struct RuleSummaryLine: View {
 private struct RemovableRule: View {
     let title: String
     let symbol: String
-    var detail: String? = nil
     var includesSubdomains: Binding<Bool>? = nil
     let remove: () -> Void
 
     var body: some View {
         HStack {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).textSelection(.enabled)
-                    if let detail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(title).textSelection(.enabled)
             } icon: {
                 Image(systemName: symbol).foregroundStyle(.secondary)
             }
@@ -2469,9 +2382,8 @@ private struct ProtectionSettingsPane: View {
                 )
                 LabeledContent("Active plans", value: "\(model.activeBlocks.count)")
                 LabeledContent(
-                    "Network and app rules",
+                    "Network rules",
                     value: model.snapshot?.effectiveRestrictions.blockedDomains.isEmpty == true
-                        && model.snapshot?.effectiveRestrictions.blockedApplications.isEmpty == true
                         ? "None" : (protection.isEnforcing ? "Applied" : "Needs attention")
                 )
                 if let lastAppliedAt = protection.lastAppliedAt {
@@ -2480,19 +2392,6 @@ private struct ProtectionSettingsPane: View {
                 ForEach(protection.issues) { issue in
                     Label(issue.message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                }
-                if !protection.recentApplicationClosures.isEmpty {
-                    Divider()
-                    Text("Recent app closures").font(PauseFont.display(18))
-                    ForEach(protection.recentApplicationClosures) { notice in
-                        Label {
-                            Text(
-                                "\(notice.applicationName) · \(notice.blockNames.joined(separator: ", "))"
-                            )
-                        } icon: {
-                            Image(systemName: "xmark.app")
-                        }
-                    }
                 }
             }
         }
@@ -2685,11 +2584,9 @@ extension ProtectedBlockSnapshot {
         let sites = WebsiteRulePresentation.rows(
             domains: draft.rules.allBlockedDomains, patterns: draft.rules.blockedURLPatterns
         ).count
-        let apps = draft.rules.blockedApplications.count
         return [
             draft.protectionMode.displayName,
             sites > 0 ? "\(sites) site\(sites == 1 ? "" : "s")" : nil,
-            apps > 0 ? "\(apps) app\(apps == 1 ? "" : "s")" : nil,
             draft.rules.blocksAdultWebsites ? "Adult websites" : nil,
         ].compactMap { $0 }.joined(separator: " · ")
     }
@@ -2704,9 +2601,6 @@ extension ProtectedBlockSnapshot {
             parts.append(
                 "Hard Pause does not allow breaks. Ending the plan requires \(draft.fullUnlockDelay.longDuration)."
             )
-        }
-        if !draft.rules.blockedApplications.isEmpty {
-            parts.append("Selected apps will close, which can lose unsaved work.")
         }
         if let duration = draft.elapsedDuration {
             parts.append("The plan ends automatically after \(duration.longDuration) of recorded active time.")

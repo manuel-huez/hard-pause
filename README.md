@@ -4,8 +4,8 @@
 
 **Choose what to block. Set the wait. Give yourself time before access returns.**
 
-[Hard Pause](https://manuel-huez.github.io/hard-pause/) is a local Mac app that blocks selected apps and
-websites. Named plans let you keep separate commitments, each with its own rules
+[Hard Pause](https://manuel-huez.github.io/hard-pause/) is a local Mac app that blocks selected websites.
+Named plans let you keep separate commitments, each with its own rules
 and waiting periods.
 
 **In development.** Requires macOS 26 or later.
@@ -17,7 +17,7 @@ and waiting periods.
 | **Pause**      | Available after the wait you set | A timed break, an optional fixed end, or the full-unlock wait |
 | **Hard Pause** | No breaks                        | Only after the full-unlock wait                               |
 
-- **Separate plans, shared protection.** If two plans block the same app or site, both must allow access before it opens.
+- **Separate plans, shared protection.** If two plans block the same site, both must allow access before it opens.
 - **A commitment that stays fixed.** Starting a plan fixes its name and timing. You can add rules while a plan is active, but you cannot remove existing rules.
 - **Local by design.** No account, telemetry, hosted API, or browsing-history uploads. Mac adult-site lists download over HTTPS; matching stays on the device.
 

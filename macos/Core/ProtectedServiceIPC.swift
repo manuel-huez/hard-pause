@@ -2,11 +2,11 @@ import Foundation
 
 enum ProtectedServiceContract {
     static let machServiceName = "org.hardpause.service"
-    static let serviceVersion = "16"
+    static let serviceVersion = "17"
     // Enable only after a native launchd/PF/hosts handoff and rollback proof.
     static let liveServiceHandoffEnabled = true
     static let safeUpdateSourceVersions: Set<String> = [
-        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
     ]
     /// A Darwin notification with no data. It only tells the browser worker to check now.
     static let rulesChangedNotification = "org.hardpause.service.rules-changed"

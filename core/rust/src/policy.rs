@@ -8,36 +8,16 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::protection::ProtectionMode;
 
 const MAXIMUM_DOMAINS: usize = 10_000;
-const MAXIMUM_APPLICATIONS: usize = 1_000;
 const MAXIMUM_NAME_LENGTH: usize = 120;
-const MAXIMUM_REQUIREMENT_LENGTH: usize = 16_384;
 const MAXIMUM_URL_PATTERN_LENGTH: usize = 4_096;
 const MINIMUM_DELAY: f64 = 60.0;
 const MAXIMUM_DELAY: f64 = 366.0 * 24.0 * 60.0 * 60.0;
-
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq)]
-pub struct Application {
-    pub bundle_identifier: String,
-    pub display_name: String,
-    pub designated_requirement: Option<String>,
-}
-
-impl Application {
-    pub(crate) fn id(&self) -> String {
-        format!(
-            "{}\0{}",
-            self.bundle_identifier,
-            self.designated_requirement.as_deref().unwrap_or("legacy")
-        )
-    }
-}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Rules {
     pub blocked_domains: Vec<String>,
     #[serde(default)]
     pub allowed_domains: Vec<String>,
-    pub blocked_applications: Vec<Application>,
     pub blocked_adult_domains: Vec<String>,
     pub adult_rules_version: Option<i64>,
     #[serde(default, rename(serialize = "blockedURLPatterns"))]
@@ -78,7 +58,6 @@ pub struct RuleAdditions {
     pub rules: Rules,
     pub domains: Vec<String>,
     pub url_patterns: Vec<String>,
-    pub applications: Vec<Application>,
     pub adult_websites: bool,
 }
 
@@ -458,7 +437,6 @@ pub fn normalize_rules(mut rules: Rules) -> Rules {
             .filter_map(|domain| normalize_domain(&domain)),
         Clone::clone,
     );
-    rules.blocked_applications = unique_by(rules.blocked_applications, Application::id);
     rules.allowed_domains = unique_by(
         rules
             .allowed_domains
@@ -491,14 +469,6 @@ pub fn add_rules(mut additions: RuleAdditions) -> Rules {
             .chain(network_domains),
         Clone::clone,
     );
-    additions.rules.blocked_applications = unique_by(
-        additions
-            .rules
-            .blocked_applications
-            .into_iter()
-            .chain(additions.applications),
-        Application::id,
-    );
     additions.rules.blocked_url_patterns = unique_by(
         additions
             .rules
@@ -523,10 +493,6 @@ pub fn includes_all_rules(current: &Rules, previous: &Rules) -> bool {
             &previous.blocked_url_patterns,
         )
         && subset(
-            &current.blocked_applications,
-            &previous.blocked_applications,
-        )
-        && subset(
             &current.blocked_adult_domains,
             &previous.blocked_adult_domains,
         )
@@ -535,22 +501,17 @@ pub fn includes_all_rules(current: &Rules, previous: &Rules) -> bool {
             || current.adult_rules_version == previous.adult_rules_version)
 }
 
-pub fn validate_rules(
-    rules: &Rules,
-    allow_legacy_application_identity: bool,
-) -> Result<(), &'static str> {
+pub fn validate_rules(rules: &Rules) -> Result<(), &'static str> {
     if rules.blocked_domains.len()
         + rules.allowed_domains.len()
         + rules.blocked_adult_domains.len()
         + rules.blocked_url_patterns.len()
         > MAXIMUM_DOMAINS
-        || rules.blocked_applications.len() > MAXIMUM_APPLICATIONS
     {
         return Err("too_many_rules");
     }
     if rules.blocked_domains.is_empty()
         && rules.blocked_adult_domains.is_empty()
-        && rules.blocked_applications.is_empty()
         && rules.blocked_url_patterns.is_empty()
         && !rules.blocks_adult_websites
     {
@@ -594,37 +555,10 @@ pub fn validate_rules(
     if rules.blocked_adult_domains.is_empty() != rules.adult_rules_version.is_none() {
         return Err("invalid_adult_rules");
     }
-    if unique_by(rules.blocked_applications.iter(), |app| app.id()).len()
-        != rules.blocked_applications.len()
-    {
-        return Err("duplicate_application");
-    }
-    for app in &rules.blocked_applications {
-        if app.bundle_identifier.is_empty()
-            || app.bundle_identifier.graphemes(true).count() > 512
-            || app.display_name.is_empty()
-            || app.display_name.graphemes(true).count() > 512
-        {
-            return Err("invalid_application");
-        }
-        if let Some(requirement) = &app.designated_requirement {
-            if requirement.is_empty()
-                || requirement.graphemes(true).count() > MAXIMUM_REQUIREMENT_LENGTH
-            {
-                return Err("invalid_application_identity");
-            }
-        } else if !allow_legacy_application_identity {
-            return Err("missing_application_identity");
-        }
-    }
     Ok(())
 }
 
-pub fn validate_draft(
-    draft: &Draft,
-    mutation: bool,
-    allow_legacy_application_identity: bool,
-) -> Result<String, &'static str> {
+pub fn validate_draft(draft: &Draft, mutation: bool) -> Result<String, &'static str> {
     let clean_name = draft.name.trim();
     if mutation {
         if clean_name.is_empty() || clean_name.graphemes(true).count() > MAXIMUM_NAME_LENGTH {
@@ -636,7 +570,7 @@ pub fn validate_draft(
     {
         return Err("invalid_saved_name");
     }
-    validate_rules(&draft.rules, allow_legacy_application_identity)?;
+    validate_rules(&draft.rules)?;
     for (value, code) in [
         (&draft.break_delay, "invalid_break_delay"),
         (&draft.full_unlock_delay, "invalid_full_unlock_delay"),

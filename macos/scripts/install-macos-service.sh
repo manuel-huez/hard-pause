@@ -32,8 +32,7 @@ user and approved code requirements. Every block must be inactive.
 --live-update transfers an active v8 service to a signed successor while
 Hard Pause Browser Protection and overlapping service enforcement remain available.
 --active-legacy-update migrates an active v2 service when Screen Time protection
-is inactive and no applications are blocked. Native rules stay installed while
-the new service is checked.
+is inactive. Native rules stay installed while the new service is checked.
 --reenroll replaces the enrolled user and pinned GUI/CLI code requirements.
 For an existing installation, it also requires every block to be inactive.
 EOF
@@ -370,7 +369,6 @@ verify_inactive_snapshot() {
     local is_enforcing
     local issue_count
     local contributor_count
-    local application_count
     /usr/bin/sed -E 's/:[[:space:]]*null([,}])/: ""\1/g' "${snapshot}" >"${plist_snapshot}" \
         || fail "the installed CLI returned an unreadable protected-state list"
     /usr/bin/plutil -extract blocks xml1 -expect array -o /dev/null "${plist_snapshot}" >/dev/null 2>&1 \
@@ -390,12 +388,6 @@ verify_inactive_snapshot() {
     if [[ ${expect_active} -eq 0 ]]; then
         [[ "${contributor_count}" == 0 ]] \
             || fail "the installed CLI reports enforced restrictions; update stopped"
-    else
-        application_count=$(/usr/bin/plutil -extract effectiveRestrictions.blockedApplications raw -expect array -o - \
-            "${plist_snapshot}" 2>/dev/null) \
-            || fail "the installed CLI returned an unreadable application restriction list"
-        [[ "${application_count}" == 0 ]] \
-            || fail "active legacy migration cannot transfer blocked applications"
     fi
     while [[ ${index} -lt 128 ]]; do
         if phase=$(

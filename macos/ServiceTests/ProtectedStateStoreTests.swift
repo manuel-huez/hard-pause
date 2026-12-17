@@ -527,16 +527,27 @@ final class ProtectedStateStoreTests: XCTestCase {
 
     func testPendingCandidateReplaysAfterCrashBeforePrimarySave() throws {
         let paths = try temporaryPaths()
+        let keys = FakeStateAuthenticationKeys()
         let store = JSONProtectedStateStore(
             stateURL: paths.state,
             pendingStateURL: paths.pending,
             backupDirectory: paths.backups,
             requireRootOwnership: false,
-            authenticationKeys: FakeStateAuthenticationKeys()
+            authenticationKeys: keys
         )
         var base = ProtectedState()
-        _ = try base.create(serviceTestDraft(name: "Base", domains: ["base.example"]))
-        try store.save(base)
+        let block = try base.create(serviceTestDraft(name: "Base", domains: ["base.example"]))
+        try base.activate(id: block.id, expectedRevision: block.revision, at: serviceTestReading(0))
+        // A service handoff must keep the original digest even when decoding ignores a field.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let payload = Data(
+            String(decoding: try encoder.encode(base), as: UTF8.self)
+                .replacingOccurrences(of: #""blockedDomains":"#, with: #""blockedApplications":[],"blockedDomains":"#)
+                .utf8)
+        try StateAuthenticator(keys: keys).seal(payload, purpose: "primary").write(to: paths.state)
+        keys.anchor = StateCommitAnchor(currentDigest: ServiceStateDigest.hashPayload(payload), pendingDigest: nil)
+        XCTAssertEqual(try store.loadSnapshot(requireCurrentFormat: true).state, base)
         var candidate = base
         _ = try candidate.create(serviceTestDraft(name: "Candidate", domains: ["candidate.example"]))
         try store.savePendingCandidate(candidate)

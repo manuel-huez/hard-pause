@@ -48,29 +48,18 @@ final class ProtectedServiceIPCTests: XCTestCase {
                 blockIDs: (0..<20).map { _ in UUID() }
             )
         }
-        let closures = (0..<20).map { _ in
-            ClosedApplicationNotice(
-                id: UUID(),
-                applicationName: String(repeating: "a", count: 300),
-                blockNames: (0..<20).map { _ in String(repeating: "b", count: 300) },
-                closedAt: Date()
-            )
-        }
 
         let status = ProtectionStatus(
             serviceVersion: String(repeating: "v", count: 100),
             isEnforcing: false,
             lastAppliedAt: nil,
-            issues: issues,
-            recentApplicationClosures: closures
+            issues: issues
         )
 
         XCTAssertEqual(status.serviceVersion.count, 64)
         XCTAssertEqual(status.issues.count, 16)
         XCTAssertEqual(status.issues.first?.message.count, 256)
         XCTAssertEqual(status.issues.first?.blockIDs.count, 8)
-        XCTAssertEqual(status.recentApplicationClosures.count, 8)
-        XCTAssertEqual(status.recentApplicationClosures.first?.blockNames.count, 4)
     }
 
     func testProtectionStatusBoundsCombiningTextByUTF8Bytes() {
@@ -79,8 +68,7 @@ final class ProtectedServiceIPCTests: XCTestCase {
             serviceVersion: combiningMessage,
             isEnforcing: false,
             lastAppliedAt: nil,
-            issues: [ProtectionIssue(code: combiningMessage, message: combiningMessage, blockIDs: [])],
-            recentApplicationClosures: []
+            issues: [ProtectionIssue(code: combiningMessage, message: combiningMessage, blockIDs: [])]
         )
 
         XCTAssertLessThanOrEqual(status.serviceVersion.utf8.count, 64)

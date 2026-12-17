@@ -40,5 +40,5 @@ Service source: ${script_dir}/hard-pause-service
 CLI source: ${script_dir}/hard-pause
 Hard Pause Browser Protection source: ${worker_bundle}
 Launchd label: ${label}
-No launchd, hosts, PF, state, application, or installation change was made.
+No launchd, hosts, PF, state, or installation change was made.
 EOF

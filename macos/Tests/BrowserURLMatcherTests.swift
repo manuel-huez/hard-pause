@@ -4,7 +4,7 @@ import XCTest
 final class BrowserURLMatcherTests: XCTestCase {
     private var rules: ProtectedRules {
         ProtectedRules(
-            blockedDomains: ["example.com"], blockedApplications: [],
+            blockedDomains: ["example.com"],
             blocksStarterAdultSites: true, blockedURLPatterns: ["reddit.com/r/example", "*.xxx"]
         )
     }
@@ -27,7 +27,7 @@ final class BrowserURLMatcherTests: XCTestCase {
 
     func testInternationalDomainMatchesBrowserASCIIHost() throws {
         let rule = ProtectedRules(
-            blockedDomains: ["bücher.example"], blockedApplications: [], blocksStarterAdultSites: false)
+            blockedDomains: ["bücher.example"], blocksStarterAdultSites: false)
         XCTAssertTrue(
             BrowserURLMatcher.matches(try XCTUnwrap(URL(string: "https://xn--bcher-kva.example/path")), rules: [rule]))
         XCTAssertTrue(
@@ -38,11 +38,11 @@ final class BrowserURLMatcherTests: XCTestCase {
     func testAllowedDomainAppliesOnlyWithinItsPlan() throws {
         let allowedPlan = ProtectedRules(
             blockedDomains: ["example.com"], allowedDomains: ["example.com"],
-            blockedApplications: [], blocksStarterAdultSites: false)
+            blocksStarterAdultSites: false)
         let url = try XCTUnwrap(URL(string: "https://example.com/"))
         XCTAssertFalse(BrowserURLMatcher.matches(url, rules: [allowedPlan]))
         let otherPlan = ProtectedRules(
-            blockedDomains: ["example.com"], blockedApplications: [], blocksStarterAdultSites: false)
+            blockedDomains: ["example.com"], blocksStarterAdultSites: false)
         XCTAssertTrue(BrowserURLMatcher.matches(url, rules: [allowedPlan, otherPlan]))
         let snapshot = { (rules: ProtectedRules) in
             ProtectedBlockSnapshot(
@@ -61,11 +61,11 @@ final class BrowserURLMatcherTests: XCTestCase {
 
         let unrelatedException = ProtectedRules(
             blockedDomains: ["example.com"], allowedDomains: ["other.example"],
-            blockedApplications: [], blocksStarterAdultSites: false)
+            blocksStarterAdultSites: false)
         XCTAssertTrue(AppleWebsiteSyncTargets(blocks: [snapshot(unrelatedException)]).allowed.isEmpty)
 
         let subdomainBlock = ProtectedRules(
-            blockedDomains: ["www.example.com"], blockedApplications: [], blocksStarterAdultSites: false)
+            blockedDomains: ["www.example.com"], blocksStarterAdultSites: false)
         XCTAssertTrue(
             AppleWebsiteSyncTargets(blocks: [snapshot(allowedPlan), snapshot(subdomainBlock)]).allowed.isEmpty)
     }
@@ -82,7 +82,7 @@ final class BrowserURLMatcherTests: XCTestCase {
                 draft: ProtectedBlockDraft(
                     name: "Test",
                     rules: ProtectedRules(
-                        blockedDomains: domains, blockedApplications: [], blocksStarterAdultSites: false),
+                        blockedDomains: domains, blocksStarterAdultSites: false),
                     breakDelay: 60, fullUnlockDelay: 60, breakDuration: 60, elapsedDuration: nil),
                 phase: .active(naturalEndRemaining: nil))
         }
@@ -111,7 +111,7 @@ final class BrowserURLMatcherTests: XCTestCase {
                 generatedAt: Date(),
                 blocks: [ProtectedBlockSnapshot(id: UUID(), revision: 1, draft: draft, phase: phase)],
                 effectiveRestrictions: EffectiveRestrictions(
-                    blockedDomains: [], blockedApplications: [], contributingBlockIDs: []),
+                    blockedDomains: [], contributingBlockIDs: []),
                 protection: .unavailable)
             XCTAssertEqual(!BrowserURLMatcher.rules(from: snapshot).isEmpty, applies)
         }

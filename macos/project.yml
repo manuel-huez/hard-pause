@@ -124,7 +124,6 @@ targets:
     sources:
       - BrowserWorker
       - Core
-      - Shared/RunningProcessAuthentication.swift
       - App/ScreenTimeIPC.swift
       - App/BrowserWorkerIPC.swift
       - App/BrowserWorkerClient.swift
@@ -176,7 +175,6 @@ targets:
     sources:
       - Service
       - Core
-      - Shared/RunningProcessAuthentication.swift
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Service/SystemKeychainBridge.h
@@ -188,7 +186,6 @@ targets:
     dependencies:
       - target: HardPauseCore
       - sdk: Security.framework
-      - sdk: libbsm.tbd
   HardPauseCLI:
     type: tool
     platform: macOS
@@ -212,7 +209,7 @@ targets:
     sources:
       - Tests
       - Core
-      - Shared/RunningProcessAuthentication.swift
+      - BrowserWorker/RunningProcessAuthentication.swift
       - App/AppModel.swift
       - BrowserWorker/BrowserPermissionGuard.swift
       - App/AppleProtectionModel.swift
@@ -245,7 +242,6 @@ targets:
         excludes:
           - main.swift
       - Core
-      - Shared/RunningProcessAuthentication.swift
       - ServiceTests
     settings:
       base:
@@ -255,7 +251,6 @@ targets:
     dependencies:
       - target: HardPauseCore
       - sdk: Security.framework
-      - sdk: libbsm.tbd
 aggregateTargets:
   # Builds the Rust core once per build; every target that links it depends on this.
   HardPauseCore:

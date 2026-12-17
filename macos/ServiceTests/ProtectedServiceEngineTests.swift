@@ -93,12 +93,11 @@ final class ProtectedServiceEngineTests: XCTestCase {
 
         try engine.beginLiveUpdate(gate)
         let frozenSaveCount = store.mainSaveCount
-        XCTAssertEqual(enforcer.applications.last?.blockedDomains, ["a.example"])
+        XCTAssertEqual(enforcer.appliedRestrictions.last?.blockedDomains, ["a.example"])
         XCTAssertEqual(engine.list().effectiveRestrictions.blockedDomains, ["a.example"])
         clock.reading = serviceTestReading(130)
         engine.tickForTesting()
         XCTAssertEqual(store.mainSaveCount, frozenSaveCount)
-        XCTAssertEqual(enforcer.applicationScans.last?.blockedDomains, ["a.example"])
         engine.repairHosts()
         XCTAssertTrue(enforcer.hostsRepairs.isEmpty)
 
@@ -151,7 +150,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let enforcer = FakeProtectionEnforcer()
         let standby = try ProtectedStandbyEngine(
             stateStore: store,
-            state: state,
+            stored: StoredProtectedState(state),
             appleStateDigest: String(repeating: "c", count: 64),
             token: gate.token,
             runningDigest: gate.successorDigest,
@@ -168,7 +167,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         XCTAssertEqual(retired.phase, .finalized)
         XCTAssertFalse(retired.isEnforcing)
         XCTAssertFalse(standby.list().protection.isEnforcing)
-        XCTAssertEqual(enforcer.applications.last?.blockedDomains, [])
+        XCTAssertEqual(enforcer.appliedRestrictions.last?.blockedDomains, [])
     }
 
     func testStandbyRetirementFailureIsReportedAndCanBeRetried() throws {
@@ -184,7 +183,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let enforcer = FakeProtectionEnforcer()
         let standby = try ProtectedStandbyEngine(
             stateStore: store,
-            state: state,
+            stored: StoredProtectedState(state),
             appleStateDigest: String(repeating: "c", count: 64),
             token: gate.token,
             runningDigest: gate.successorDigest,
@@ -308,7 +307,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let engine = try ProtectedServiceEngine(
             stateStore: store,
             enforcer: FakeProtectionEnforcer(),
-            preloadedState: store.persisted
+            preloadedState: StoredProtectedState(store.persisted)
         )
         let token = UUID()
         XCTAssertEqual(store.mainSaveCount, 0)
@@ -328,14 +327,11 @@ final class ProtectedServiceEngineTests: XCTestCase {
         try state.activate(id: block.id, expectedRevision: block.revision, at: serviceTestReading(0))
         let store = FakeProtectedStateStore(state)
         let enforcer = FakeProtectionEnforcer()
-        enforcer.outcome = EnforcementOutcome(
-            issues: [ProtectionIssue(code: "test_issue", message: "Unavailable", blockIDs: [block.id])],
-            closedApplications: []
-        )
+        enforcer.issues = [ProtectionIssue(code: "test_issue", message: "Unavailable", blockIDs: [block.id])]
         let engine = try ProtectedServiceEngine(
             stateStore: store,
             enforcer: enforcer,
-            preloadedState: state
+            preloadedState: StoredProtectedState(state)
         )
         let token = UUID()
         XCTAssertThrowsError(
@@ -354,7 +350,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
             stateStore: store,
             enforcer: FakeProtectionEnforcer(),
             clock: clock,
-            preloadedState: state
+            preloadedState: StoredProtectedState(state)
         )
         clock.reading = serviceTestReading(60)
         engine.tickForTesting()
@@ -365,16 +361,13 @@ final class ProtectedServiceEngineTests: XCTestCase {
     func testPrepareUpdateRejectsUnhealthyService() throws {
         let store = FakeProtectedStateStore()
         let enforcer = FakeProtectionEnforcer()
-        enforcer.outcome = EnforcementOutcome(
-            issues: [
-                ProtectionIssue(
-                    code: "test_issue",
-                    message: "Injected unhealthy service.",
-                    blockIDs: []
-                )
-            ],
-            closedApplications: []
-        )
+        enforcer.issues = [
+            ProtectionIssue(
+                code: "test_issue",
+                message: "Injected unhealthy service.",
+                blockIDs: []
+            )
+        ]
         let engine = try ProtectedServiceEngine(
             stateStore: store,
             enforcer: enforcer,
@@ -403,7 +396,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let enforcer = FakeProtectionEnforcer()
         let clock = FakeServiceClock(serviceTestReading(60))
         let engine = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
         clock.reading = serviceTestReading(121)
 
         XCTAssertThrowsError(
@@ -413,7 +406,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         }
 
         XCTAssertEqual(store.persisted.effectiveRestrictions().blockedDomains, ["a.example"])
-        XCTAssertEqual(enforcer.applications.last?.blockedDomains, ["a.example"])
+        XCTAssertEqual(enforcer.appliedRestrictions.last?.blockedDomains, ["a.example"])
     }
 
     func testCancelBreakKeepsProtectionAndOtherFullUnlockDeadline() throws {
@@ -479,7 +472,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
             engine.list().blocks.first?.phase,
             .breakActive(remaining: 60, fullUnlockRemaining: nil, naturalEndRemaining: nil)
         )
-        XCTAssertEqual(enforcer.applications.last?.blockedDomains, [])
+        XCTAssertEqual(enforcer.appliedRestrictions.last?.blockedDomains, [])
     }
 
     func testRelockWriteFailureKeepsTighteningApplied() throws {
@@ -488,13 +481,13 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let enforcer = FakeProtectionEnforcer()
         let clock = FakeServiceClock(serviceTestReading(60))
         let engine = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
         store.mainSaveFailures = 1
         clock.reading = serviceTestReading(121)
 
         engine.tickForTesting()
 
-        XCTAssertEqual(enforcer.applications.map(\.blockedDomains), [["a.example"]])
+        XCTAssertEqual(enforcer.appliedRestrictions.map(\.blockedDomains), [["a.example"]])
         XCTAssertTrue(store.persisted.effectiveRestrictions().blockedDomains.isEmpty)
         XCTAssertEqual(store.pending?.effectiveRestrictions().blockedDomains, ["a.example"])
     }
@@ -505,20 +498,20 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let enforcer = FakeProtectionEnforcer()
         let clock = FakeServiceClock(serviceTestReading(60))
         let engine = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
         store.mainSaveFailures = 1
         clock.reading = serviceTestReading(121)
 
         engine.tickForTesting()
 
         XCTAssertEqual(
-            Set(try XCTUnwrap(enforcer.applications.last).blockedDomains),
+            Set(try XCTUnwrap(enforcer.appliedRestrictions.last).blockedDomains),
             Set(["a.example", "b.example"])
         )
         XCTAssertEqual(store.persisted.effectiveRestrictions().blockedDomains, ["b.example"])
         XCTAssertEqual(store.pending?.effectiveRestrictions().blockedDomains, ["a.example"])
         XCTAssertFalse(
-            enforcer.applications.contains { Set($0.blockedDomains) == Set(["a.example"]) },
+            enforcer.appliedRestrictions.contains { Set($0.blockedDomains) == Set(["a.example"]) },
             "B must not relax until the candidate state is durable."
         )
     }
@@ -532,7 +525,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         store.mainSaveFailures = 1
         clock.reading = serviceTestReading(121)
         engine.tickForTesting()
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
 
         clock.reading = serviceTestReading(181)
         engine.tickForTesting()
@@ -542,7 +535,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
             Set(["a.example", "b.example"])
         )
         XCTAssertFalse(
-            enforcer.applications.contains { Set($0.blockedDomains) == Set(["a.example"]) }
+            enforcer.appliedRestrictions.contains { Set($0.blockedDomains) == Set(["a.example"]) }
         )
     }
 
@@ -554,8 +547,8 @@ final class ProtectedServiceEngineTests: XCTestCase {
 
         _ = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
 
-        XCTAssertFalse(enforcer.applications.isEmpty)
-        XCTAssertTrue(enforcer.applications.allSatisfy { $0.blockedDomains == ["a.example"] })
+        XCTAssertFalse(enforcer.appliedRestrictions.isEmpty)
+        XCTAssertTrue(enforcer.appliedRestrictions.allSatisfy { $0.blockedDomains == ["a.example"] })
         XCTAssertEqual(store.persisted.effectiveRestrictions().blockedDomains, ["a.example"])
     }
 
@@ -568,8 +561,8 @@ final class ProtectedServiceEngineTests: XCTestCase {
 
         _ = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
 
-        XCTAssertFalse(enforcer.applications.isEmpty)
-        XCTAssertTrue(enforcer.applications.allSatisfy { $0.blockedDomains == ["a.example"] })
+        XCTAssertFalse(enforcer.appliedRestrictions.isEmpty)
+        XCTAssertTrue(enforcer.appliedRestrictions.allSatisfy { $0.blockedDomains == ["a.example"] })
         XCTAssertTrue(store.persisted.effectiveRestrictions().blockedDomains.isEmpty)
         XCTAssertEqual(store.pending?.effectiveRestrictions().blockedDomains, ["a.example"])
     }
@@ -605,7 +598,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let created = try engine.create(ProtectedCreateRequest(draft: serviceTestDraft()))
         let block = try XCTUnwrap(created.blocks.first)
         events.values.removeAll()
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
         store.pendingSaveFailures = 1
 
         XCTAssertThrowsError(
@@ -615,7 +608,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
         )
 
         XCTAssertEqual(events.values, ["save-pending"])
-        XCTAssertTrue(enforcer.applications.isEmpty)
+        XCTAssertTrue(enforcer.appliedRestrictions.isEmpty)
         XCTAssertTrue(store.persisted.effectiveRestrictions().blockedDomains.isEmpty)
     }
 
@@ -649,7 +642,7 @@ final class ProtectedServiceEngineTests: XCTestCase {
             clock: clock
         )
         XCTAssertTrue(restarted.list().effectiveRestrictions.blockedDomains.isEmpty)
-        XCTAssertTrue(restartedEnforcer.applications.allSatisfy { $0.blockedDomains.isEmpty })
+        XCTAssertTrue(restartedEnforcer.appliedRestrictions.allSatisfy { $0.blockedDomains.isEmpty })
     }
 
     func testRepeatedListsDoNotWriteOrReapplyUnchangedActiveState() throws {
@@ -659,29 +652,12 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let clock = FakeServiceClock(serviceTestReading(0))
         let engine = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
         store.mainSaveCount = 0
-        enforcer.applications.removeAll()
+        enforcer.appliedRestrictions.removeAll()
 
         for _ in 0..<20 { _ = engine.list() }
 
         XCTAssertEqual(store.mainSaveCount, 0)
-        XCTAssertTrue(enforcer.applications.isEmpty)
-    }
-
-    func testApplicationScanDoesNotForceStateCheckpointOrFullReapply() throws {
-        let prepared = try activeState()
-        let store = FakeProtectedStateStore(prepared.state)
-        let enforcer = FakeProtectionEnforcer()
-        let clock = FakeServiceClock(serviceTestReading(0))
-        let engine = try ProtectedServiceEngine(stateStore: store, enforcer: enforcer, clock: clock)
-        store.mainSaveCount = 0
-        enforcer.applications.removeAll()
-        clock.reading = serviceTestReading(2.1)
-
-        engine.tickForTesting()
-
-        XCTAssertEqual(store.mainSaveCount, 0)
-        XCTAssertTrue(enforcer.applications.isEmpty)
-        XCTAssertEqual(enforcer.applicationScans.count, 1)
+        XCTAssertTrue(enforcer.appliedRestrictions.isEmpty)
     }
 
     private func activeState() throws -> (state: ProtectedState, id: UUID) {

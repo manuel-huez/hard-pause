@@ -11,22 +11,9 @@ func serviceTestReading(_ elapsed: TimeInterval, boot: String? = "boot-a") -> Cl
     )
 }
 
-func serviceTestApplication(
-    bundleIdentifier: String = "org.example.Focus",
-    name: String = "Focus",
-    requirement: String = "identifier \"org.example.Focus\""
-) -> ProtectedApplication {
-    ProtectedApplication(
-        bundleIdentifier: bundleIdentifier,
-        displayName: name,
-        designatedRequirement: requirement
-    )
-}
-
 func serviceTestDraft(
     name: String = "Focus",
     domains: [String] = ["example.com"],
-    applications: [ProtectedApplication] = [],
     protectionMode: ProtectionMode = .softLock,
     breakDelay: TimeInterval = 60,
     fullUnlockDelay: TimeInterval = 180,
@@ -37,7 +24,6 @@ func serviceTestDraft(
         name: name,
         rules: ProtectedRules(
             blockedDomains: domains,
-            blockedApplications: applications,
             blocksStarterAdultSites: false
         ),
         protectionMode: protectionMode,
@@ -216,35 +202,21 @@ final class FakeAppleLockdownPasscodeGenerator: AppleLockdownPasscodeGenerating 
 }
 
 final class FakeProtectionEnforcer: ProtectionEnforcing {
-    var applications: [EffectiveRestrictions] = []
-    var applicationScans: [EffectiveRestrictions] = []
+    var appliedRestrictions: [EffectiveRestrictions] = []
     var applyFailures = 0
-    var outcome = EnforcementOutcome.success
+    var issues: [ProtectionIssue] = []
     let events: TestEventLog?
 
     init(events: TestEventLog? = nil) { self.events = events }
 
-    func apply(
-        _ restrictions: EffectiveRestrictions,
-        state: ProtectedState,
-        at date: Date
-    ) throws -> EnforcementOutcome {
-        applications.append(restrictions)
+    func apply(_ restrictions: EffectiveRestrictions) throws -> [ProtectionIssue] {
+        appliedRestrictions.append(restrictions)
         events?.values.append("apply:\(restrictions.blockedDomains.joined(separator: ","))")
         if applyFailures > 0 {
             applyFailures -= 1
             throw ServiceRuntimeError.enforcementFailed("injected apply failure")
         }
-        return outcome
-    }
-
-    func closeApplications(
-        _ restrictions: EffectiveRestrictions,
-        state: ProtectedState,
-        at date: Date
-    ) -> EnforcementOutcome {
-        applicationScans.append(restrictions)
-        return .success
+        return issues
     }
 
     var hostsRepairs: [EffectiveRestrictions] = []
@@ -311,54 +283,4 @@ final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
         )
         return try handler(arguments, standardInput)
     }
-}
-
-final class FakeProcessAuthenticator: RunningProcessAuthenticating {
-    var processes: [AuditedRunningProcess] = []
-    var requestedUserIdentifiers: [uid_t] = []
-    var requestedSigningIdentifierSets: [Set<String>] = []
-    var matchingRequirements: [pid_t: Set<String>] = [:]
-    var refreshResults: [pid_t: AuditedRunningProcess?] = [:]
-    var terminateResult = true
-    var terminated: [AuditedRunningProcess] = []
-
-    func runningProcesses(
-        effectiveUserIdentifier: uid_t,
-        matchingSigningIdentifiers: Set<String>
-    ) -> [AuditedRunningProcess] {
-        requestedUserIdentifiers.append(effectiveUserIdentifier)
-        requestedSigningIdentifierSets.append(matchingSigningIdentifiers)
-        return processes.filter {
-            $0.effectiveUserIdentifier == effectiveUserIdentifier
-                && matchingSigningIdentifiers.contains($0.signingIdentifier)
-        }
-    }
-
-    func satisfies(_ process: AuditedRunningProcess, requirement: String) -> Bool {
-        matchingRequirements[process.processIdentifier, default: []].contains(requirement)
-    }
-
-    func refresh(_ process: AuditedRunningProcess) -> AuditedRunningProcess? {
-        if let configured = refreshResults[process.processIdentifier] { return configured }
-        return process
-    }
-
-    func terminate(_ process: AuditedRunningProcess) -> Bool {
-        terminated.append(process)
-        return terminateResult
-    }
-}
-
-func makeAuditedProcess(
-    pid: pid_t,
-    uid: uid_t = 501,
-    signingIdentifier: String = "org.example.Focus"
-) -> AuditedRunningProcess {
-    AuditedRunningProcess(
-        processIdentifier: pid,
-        effectiveUserIdentifier: uid,
-        auditTokenData: Data(repeating: UInt8(pid % 255), count: 32),
-        executablePath: "/Applications/Focus.app/Contents/MacOS/Focus",
-        signingIdentifier: signingIdentifier
-    )
 }

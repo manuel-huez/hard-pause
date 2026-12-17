@@ -1,6 +1,6 @@
 # Hard Pause for macOS
 
-Block selected apps and websites on your Mac, with a wait before access returns.
+Block selected websites on your Mac, with a wait before access returns.
 The SwiftUI app handles setup and browser controls. A local root service owns
 saved plans, waiting periods, and system enforcement.
 
@@ -98,8 +98,7 @@ removal or recovery.
 - **Block adult websites** automatically downloads a domain database from The Block List Project on first launch, then checks it locally and refreshes it daily. An internet connection is required for the first download; plans using this filter cannot start until it completes. Updates contain no browsing data; failed or incomplete downloads retain the last valid list. Database matches include subdomains. This category uses browser protection, not system-wide DNS filtering.
 - Adult website blocking uses the downloaded domain list in every browser. No filter catches every adult site.
 - Literal IPv4 and IPv6 rules use an owned PF child anchor. The service does not resolve domains to CDN addresses, reload the main PF ruleset, flush global state, or disable PF.
-- Selected apps are closed while a contributing block is active. The service checks their signed designated requirements. Closing an app can lose unsaved work and does not prevent an administrator from changing the system.
-- Active plans can gain website, application, and adult-site rules. Existing rules, the plan name, and waiting periods stay fixed. A break removes only that block from the effective union; overlapping blocks continue to apply. A fixed duration can end its block before a pending request completes.
+- Active plans can gain website and adult-site rules. Existing rules, the plan name, and waiting periods stay fixed. A break removes only that block from the effective union; overlapping blocks continue to apply. A fixed duration can end its block before a pending request completes.
 - The service encrypts saved plan state, pending transitions, and Screen Time setup state with AES-256-GCM and a System Keychain key. A Keychain anchor detects direct edits, missing files, and rollback of plan state to an older encrypted file. An administrator with control of the service or Keychain can still defeat software-only protection. Legacy state is encrypted on load only when protection is inactive.
 - VPNs, proxies, encrypted DNS, existing connections, and direct addresses can bypass host-name controls. A local administrator can stop or remove the service. Browser redirects also check full tab URLs. Hard Pause does not decrypt page content.
 
