@@ -86,6 +86,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         PROVISIONING_PROFILE_SPECIFIER: $(HARD_PAUSE_APP_PROFILE)
     dependencies:
+      - target: HardPauseCore
       - target: HardPauseService
         embed: false
       - target: HardPauseCLI
@@ -94,10 +95,6 @@ targets:
         embed: false
       - sdk: Security.framework
       - package: Sparkle
-    preBuildScripts:
-      - name: Build portable core
-        script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
-        basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Bundle production service
         script: |
@@ -174,12 +171,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.hardpause.browser-worker
         ENABLE_HARDENED_RUNTIME: YES
     dependencies:
+      - target: HardPauseCore
       - sdk: libbsm.tbd
       - sdk: Security.framework
-    preBuildScripts:
-      - name: Build portable core
-        script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
-        basedOnDependencyAnalysis: false
   HardPauseService:
     type: tool
     platform: macOS
@@ -198,12 +192,9 @@ targets:
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         ENABLE_HARDENED_RUNTIME: YES
     dependencies:
+      - target: HardPauseCore
       - sdk: Security.framework
       - sdk: libbsm.tbd
-    preBuildScripts:
-      - name: Build portable core
-        script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
-        basedOnDependencyAnalysis: false
   HardPauseCLI:
     type: tool
     platform: macOS
@@ -220,10 +211,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         ENABLE_HARDENED_RUNTIME: YES
-    preBuildScripts:
-      - name: Build portable core
-        script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
-        basedOnDependencyAnalysis: false
+    dependencies:
+      - target: HardPauseCore
   HardPauseTests:
     type: bundle.unit-test
     platform: macOS
@@ -252,12 +241,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.hardpause.tests
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
+      - target: HardPauseCore
       - sdk: libbsm.tbd
       - sdk: Security.framework
-    preBuildScripts:
-      - name: Build portable core
-        script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
-        basedOnDependencyAnalysis: false
   HardPauseServiceTests:
     type: bundle.unit-test
     platform: macOS
@@ -275,12 +261,18 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.hardpause.service-tests
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
+      - target: HardPauseCore
       - sdk: Security.framework
       - sdk: libbsm.tbd
-    preBuildScripts:
+aggregateTargets:
+  # Builds the Rust core once per build; every target that links it depends on this.
+  HardPauseCore:
+    buildScripts:
       - name: Build portable core
         script: '"${SRCROOT}/../scripts/build-rust-core.sh"'
         basedOnDependencyAnalysis: false
+    settings:
+      SDKROOT: macosx
 schemes:
   HardPause:
     build:

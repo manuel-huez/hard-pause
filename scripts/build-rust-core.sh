@@ -2,12 +2,6 @@
 set -euo pipefail
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-# Xcode runs this script for several targets at once. Cargo replaces the built
-# library on every run, so a parallel copy can miss it. Run one copy at a time.
-if [[ -z "${HARD_PAUSE_RUST_CORE_LOCKED:-}" ]]; then
-    mkdir -p "$repo_root/build"
-    exec env HARD_PAUSE_RUST_CORE_LOCKED=1 /usr/bin/lockf "$repo_root/build/rust-core.lock" "$0" "$@"
-fi
 cargo=${HARD_PAUSE_CARGO:-}
 if [[ -z "$cargo" ]]; then
     cargo=$(command -v cargo || true)

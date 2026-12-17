@@ -6,6 +6,22 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		2F8D458DBE3145C248DDDA1B /* HardPauseCore */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 6D14568FE9D6EE5CB89E7674 /* Build configuration list for PBXAggregateTarget "HardPauseCore" */;
+			buildPhases = (
+				E39178C626821B06C7A72FA0 /* Build portable core */,
+			);
+			dependencies = (
+			);
+			name = HardPauseCore;
+			packageProductDependencies = (
+			);
+			productName = HardPauseCore;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		010FE046703CFEE5BBD7C48B /* HostsEnforcer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC088B286331BA6902A57E92 /* HostsEnforcer.swift */; };
 		020F7E1C26DE69D22E479603 /* ProtectionMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C6A2101E0583BFA72A50A02 /* ProtectionMode.swift */; };
@@ -250,6 +266,34 @@
 			remoteGlobalIDString = CCBAC82F8D0BDEA864B0E10B;
 			remoteInfo = HardPauseService;
 		};
+		4DD90E5A8B72AB546B8CC3DB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
+		};
+		570BB014F7932129CB6E00D5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
+		};
+		58928767549D534EF093CEFD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
+		};
+		6613A9B4D30E9C6B79F4456A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
+		};
 		883EEAD45E40A5F2884B9871 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
@@ -263,6 +307,20 @@
 			proxyType = 1;
 			remoteGlobalIDString = 7FB589CDA9AE77E8C589884D;
 			remoteInfo = HardPauseBrowserWorker;
+		};
+		E65F2957F35A0C3BFF85169F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
+		};
+		F219163667952B0D76E44DBE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E3762ED8A1A1506DDEA98CC0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F8D458DBE3145C248DDDA1B;
+			remoteInfo = HardPauseCore;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -704,7 +762,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = F1BEA4BA0CE970999FD5082D /* Build configuration list for PBXNativeTarget "HardPause" */;
 			buildPhases = (
-				36EC93264FCCA783866AB95B /* Build portable core */,
 				EF28C6FD22CAF70B38131FBE /* Sources */,
 				848C9125F4749ABF2700E9ED /* Resources */,
 				D91DF3E672C3E0EBAE541D93 /* Frameworks */,
@@ -713,6 +770,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				B358F645A30123DF5D957108 /* PBXTargetDependency */,
 				59CEBA56230E1E7ACE46AE12 /* PBXTargetDependency */,
 				79810DB1565F0918DC52A860 /* PBXTargetDependency */,
 				3785C74F0360238330BB03C4 /* PBXTargetDependency */,
@@ -729,7 +787,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = ED5B86790FA7A432E9805276 /* Build configuration list for PBXNativeTarget "HardPauseBrowserWorker" */;
 			buildPhases = (
-				B61F8F9018AB6B2D6705B01C /* Build portable core */,
 				934E780CB4DFCE409139A664 /* Sources */,
 				0A506343A1648939452C7DBA /* Resources */,
 				5CE6CBD636B2C7272CD9C54B /* Frameworks */,
@@ -737,6 +794,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				5B466658539CF9B4E7F85166 /* PBXTargetDependency */,
 			);
 			name = HardPauseBrowserWorker;
 			packageProductDependencies = (
@@ -749,13 +807,13 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 9687DAC2265D4D09BB4D53B3 /* Build configuration list for PBXNativeTarget "HardPauseService" */;
 			buildPhases = (
-				539D2C929357AD3DA58FED88 /* Build portable core */,
 				F56AD74BD52DAEDCF6BEE766 /* Sources */,
 				D12BBC15489F5276F2554F05 /* Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E280721426445E70FA1C53B8 /* PBXTargetDependency */,
 			);
 			name = HardPauseService;
 			packageProductDependencies = (
@@ -768,12 +826,12 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 350C39E94967A9FFC710DC4B /* Build configuration list for PBXNativeTarget "HardPauseCLI" */;
 			buildPhases = (
-				43BCB7D10CD1FB53C01886CE /* Build portable core */,
 				22F6CE00E16BB0B16B4EDF58 /* Sources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				86CAB0F189DAF6E912C19E40 /* PBXTargetDependency */,
 			);
 			name = HardPauseCLI;
 			packageProductDependencies = (
@@ -786,13 +844,13 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = D8181926F5EF6336A6C2748B /* Build configuration list for PBXNativeTarget "HardPauseTests" */;
 			buildPhases = (
-				067CF30D813B8E3E9C18A76F /* Build portable core */,
 				5743ED843D16CEED3278E6F7 /* Sources */,
 				39783AF94EAB112CE017DCE1 /* Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7CC659177F3C171C306FBAD4 /* PBXTargetDependency */,
 			);
 			name = HardPauseTests;
 			packageProductDependencies = (
@@ -805,13 +863,13 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 23333992C5712A44809D61E1 /* Build configuration list for PBXNativeTarget "HardPauseServiceTests" */;
 			buildPhases = (
-				F9EEE915622F1B42E08BAA80 /* Build portable core */,
 				2C08D1A16AE4FAACC8412933 /* Sources */,
 				A162737B7ED4A8DC9D5A0E7A /* Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				8A27B9427E76057E205CDCD0 /* PBXTargetDependency */,
 			);
 			name = HardPauseServiceTests;
 			packageProductDependencies = (
@@ -832,6 +890,10 @@
 					18772DB522E4BA97F6A297EB = {
 						DevelopmentTeam = ZBX6C7BJ5X;
 						ProvisioningStyle = Automatic;
+					};
+					2F8D458DBE3145C248DDDA1B = {
+						DevelopmentTeam = ZBX6C7BJ5X;
+						ProvisioningStyle = Manual;
 					};
 					7FB589CDA9AE77E8C589884D = {
 						DevelopmentTeam = ZBX6C7BJ5X;
@@ -878,6 +940,7 @@
 				D44C5D0380BBD11EAC86E8DF /* HardPauseCLI */,
 				E5FED5FB8B035290AE3985A0 /* HardPauseTests */,
 				E71FC7051C80918A6E8989D4 /* HardPauseServiceTests */,
+				2F8D458DBE3145C248DDDA1B /* HardPauseCore */,
 			);
 		};
 /* End PBXProject section */
@@ -916,82 +979,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		067CF30D813B8E3E9C18A76F /* Build portable core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build portable core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-rust-core.sh\"";
-		};
-		36EC93264FCCA783866AB95B /* Build portable core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build portable core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-rust-core.sh\"";
-		};
-		43BCB7D10CD1FB53C01886CE /* Build portable core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build portable core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-rust-core.sh\"";
-		};
-		539D2C929357AD3DA58FED88 /* Build portable core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build portable core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-rust-core.sh\"";
-		};
 		7D463206A49E0864F7426DD9 /* Bundle production service */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -1024,26 +1011,7 @@
 			shellPath = /bin/sh;
 			shellScript = "resources=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\n/usr/bin/install -d -m 0755 \"$resources\"\n/usr/bin/install -m 0755 \"${SRCROOT}/scripts/install-macos-service.sh\" \"$resources/install-macos-service.sh\"\n/usr/bin/install -m 0755 \"${SRCROOT}/scripts/uninstall-macos-service.sh\" \"$resources/uninstall-macos-service.sh\"\n/usr/bin/install -m 0755 \"${SRCROOT}/scripts/service-dry-run.sh\" \"$resources/service-dry-run.sh\"\n/usr/bin/install -m 0644 \"${SRCROOT}/scripts/org.hardpause.service.plist\" \"$resources/org.hardpause.service.plist\"\n/usr/bin/install -m 0755 \"${BUILT_PRODUCTS_DIR}/hard-pause-service\" \"$resources/hard-pause-service\"\n/usr/bin/install -m 0755 \"${BUILT_PRODUCTS_DIR}/hard-pause\" \"$resources/hard-pause\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/HardPauseBrowserWorker.app\" \"$resources/HardPauseBrowserWorker.app\"\n";
 		};
-		B61F8F9018AB6B2D6705B01C /* Build portable core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build portable core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-rust-core.sh\"";
-		};
-		F9EEE915622F1B42E08BAA80 /* Build portable core */ = {
+		E39178C626821B06C7A72FA0 /* Build portable core */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -1327,10 +1295,40 @@
 			target = CCBAC82F8D0BDEA864B0E10B /* HardPauseService */;
 			targetProxy = 3CCE161F3F73A7CE1F30B269 /* PBXContainerItemProxy */;
 		};
+		5B466658539CF9B4E7F85166 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = 570BB014F7932129CB6E00D5 /* PBXContainerItemProxy */;
+		};
 		79810DB1565F0918DC52A860 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = D44C5D0380BBD11EAC86E8DF /* HardPauseCLI */;
 			targetProxy = 883EEAD45E40A5F2884B9871 /* PBXContainerItemProxy */;
+		};
+		7CC659177F3C171C306FBAD4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = 4DD90E5A8B72AB546B8CC3DB /* PBXContainerItemProxy */;
+		};
+		86CAB0F189DAF6E912C19E40 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = F219163667952B0D76E44DBE /* PBXContainerItemProxy */;
+		};
+		8A27B9427E76057E205CDCD0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = 6613A9B4D30E9C6B79F4456A /* PBXContainerItemProxy */;
+		};
+		B358F645A30123DF5D957108 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = 58928767549D534EF093CEFD /* PBXContainerItemProxy */;
+		};
+		E280721426445E70FA1C53B8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F8D458DBE3145C248DDDA1B /* HardPauseCore */;
+			targetProxy = E65F2957F35A0C3BFF85169F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1386,6 +1384,13 @@
 				PRODUCT_NAME = "hard-pause";
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../core/rust/include/hard_pause_core.h";
+			};
+			name = Release;
+		};
+		311BDEDDF33DD98CBC76BC3C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
 			};
 			name = Release;
 		};
@@ -1505,6 +1510,13 @@
 				PRODUCT_NAME = "hard-pause";
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../core/rust/include/hard_pause_core.h";
+			};
+			name = Debug;
+		};
+		71166DC857182018673D71BD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
 			};
 			name = Debug;
 		};
@@ -1712,6 +1724,15 @@
 			buildConfigurations = (
 				6D73828303B487ED1AF58918 /* Debug */,
 				2F1C13B771115F281224FB34 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6D14568FE9D6EE5CB89E7674 /* Build configuration list for PBXAggregateTarget "HardPauseCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				71166DC857182018673D71BD /* Debug */,
+				311BDEDDF33DD98CBC76BC3C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
