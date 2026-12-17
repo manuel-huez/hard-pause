@@ -18,7 +18,14 @@ struct ProtectionStatusCard: View {
             case .unknown:
                 ServiceConnectionBanner()
             case .needsAction(let actions):
-                Text(coverage).font(.headline)
+                if let first = actions.first {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(problemTitle(first)).font(PauseFont.display(24))
+                    }
+                    Text(problemDetail(first)).font(PauseFont.body(14))
+                    if let stillOn { Text(stillOn).font(PauseFont.body(13)).foregroundStyle(PauseTheme.muted) }
+                }
                 ForEach(Array(actions.prefix(showsAllActions ? actions.count : 1)), id: \.self) { action in
                     actionRow(action)
                 }
@@ -46,24 +53,48 @@ struct ProtectionStatusCard: View {
         return "Your pause is active."
     }
 
-    private var coverage: String {
-        guard model.serviceIsHealthy else { return "Protection could not be confirmed." }
-        let service =
-            model.activeBlocks.isEmpty
-            ? "No plans are active."
-            : model.snapshot?.effectiveRestrictions.blockedDomains.isEmpty == false
-                ? "Website blocks are on." : "The protection service is running."
-        if model.browserChecksReady { return service + " Browser checks are on." }
-        if model.needsBrowserAccess {
-            return service + " Browser checks are off until you allow access."
+    /// What keeps working while an action is pending, so a problem never reads as "all good".
+    private var stillOn: String? {
+        guard model.serviceIsHealthy, !model.activeBlocks.isEmpty else { return nil }
+        var parts: [String] = []
+        if model.snapshot?.effectiveRestrictions.blockedDomains.isEmpty == false { parts.append("website blocks") }
+        if model.browserChecksReady { parts.append("browser checks") }
+        guard !parts.isEmpty else { return nil }
+        return "Still on: " + parts.joined(separator: " and ") + "."
+    }
+
+    private func problemTitle(_ action: AppModel.ProtectionAction) -> String {
+        switch action {
+        case .retryService: "Protection needs a check"
+        case .finishUpdate: "Finish the app update"
+        case .updateProtection: "Protection needs an update"
+        case .allowAccess: "Browser checks are off"
+        case .retryBrowsers: "Browser checks could not be confirmed"
+        case .screenTime:
+            model.appleProtection.needsRestore ? "Screen Time protection is off" : "Screen Time needs an update"
+        case .enableLogin: "Hard Pause does not start at login"
         }
-        return service + " Browser checks could not be confirmed."
+    }
+
+    private func problemDetail(_ action: AppModel.ProtectionAction) -> String {
+        switch action {
+        case .retryService:
+            model.snapshot?.protection.issues.first?.message ?? "The protection service reported a problem."
+        case .finishUpdate: "The protection service is newer than this app."
+        case .updateProtection: "This app has a newer protection service. One administrator approval is needed."
+        case .allowAccess: "Allow Hard Pause Browser Protection in Accessibility to turn them back on."
+        case .retryBrowsers: "Hard Pause Browser Protection did not answer."
+        case .screenTime:
+            model.appleProtection.needsRestore
+                ? "It was removed outside Hard Pause. Restore it to keep your plan working."
+                : "Apply your plan's latest rules to Screen Time."
+        case .enableLogin: "Turn it on so protection starts again after a restart."
+        }
     }
 
     @ViewBuilder private func actionRow(_ action: AppModel.ProtectionAction) -> some View {
         switch action {
         case .retryService:
-            if let issue = model.snapshot?.protection.issues.first { Text(issue.message) }
             Button("Retry protection check") { Task { await model.refresh() } }
         case .finishUpdate:
             Button("Finish the app update") { updater.checkForUpdates() }
@@ -74,7 +105,7 @@ struct ProtectionStatusCard: View {
                 Button("Update protection") { Task { await model.installService() } }
             }
         case .allowAccess:
-            access
+            accessButton
         case .retryBrowsers:
             Button("Retry browser checks") {
                 Task {
@@ -84,7 +115,6 @@ struct ProtectionStatusCard: View {
             }
         case .screenTime:
             if model.appleProtection.needsRestore {
-                Text("Screen Time protection was removed outside Hard Pause.")
                 Button("Restore Screen Time protection") { model.appleProtection.requestAutomation(.repairProtection) }
             } else {
                 Button("Continue Screen Time update") {
@@ -99,14 +129,11 @@ struct ProtectionStatusCard: View {
         }
     }
 
-    private var access: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Allow Hard Pause Browser Protection in Accessibility")
-            Button("Open Accessibility Settings") {
-                Task { await model.connectBrowser(BrowserWorkerIdentity.accessEntry) }
-            }
-            .disabled(model.connectingBrowserID != nil)
+    private var accessButton: some View {
+        Button("Open Accessibility Settings") {
+            Task { await model.connectBrowser(BrowserWorkerIdentity.accessEntry) }
         }
+        .disabled(model.connectingBrowserID != nil)
     }
 
     @ViewBuilder private func update(_ progress: AppModel.UpdateProgress) -> some View {
@@ -137,10 +164,7 @@ struct ProtectionStatusCard: View {
         case .running:
             EmptyView()
         case .needsAccess:
-            Button("Open Accessibility Settings") {
-                Task { await model.connectBrowser(BrowserWorkerIdentity.accessEntry) }
-            }
-            .disabled(model.connectingBrowserID != nil)
+            accessButton
         case .failed:
             Button("Retry update") { updater.retryUpdate() }
         }
