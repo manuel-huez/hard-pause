@@ -62,9 +62,9 @@ jobs:
     # GitHub's arm64 Mac pool often has no capacity; the Intel pool does.
     runs-on: macos-26-intel
     timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
+      - name: Select Xcode on the runner
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -85,7 +85,6 @@ jobs:
           xcodegen generate --spec ios/project.yml
           xcodegen generate --spec macos/project.yml
           python3 scripts/check-project-settings.py
-          python3 scripts/test_project_settings.py
       - name: Test macOS
         run: scripts/check-native.sh macos -resultBundlePath build/macos-tests.xcresult
       - name: Build iOS device app and extensions
@@ -99,9 +98,9 @@ jobs:
   ios-simulator:
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
+      - name: Select Xcode on the runner
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

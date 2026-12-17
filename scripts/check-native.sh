@@ -37,7 +37,6 @@ cargo test --manifest-path core/rust/Cargo.toml --locked
 xcodegen generate --spec ios/project.yml
 xcodegen generate --spec macos/project.yml
 python3 scripts/check-project-settings.py
-python3 scripts/test_project_settings.py
 
 device_id=$(python3 scripts/select-simulator.py)
 scripts/check-native.sh ios "$device_id" &

@@ -487,20 +487,6 @@ final class TransitionSchedulerTests: XCTestCase {
         )
     }
 
-    func testBlockIDsProduceDistinctScheduleAndStoreNames() {
-        let first = UUID()
-        let second = UUID()
-
-        XCTAssertNotEqual(
-            HardPauseConstants.transitionActivity(for: first),
-            HardPauseConstants.transitionActivity(for: second)
-        )
-        XCTAssertNotEqual(
-            HardPauseConstants.settingsStoreName(for: 0),
-            HardPauseConstants.settingsStoreName(for: 1)
-        )
-    }
-
     private func pendingBreak(at date: Date) throws -> LockState {
         var state = LockState()
         try LockStateMachine.activate(

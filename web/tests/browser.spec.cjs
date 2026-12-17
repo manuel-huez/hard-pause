@@ -68,25 +68,31 @@ test('production landing is honest, local, and contains no simulated controls', 
   expect(external).toEqual([]);
 });
 
+async function animationClock(page) {
+  const start = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 10000));
+}
+
 test('Low Light follows browser frames and respects reduced motion', async ({ page }) => {
   await page.goto('/');
   const liveBody = page.locator('.presence .low-light-body');
   await expect(liveBody).toHaveAttribute('d', /Z$/);
-  const movingPaths = await liveBody.evaluate(async (shape) => {
-    const paths = [];
-    for (let index = 0; index < 24; index++) {
-      await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
-      paths.push(shape.getAttribute('d'));
-    }
-    return paths;
-  });
+  const sampleFrames = (count) =>
+    liveBody.evaluate(async (shape, count) => {
+      const paths = [];
+      for (let index = 0; index < count; index++) {
+        await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+        paths.push(shape.getAttribute('d'));
+      }
+      return paths;
+    }, count);
+  const movingPaths = await sampleFrames(24);
   expect(new Set(movingPaths).size).toBeGreaterThanOrEqual(movingPaths.length - 1);
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForTimeout(100);
-  const stillPath = await liveBody.getAttribute('d');
-  await page.waitForTimeout(250);
-  expect(await liveBody.getAttribute('d')).toBe(stillPath);
+  const stillPaths = await sampleFrames(5);
+  expect(new Set(stillPaths.slice(1)).size).toBe(1);
   await expect(page.locator('.presence .low-light-svg')).toHaveCSS('animation-name', 'none');
 });
 
@@ -137,26 +143,25 @@ test('bundled native renderer remains local and morphs without body zoom', async
     if (new URL(request.url()).hostname !== '127.0.0.1') external.push(request.url());
   });
 
+  await animationClock(page);
   await page.goto('/mascot/native.html');
+  await page.clock.runFor(50);
   await expect(page.locator('html')).toHaveAttribute('data-renderer-ready', 'true');
   const body = page.locator('.low-light-body');
   await expect(body).toHaveAttribute('d', /Z$/);
-  const paths = await body.evaluate(async (shape) => {
-    const values = [];
-    for (let index = 0; index < 12; index++) {
-      await new Promise((resolve) => globalThis.setTimeout(resolve, 50));
-      values.push(shape.getAttribute('d'));
-    }
-    return values;
-  });
-  expect(new Set(paths).size).toBeGreaterThan(5);
+  const paths = new Set();
+  for (let index = 0; index < 12; index++) {
+    await page.clock.runFor(50);
+    paths.add(await body.getAttribute('d'));
+  }
+  expect(paths.size).toBeGreaterThan(5);
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForTimeout(100);
+  await page.clock.runFor(100);
   const initialPath = await body.getAttribute('d');
   const initialBox = await body.boundingBox();
   await page.locator('#mascot').hover();
-  await page.waitForTimeout(1100);
+  await page.clock.runFor(1100);
   expect(await body.getAttribute('d')).toBe(initialPath);
   const hoveredBox = await body.boundingBox();
   expect(hoveredBox.width).toBeCloseTo(initialBox.width, 1);
@@ -195,31 +200,39 @@ test('native 120 px renderer starts awake from the resting URL and keeps its fac
 test('native greeting API faces forward, nods, and returns to the latest target', async ({
   page,
 }) => {
+  await animationClock(page);
   await page.goto('/mascot/native.html#resting');
+  await page.clock.runFor(50);
   await expect(page.locator('html')).toHaveAttribute('data-renderer-ready', 'true');
-  const result = await page.evaluate(async () => {
-    const face = document.querySelector('.low-light-face');
-    const character = document.querySelector('.low-light-character');
-    const faceX = () => Number(face.getAttribute('transform').match(/translate\(([-\d.]+)/)[1]);
-    globalThis.hardPauseMascot.setAttention({ x: 1, y: -0.4, active: true });
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 400));
-    const initialX = faceX();
-    globalThis.hardPauseMascot.greet();
-    const frames = [];
-    for (let index = 0; index < 32; index++) {
-      if (index === 9) globalThis.hardPauseMascot.setAttention({ x: -1, y: 0.5, active: true });
-      await new Promise((resolve) => globalThis.setTimeout(resolve, 50));
-      frames.push({
-        x: faceX(),
-        character: character.getAttribute('transform'),
-      });
-    }
-    return { initialX, frames };
-  });
-  expect(result.initialX).toBeGreaterThan(220);
-  for (const frame of result.frames.slice(5, 14)) expect(Math.abs(frame.x - 200)).toBeLessThan(5);
-  expect(result.frames.at(-1).x).toBeLessThan(180);
-  const positions = result.frames.map(({ character }) =>
+  const pose = () =>
+    page.evaluate(() => ({
+      x: Number(
+        document
+          .querySelector('.low-light-face')
+          .getAttribute('transform')
+          .match(/translate\(([-\d.]+)/)[1],
+      ),
+      character: document.querySelector('.low-light-character').getAttribute('transform'),
+    }));
+  await page.evaluate(() =>
+    globalThis.hardPauseMascot.setAttention({ x: 1, y: -0.4, active: true }),
+  );
+  await page.clock.runFor(400);
+  const initialX = (await pose()).x;
+  await page.evaluate(() => globalThis.hardPauseMascot.greet());
+  const frames = [];
+  for (let index = 0; index < 32; index++) {
+    if (index === 9)
+      await page.evaluate(() =>
+        globalThis.hardPauseMascot.setAttention({ x: -1, y: 0.5, active: true }),
+      );
+    await page.clock.runFor(50);
+    frames.push(await pose());
+  }
+  expect(initialX).toBeGreaterThan(220);
+  for (const frame of frames.slice(5, 14)) expect(Math.abs(frame.x - 200)).toBeLessThan(5);
+  expect(frames.at(-1).x).toBeLessThan(180);
+  const positions = frames.map(({ character }) =>
     Number(character.match(/translate\(0 ([\d.]+)\)/)[1]),
   );
   const peaks = positions.filter(
@@ -231,17 +244,18 @@ test('native greeting API faces forward, nods, and returns to the latest target'
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload();
+  await page.clock.runFor(50);
   await expect(page.locator('html')).toHaveAttribute('data-renderer-ready', 'true');
   const mouth = page.locator('.low-light-mouth');
   const body = page.locator('.low-light-body');
   await page.evaluate(() =>
     globalThis.hardPauseMascot.setAttention({ x: 1, y: 0.5, active: true }),
   );
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   const initialBody = await body.getAttribute('d');
   const initialMouth = await mouth.getAttribute('d');
   await page.evaluate(() => globalThis.hardPauseMascot.greet());
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   await expect(page.locator('.low-light-character')).toHaveAttribute('transform', 'translate(0 0)');
   expect(await body.getAttribute('d')).toBe(initialBody);
   expect(await mouth.getAttribute('d')).not.toBe(initialMouth);

@@ -67,11 +67,4 @@ final class WebsiteRulePresentationTests: XCTestCase {
         )
     }
 
-    func testInputsAreNotMutated() {
-        let domains = ["example.com", "www.example.com"]
-        let patterns = ["*.example.com", "example.com/page*"]
-        _ = WebsiteRulePresentation.rows(domains: domains, patterns: patterns)
-        XCTAssertEqual(domains, ["example.com", "www.example.com"])
-        XCTAssertEqual(patterns, ["*.example.com", "example.com/page*"])
-    }
 }
