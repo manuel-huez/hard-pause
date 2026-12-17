@@ -10,16 +10,11 @@ final class BrowserProtection: ObservableObject {
     private let pageServer = LocalPausePageServer()
     private let accessibility = AccessibilityBrowserProtection()
     private let adultDatabase = AdultWebsiteDatabase()
-    private(set) var adultDatabaseStatus = "Loading local adult website list…"
     var isPausePageReady: Bool { pageServer.pageURL != nil }
     var pausePageURL: URL? { pageServer.pageURL }
     private var possiblePauseTabs = 0
     private var isMigratingLocalPauseTabs = false
     var mayHaveLocalPauseTabs: Bool { possiblePauseTabs > 0 }
-
-    /// One Accessibility permission covers every browser.
-    nonisolated static let accessEntry = "accessibility"
-    nonisolated static let browsers = [(id: accessEntry, name: "Web browsers")]
 
     /// Move pages served by this process before it exits. A tab we cannot reach keeps handoff closed.
     func migrateLocalPauseTabs(to newPage: URL) async -> Bool {
@@ -41,18 +36,14 @@ final class BrowserProtection: ObservableObject {
 
     func hasAdultDatabase() async -> Bool { await adultDatabase.current() != nil }
 
-    func refreshAdultDatabase(force: Bool = true) async {
-        await adultDatabase.refreshIfNeeded(force: force)
-        adultDatabaseStatus = await adultDatabase.status
-    }
-
     /// Installed apps that can open web links.
     func browserIdentifiers() -> Set<String> { accessibility.browserIdentifiers() }
 
     func requestPermission(for identifier: String) async {
-        guard identifier == Self.accessEntry else { return }
-        accessibility.requestPermission()
-        statuses[identifier] = AXIsProcessTrusted() ? "Connected" : "Allow Hard Pause in Accessibility."
+        guard identifier == BrowserWorkerIdentity.accessEntry else { return }
+        AccessibilityBrowserProtection.requestPermission()
+        statuses[identifier] =
+            AXIsProcessTrusted() ? "Connected" : "Allow Hard Pause Browser Protection in Accessibility."
     }
 
     /// The browser permission guard closes browsers while this reports a denial.
@@ -64,7 +55,7 @@ final class BrowserProtection: ObservableObject {
         let installed = !browserIdentifiers().isEmpty
         return [
             BrowserSetupState(
-                id: Self.accessEntry, name: Self.browsers[0].name, isInstalled: installed,
+                id: BrowserWorkerIdentity.accessEntry, name: "Web browsers", isInstalled: installed,
                 permission: !installed ? .unavailable : AXIsProcessTrusted() ? .granted : .denied)
         ]
     }
@@ -76,20 +67,20 @@ final class BrowserProtection: ObservableObject {
         guard !isChecking, !isMigratingLocalPauseTabs else { return }
         isChecking = true
         defer { isChecking = false }
-        await refreshAdultDatabase(force: false)
+        await adultDatabase.refreshIfNeeded()
         guard snapshot != nil else {
-            statuses[Self.accessEntry] = "Waiting for the protection service."
+            statuses[BrowserWorkerIdentity.accessEntry] = "Waiting for the protection service."
             return
         }
         let database = await adultDatabase.current()
         pageServer.start()
         guard let page = pageServer.pageURL else {
-            statuses[Self.accessEntry] = pageServer.failure ?? "Preparing the local pause page…"
+            statuses[BrowserWorkerIdentity.accessEntry] = pageServer.failure ?? "Preparing the local pause page…"
             return
         }
         let rules = await currentSnapshot().map(BrowserURLMatcher.rules) ?? []
         let outcome = await accessibility.check(rules: rules, page: page, adultDomains: database)
         if outcome.mayHaveRedirected { possiblePauseTabs += 1 }
-        statuses[Self.accessEntry] = outcome.status
+        statuses[BrowserWorkerIdentity.accessEntry] = outcome.status
     }
 }

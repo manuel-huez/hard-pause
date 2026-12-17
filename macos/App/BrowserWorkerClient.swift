@@ -51,7 +51,7 @@ final class BrowserWorkerClient {
     }
 
     func requestPermission(for identifier: String) async -> BrowserWorkerReadiness? {
-        guard identifier == BrowserProtection.accessEntry else {
+        guard identifier == BrowserWorkerIdentity.accessEntry else {
             return nil
         }
         let reply: BrowserWorkerReply? = await call {
@@ -73,26 +73,8 @@ final class BrowserWorkerClient {
         _ send: @escaping (BrowserWorkerXPC, NSString, @escaping (NSData) -> Void) -> Void
     ) async -> Reply? {
         let challenge = UUID().uuidString
-        let connection = NSXPCConnection(machServiceName: machServiceName)
-        connection.remoteObjectInterface = NSXPCInterface(with: BrowserWorkerXPC.self)
-        connection.setCodeSigningRequirement(BrowserWorkerIdentity.workerRequirement)
-        let response: Data? = await withCheckedContinuation { continuation in
-            let completion = BrowserWorkerCallCompletion(continuation, connection: connection)
-            connection.interruptionHandler = { completion.finish(nil) }
-            connection.invalidationHandler = { completion.finish(nil) }
-            connection.activate()
-            let proxy =
-                connection.remoteObjectProxyWithErrorHandler { _ in completion.finish(nil) }
-                as? BrowserWorkerXPC
-            if let proxy {
-                send(proxy, challenge as NSString) { completion.finish($0 as Data) }
-            } else {
-                completion.finish(nil)
-            }
-            // Primary and standby service checks may each need their five-second timeout.
-            DispatchQueue.global().asyncAfter(deadline: .now() + 12) {
-                completion.finish(nil)
-            }
+        let response: Data? = await sendToWorker { proxy, finish in
+            send(proxy, challenge as NSString) { finish($0 as Data) }
         }
         guard let response,
             let reply = try? JSONDecoder().decode(Reply.self, from: response),
@@ -100,19 +82,47 @@ final class BrowserWorkerClient {
         else { return nil }
         return reply
     }
-}
 
-private final class BrowserWorkerCallCompletion: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Data?, Never>?
-    private var connection: NSXPCConnection?
-
-    init(_ continuation: CheckedContinuation<Data?, Never>, connection: NSXPCConnection) {
-        self.continuation = continuation
-        self.connection = connection
+    func screenTimeEndpoint() async -> NSXPCListenerEndpoint? {
+        await sendToWorker { proxy, finish in proxy.screenTimeEndpoint(withReply: finish) }
     }
 
-    func finish(_ data: Data?) {
+    private func sendToWorker<Value>(
+        _ send: (BrowserWorkerXPC, @escaping (Value) -> Void) -> Void
+    ) async -> Value? {
+        let connection = NSXPCConnection(machServiceName: machServiceName)
+        connection.remoteObjectInterface = NSXPCInterface(with: BrowserWorkerXPC.self)
+        connection.setCodeSigningRequirement(BrowserWorkerIdentity.workerRequirement)
+        return await withCheckedContinuation { continuation in
+            let completion = BrowserWorkerCallCompletion(continuation, connection: connection)
+            connection.activate()
+            if let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in completion.finish(nil) })
+                as? BrowserWorkerXPC
+            {
+                send(proxy) { completion.finish($0) }
+            } else {
+                completion.finish(nil)
+            }
+            // Only discovery and browser probes time out. Automation uses its own connection.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 12) { completion.finish(nil) }
+        }
+    }
+
+}
+
+final class BrowserWorkerCallCompletion<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value?, Never>?
+    private var connection: NSXPCConnection?
+
+    init(_ continuation: CheckedContinuation<Value?, Never>, connection: NSXPCConnection) {
+        self.continuation = continuation
+        self.connection = connection
+        connection.interruptionHandler = { self.finish(nil) }
+        connection.invalidationHandler = { self.finish(nil) }
+    }
+
+    func finish(_ data: Value?) {
         lock.lock()
         let pending = continuation
         continuation = nil

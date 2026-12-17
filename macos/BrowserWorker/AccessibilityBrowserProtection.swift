@@ -40,11 +40,15 @@ final class AccessibilityBrowserProtection {
         return discovered
     }
 
-    func requestPermission() {
+    static func requestPermission() {
         guard !AXIsProcessTrusted() else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
-        guard !AXIsProcessTrusted(),
+        if !AXIsProcessTrusted() { openSettings() }
+    }
+
+    static func openSettings() {
+        guard
             let settings = URL(
                 string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             )
@@ -56,7 +60,7 @@ final class AccessibilityBrowserProtection {
         rules: [ProtectedRules], page: URL, adultDomains: AdultDomainDatabase? = nil
     ) async -> Outcome {
         func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
-        guard AXIsProcessTrusted() else { return done("Allow Hard Pause in Accessibility.") }
+        guard AXIsProcessTrusted() else { return done("Allow Hard Pause Browser Protection in Accessibility.") }
         guard let browser = NSWorkspace.shared.frontmostApplication,
             let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
         else { return done("Connected · open a browser to check its current tab.") }

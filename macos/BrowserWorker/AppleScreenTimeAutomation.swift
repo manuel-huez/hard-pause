@@ -132,134 +132,9 @@ struct ScreenTimeUIStrings {
     }
 }
 
-struct AppleScreenTimeInspection: Equatable {
-    let hasPasscode: Bool
-    let adultFilterEnabled: Bool
-    var appAgeRating: AppleAppAgeRating? = nil
-    var shareAcrossDevicesEnabled: Bool? = nil
-}
-
-struct AppleScreenTimeWebsites: Equatable {
-    let restricted: Set<String>
-    let allowed: Set<String>
-    let restrictedEntries: [String]
-    let allowedEntries: [String]
-}
-
-enum AppleScreenTimeAutomationError: LocalizedError {
-    case accessibilityRequired
-    case unsupportedScreen
-    case unsupportedPasscodeFlow
-    case existingPasscodeRequired
-    case verificationRequired
-    case appRestrictionNotVerified
-    case webFilterNotVerified
-    case websiteSyncUnavailable
-    case websiteEntryFailed(phase: String, reason: String)
-    case contentRestrictionsRequired
-    case unsupportedWebsitePolicy
-    case personalSettingsRequired
-    case settingsNotResponding
-    case operationInProgress
-    case sharingRequired
-    case unsupportedAppAgeRating
-
-    var errorDescription: String? {
-        switch self {
-        case .sharingRequired:
-            return
-                "Turn on Share Across Devices in Screen Time and confirm Apple's settings warning, then try setup again."
-        case .unsupportedAppAgeRating:
-            return
-                "The previous app age setting could not be read in Screen Time."
-        case .operationInProgress:
-            return "Screen Time is in use by another Hard Pause operation. Wait for it to finish, then try again."
-        case .accessibilityRequired:
-            return "Allow Hard Pause in System Settings → Privacy & Security → Accessibility, then try again."
-        case .unsupportedScreen:
-            return
-                "Screen Time controls were not recognized. Keep System Settings open and try again. Any saved code is retained."
-        case .unsupportedPasscodeFlow:
-            return
-                "Hard Pause cannot find a usable Screen Time passcode control on this macOS version. Automatic setup is unavailable here. Your plans stay active."
-        case .existingPasscodeRequired:
-            return
-                "Enter the current four-digit Screen Time code to replace it. Hard Pause will not remove an unknown code."
-        case .verificationRequired:
-            return
-                "Screen Time did not confirm the code entry. The saved code was kept. Close the code prompt and try again."
-        case .appRestrictionNotVerified:
-            return "The Screen Time app age setting was not confirmed. Try again."
-        case .webFilterNotVerified:
-            return "Apple's adult website filter was not applied. Keep System Settings open and continue setup."
-        case .websiteEntryFailed(let phase, let reason):
-            return "Could not add the Screen Time website while \(phase). \(reason)"
-        case .websiteSyncUnavailable:
-            return
-                "Screen Time website sync could not be verified. Check Content & Privacy in System Settings, then retry."
-        case .contentRestrictionsRequired:
-            return
-                "For website restrictions, turn on Content & Privacy in Screen Time first. Review Apple's settings before you turn it on. You can also set up Hard Pause without these restrictions."
-        case .unsupportedWebsitePolicy:
-            return
-                "Screen Time uses an allowed websites only policy. Hard Pause cannot sync website rules with this policy. You can set up Hard Pause without website sync."
-        case .settingsNotResponding:
-            return "System Settings did not respond. Wait until it is ready, then try again."
-        case .personalSettingsRequired:
-            return
-                "Hard Pause cannot confirm whose Screen Time settings are selected in this family layout. Automatic setup is unavailable here."
-        }
-    }
-}
-
-/// No screenshots, clipboard, AppleScript, command arguments or logs carry credentials.
-/// This adapter deliberately stops on unknown UI instead of guessing coordinates or localized labels.
-@MainActor
-protocol AppleScreenTimeAutomating {
-    func inspectCode() async throws -> Bool
-    func enableSharing(passcode: String?) async throws
-    func inspect(checkAdultFilter: Bool, checkAdultApps: Bool, passcode: String?) async throws
-        -> AppleScreenTimeInspection
-    func install(
-        passcode: String, replacing existingPasscode: String?, enableAdultFilter: Bool,
-        appAgeRestriction: AppleAppAgeRestriction?
-    ) async throws
-    func verify(
-        passcode: String, requiresAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?, requiresSharing: Bool
-    ) async throws -> AppleScreenTimeInspection
-    func release(passcode: String, restoreUnrestricted: Bool, appAgeRestriction: AppleAppAgeRestriction?) async throws
-    func restoreAppAge(passcode: String, restriction: AppleAppAgeRestriction) async throws -> AppleAppAgeRating
-    func inspectWebsites(passcode: String) async throws -> AppleScreenTimeWebsites
-    func updateWebsites(
-        passcode: String, addRestricted: [String], removeRestricted: [String],
-        addAllowed: [String], removeAllowed: [String]
-    ) async throws -> AppleScreenTimeWebsites
-}
-
-extension AppleScreenTimeAutomating {
-    func restoreAppAge(passcode: String, restriction: AppleAppAgeRestriction) async throws -> AppleAppAgeRating {
-        throw AppleScreenTimeAutomationError.appRestrictionNotVerified
-    }
-
-    func inspectWebsites(passcode: String) async throws -> AppleScreenTimeWebsites {
-        throw AppleScreenTimeAutomationError.websiteSyncUnavailable
-    }
-
-    func updateWebsites(
-        passcode: String, addRestricted: [String], removeRestricted: [String],
-        addAllowed: [String], removeAllowed: [String]
-    ) async throws -> AppleScreenTimeWebsites {
-        throw AppleScreenTimeAutomationError.websiteSyncUnavailable
-    }
-}
-
 @MainActor
 final class AppleScreenTimeAutomation: AppleScreenTimeAutomating {
     private let worker = ScreenTimeAccessibilityWorker()
-
-    nonisolated static func validCode(_ value: String) -> Bool {
-        value.utf8.count == 4 && value.utf8.allSatisfy { (48...57).contains($0) }
-    }
 
     func inspectCode() async throws -> Bool {
         try await openScreenTime()
@@ -343,6 +218,7 @@ private actor ScreenTimeAccessibilityWorker {
         readDeadline = deadline
         defer { readDeadline = nil }
         var returnedFromContentPrivacy = false
+        var timeoutError = AppleScreenTimeAutomationError.unsupportedScreen
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             do {
@@ -351,19 +227,24 @@ private actor ScreenTimeAccessibilityWorker {
             } catch AppleScreenTimeAutomationError.personalSettingsRequired {
                 throw AppleScreenTimeAutomationError.personalSettingsRequired
             } catch AppleScreenTimeAutomationError.settingsNotResponding {
-                throw AppleScreenTimeAutomationError.settingsNotResponding
+                // A pane switch can temporarily make AX reads fail with cannotComplete.
+                timeoutError = .settingsNotResponding
             } catch {
                 // The pane URL can retain this subpage from a previous attempt.
-                if !returnedFromContentPrivacy, (try? contentPrivacySwitch()) != nil,
-                    try credentialPrompt() == nil
-                {
-                    returnedFromContentPrivacy = true
-                    try await goBack()
+                do {
+                    if !returnedFromContentPrivacy, (try? contentPrivacySwitch()) != nil,
+                        try credentialPrompt() == nil
+                    {
+                        returnedFromContentPrivacy = true
+                        try await goBack()
+                    }
+                } catch AppleScreenTimeAutomationError.settingsNotResponding {
+                    timeoutError = .settingsNotResponding
                 }
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw AppleScreenTimeAutomationError.unsupportedScreen
+        throw timeoutError
     }
     private var application: AXUIElement {
         get throws {
@@ -433,7 +314,7 @@ private actor ScreenTimeAccessibilityWorker {
     func install(
         passcode: String, replacing old: String?, enableAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?
     ) async throws {
-        guard AppleScreenTimeAutomation.validCode(passcode) else {
+        guard ScreenTimeCode.validCode(passcode) else {
             throw AppleScreenTimeAutomationError.unsupportedScreen
         }
         if let restriction = appAgeRestriction {
@@ -456,7 +337,7 @@ private actor ScreenTimeAccessibilityWorker {
         }
         let lock = try passcodeSwitch(in: application)
         if try boolValue(lock) {
-            guard let old, AppleScreenTimeAutomation.validCode(old) else {
+            guard let old, ScreenTimeCode.validCode(old) else {
                 throw AppleScreenTimeAutomationError.existingPasscodeRequired
             }
             try await openChangePasscode()
@@ -979,7 +860,7 @@ private actor ScreenTimeAccessibilityWorker {
     private func enterCode(
         _ code: String, from stage: ScreenTimePasscodeStage, expecting transition: CodeTransition
     ) async throws {
-        guard AppleScreenTimeAutomation.validCode(code) else { throw AppleScreenTimeAutomationError.unsupportedScreen }
+        guard ScreenTimeCode.validCode(code) else { throw AppleScreenTimeAutomationError.unsupportedScreen }
         let start = try codePrompt(expecting: stage)
         switch transition {
         case .prompt(.create):

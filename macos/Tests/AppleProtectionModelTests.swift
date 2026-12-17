@@ -64,6 +64,10 @@ final class AppleProtectionModelTests: XCTestCase {
             }
             let model = AppleProtectionModel(service: service, automation: automation)
 
+            automation.onRestoreAge = { [weak model] in
+                XCTAssertEqual(model?.activity, .restoringAppAge)
+                XCTAssertNil(model?.automationResult)
+            }
             await model.refresh()
             await model.refresh()
 
@@ -78,19 +82,21 @@ final class AppleProtectionModelTests: XCTestCase {
             XCTAssertNil(service.ageRestorationProof)
             XCTAssertEqual(events.values.filter { $0 == "restore app age" }.count, 1)
             XCTAssertTrue(model.hasError)
-            XCTAssertTrue(model.appAgeRestorationNeedsRetry)
+            guard case .failure = model.automationResult else { return XCTFail("Expected failure screen") }
+            XCTAssertEqual(model.automationRequest, .restoreAppAge)
 
             automation.restoreAgeError = nil
             service.ageRestorationCompletionError = nil
-            await model.retryAppAgeRestoration()
-            XCTAssertTrue(model.showsAutomationConfirmation)
-            await model.confirmAutomation()
+            await model.retryAutomation()
+            guard case .success = model.automationResult else { return XCTFail("Expected success screen") }
+            XCTAssertNil(model.automationRequest)
+            model.dismissAutomationResult()
             await model.refresh()
 
             XCTAssertEqual(events.values.filter { $0 == "restore app age" }.count, 2)
             XCTAssertEqual(service.ageRestorationProof?.operationID, service.ageRestorationOperation?.operationID)
             XCTAssertNil(model.snapshot?.appAgeRestriction)
-            XCTAssertFalse(model.appAgeRestorationNeedsRetry)
+            XCTAssertNil(model.automationResult)
             XCTAssertFalse(model.hasError)
         }
     }
@@ -147,6 +153,54 @@ final class AppleProtectionModelTests: XCTestCase {
         XCTAssertTrue(model.hasError)
     }
 
+    func testScreenTimeEndpointRefusesUnsignedCallerBeforeDispatch() async {
+        let server = ScreenTimeServer()
+        defer { server.listener.invalidate() }
+        let connection = NSXPCConnection(listenerEndpoint: server.listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: ScreenTimeXPC.self)
+        connection.activate()
+        defer { connection.invalidate() }
+        // Even a malformed request gets a typed failure if the server accepts the caller.
+        let refused = expectation(description: "Unsigned client refused")
+        let proxy = connection.remoteObjectProxyWithErrorHandler { _ in refused.fulfill() } as? ScreenTimeXPC
+        proxy?.perform(NSData()) { _ in XCTFail("Unsigned client reached automation") }
+        await fulfillment(of: [refused], timeout: 3)
+    }
+
+    func testScreenTimeClientHoldsLockThroughReplyOrDisconnect() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let lockURL = directory.appendingPathComponent("native.lock")
+        let events = AppleProtectionEventLog()
+        let service = FakeAppleProtectionService(events: events, snapshot: makeSnapshot(phase: .inactive))
+        for disconnect in [false, true] {
+            let entered = expectation(description: "Inspection reached test endpoint")
+            let server = PendingInspection(entered: entered)
+            let listener = NSXPCListener.anonymous()
+            listener.delegate = server
+            listener.resume()
+            defer { listener.invalidate() }
+            let client = ScreenTimeClient { NSXPCConnection(listenerEndpoint: listener.endpoint) }
+            let first = AppleProtectionModel(service: service, automation: client, operationLockURL: lockURL)
+            let second = AppleProtectionModel(
+                service: service, automation: FakeAppleScreenTimeAutomation(events: events), operationLockURL: lockURL)
+            let inspection = Task { await first.inspectSettings() }
+            await fulfillment(of: [entered], timeout: 3)
+            await second.inspectSettings()
+            XCTAssertTrue(second.hasError)
+            if disconnect {
+                server.connection?.invalidate()
+            } else {
+                server.reply?(try JSONEncoder().encode(ScreenTimeReply.codePresent(true)) as NSData)
+            }
+            await inspection.value
+            XCTAssertEqual(first.hasError, disconnect)
+            if !disconnect { XCTAssertEqual(first.codeCheck, true) }
+            await second.inspectSettings()
+            XCTAssertFalse(second.hasError)
+        }
+    }
+
     func testNativeCheckCannotInterruptWebsiteSyncAcrossAppModels() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -183,7 +237,7 @@ final class AppleProtectionModelTests: XCTestCase {
         let synced = await sync.value
         XCTAssertTrue(synced)
         XCTAssertNil(model.activity)
-        XCTAssertFalse(model.websiteSyncNeedsRetry)
+        XCTAssertNil(model.automationRequest)
         await second.inspectSettings()
         XCTAssertTrue(events.values.contains("inspect code"))
         XCTAssertFalse(second.hasError)
@@ -540,12 +594,17 @@ final class AppleProtectionModelTests: XCTestCase {
         backups.backup = ScreenTimeCodeBackup(
             backupID: UUID(), passcode: "2468", restoreDelay: 30, enablesAdultFilter: true,
             filterWasAlreadyEnabled: false, released: false)
-        let model = AppleProtectionModel(
-            service: service, automation: FakeAppleScreenTimeAutomation(events: events), backupStore: backups)
+        let automation = FakeAppleScreenTimeAutomation(events: events)
+        automation.verifyErrors = [AppleScreenTimeAutomationError.settingsNotResponding]
+        let model = AppleProtectionModel(service: service, automation: automation, backupStore: backups)
 
         await model.refresh()
         XCTAssertEqual(model.backupStatus, .restorable)
         await model.restoreFromBackup()
+        guard case .failure = model.automationResult else { return XCTFail("Verification did not fail") }
+        await model.retryAutomation()
+        XCTAssertEqual(events.values.filter { $0 == "restore" }.count, 1)
+        XCTAssertEqual(events.values.filter { $0 == "verify" }.count, 2)
 
         XCTAssertEqual(service.restoreRequest?.passcode, "2468")
         XCTAssertEqual(service.restoreRequest?.setup.fullUnlockDelay, AppleLockdownRestoreRequest.minimumWait)
@@ -632,6 +691,7 @@ private final class FakeAppleScreenTimeAutomation: AppleScreenTimeAutomating {
     var verifyErrors: [Error] = []
     var releaseError: Error?
     var restoreAgeError: Error?
+    var onRestoreAge: (() -> Void)?
     private(set) var restoredAgeRestrictions: [AppleAppAgeRestriction] = []
     var websites: AppleScreenTimeWebsites?
     var websiteReadError: Error?
@@ -683,6 +743,7 @@ private final class FakeAppleScreenTimeAutomation: AppleScreenTimeAutomating {
     }
 
     func restoreAppAge(passcode: String, restriction: AppleAppAgeRestriction) async throws -> AppleAppAgeRating {
+        onRestoreAge?()
         events.append("restore app age")
         if let restoreAgeError { throw restoreAgeError }
         restoredAgeRestrictions.append(restriction)
@@ -900,5 +961,31 @@ private final class FakeAppleProtectionService: ProtectedServiceServing {
     private func required<Value>(_ value: Value?) throws -> Value {
         guard let value else { throw AppleLockdownError.stateUnavailable }
         return value
+    }
+}
+
+private final class PendingInspection: NSObject, NSXPCListenerDelegate, ScreenTimeXPC {
+    let entered: XCTestExpectation
+    var reply: ((NSData) -> Void)?
+    var connection: NSXPCConnection?
+
+    init(entered: XCTestExpectation) { self.entered = entered }
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        self.connection = connection
+        connection.exportedInterface = NSXPCInterface(with: ScreenTimeXPC.self)
+        connection.exportedObject = self
+        connection.activate()
+        return true
+    }
+
+    func perform(_ request: NSData, withReply reply: @escaping (NSData) -> Void) {
+        guard case .inspectCode = try? JSONDecoder().decode(ScreenTimeRequest.self, from: request as Data) else {
+            XCTFail("Expected an inspection request")
+            reply(NSData())
+            return
+        }
+        self.reply = reply
+        entered.fulfill()
     }
 }

@@ -48,7 +48,7 @@ for tool in ('hard-pause-service', 'hard-pause'):
 with (app / 'Contents/Resources/HardPauseBrowserWorker.app/Contents/Info.plist').open('rb') as worker_file:
     worker = plistlib.load(worker_file)
 if any(worker.get(key) != info[key] for key in ('CFBundleShortVersionString', 'CFBundleVersion')):
-    raise SystemExit('Browser worker version differs from the app')
+    raise SystemExit('Hard Pause Browser Protection version differs from the app')
 sparkle = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
 item = ET.parse(feed).find('./channel/item')
 if item is None:

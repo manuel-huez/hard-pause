@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import SwiftUI
 
 struct ProBadge: View {
@@ -28,6 +27,7 @@ struct ScreenTimeBenefits: View {
 
 struct AppleProtectionCard: View {
     @ObservedObject var model: AppleProtectionModel
+    var waitsForAppUpdate = false
     var canRemoveCode = false
     @State private var showsSetup = false
 
@@ -48,34 +48,11 @@ struct AppleProtectionCard: View {
             if model.snapshot?.phase == .inactive {
                 ScreenTimeBenefits().font(.callout)
             }
-            if let activity = model.activity {
-                ProgressView(activity.label).controlSize(.small)
-            } else {
-                actions
-            }
-            if model.hasError, let message = model.message {
+            actions
+            if model.hasError, model.automationRequest == nil, let message = model.message {
                 Text(message).font(.callout).foregroundStyle(.orange)
             }
             backupDetails
-            if model.appAgeRestorationNeedsRetry {
-                Button("Retry app age setting") { Task { await model.retryAppAgeRestoration() } }
-                    .buttonStyle(PauseButtonStyle())
-                    .disabled(model.isBusy)
-            }
-            if model.automationRequest != nil {
-                Button("Continue Screen Time update") { model.showAutomationConfirmation() }
-                    .buttonStyle(PauseButtonStyle(primary: true))
-                    .disabled(model.isBusy)
-            }
-            if let message = model.websiteSyncMessage {
-                Text(message).font(.callout)
-                    .foregroundStyle(model.websiteSyncNeedsRetry ? .orange : PauseTheme.muted)
-                Button(model.websiteSyncNeedsRetry ? "Retry website sync" : "Review website sync") {
-                    model.requestAutomation(.syncWebsites)
-                }
-                .buttonStyle(PauseButtonStyle())
-                .disabled(model.isBusy)
-            }
             if model.snapshot?.phase.hasConfirmedSystemPasscode == true {
                 DisclosureGroup("Details") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -162,12 +139,13 @@ struct AppleProtectionCard: View {
     }
 
     private var needsAttention: Bool {
-        model.hasError || model.websiteSyncMessage != nil || model.snapshot?.phase == .pendingSetup
+        model.hasError || model.automationRequest != nil || model.snapshot?.phase == .pendingSetup
     }
 
     private var stateLabel: String {
-        if model.snapshot?.phase == .active, model.websiteSyncNeedsRetry { return "Website sync incomplete" }
-        if model.snapshot?.phase == .active, model.websiteSyncMessage != nil { return "Website sync paused" }
+        if waitsForAppUpdate, model.snapshot?.phase == .active, model.snapshot?.enablesAdultFilter == true {
+            return "Waits for the app update"
+        }
         if needsAttention { return "Needs attention" }
         switch model.snapshot?.phase {
         case .inactive: return "Not set up"
@@ -264,7 +242,7 @@ struct AppleProtectionSetupView: View {
     @FocusState private var codeIsFocused: Bool
     @State private var enableAdultFilter = true
     @State private var currentCode = ""
-    @State private var hasAccessibilityAccess = AXIsProcessTrusted()
+    @EnvironmentObject private var app: AppModel
 
     var body: some View {
         Group {
@@ -278,7 +256,7 @@ struct AppleProtectionSetupView: View {
                         Button("OK") { dismiss() }.buttonStyle(PauseButtonStyle(primary: true))
                     }
                 }
-            } else if hasAccessibilityAccess {
+            } else if WorkerPermission.accessibility.confirmed(by: app.displayedWorker) || model.isBusy {
                 setupSteps
             } else {
                 accessibilityStep
@@ -288,32 +266,39 @@ struct AppleProtectionSetupView: View {
         .padding(24).frame(width: 540)
         .foregroundStyle(PauseTheme.ink)
         .background(PauseTheme.background)
-        .interactiveDismissDisabled(model.isBusy)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            hasAccessibilityAccess = AXIsProcessTrusted()
+        .interactiveDismissDisabled(model.isBusy || model.automationResult != nil)
+        .modifier(
+            ScreenTimeAutomationScreen(
+                model: model, onCancel: { dismiss() },
+                retrySetup: {
+                    if model.setupNeedsCurrentCode || (!isPending && model.codeCheck == true) {
+                        codeIsFocused = true
+                    } else {
+                        runSetup(retry: isPending)
+                    }
+                })
+        )
+        .onChange(of: model.codeCheck) { _, value in
+            if value != nil { hasInspected = true }
+        }
+        .onChange(of: model.snapshot?.phase) { _, phase in
+            if phase == .active { dismiss() }
         }
         .onDisappear { currentCode = "" }
     }
 
     private var accessibilityStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Allow access to System Settings")
+            Text("Allow Hard Pause Browser Protection in Accessibility")
                 .font(PauseFont.display(24))
-            Text("Hard Pause needs Accessibility access to enter the private code and manage Screen Time for you.")
-            Text("Turn on Hard Pause in Accessibility settings, then return here. Setup will continue automatically.")
+            Text("This lets Hard Pause Browser Protection enter the private code and manage Screen Time.")
+            Text("Setup will continue automatically.")
                 .foregroundStyle(PauseTheme.muted)
             HStack {
                 Button("Close") { dismiss() }.buttonStyle(PauseButtonStyle())
                 Spacer()
                 Button("Open Accessibility Settings") {
-                    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                    hasAccessibilityAccess = AXIsProcessTrustedWithOptions(options)
-                    if !hasAccessibilityAccess,
-                        let url = URL(
-                            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-                    {
-                        NSWorkspace.shared.open(url)
-                    }
+                    Task { await app.connectBrowser(BrowserWorkerIdentity.accessEntry) }
                 }
                 .buttonStyle(PauseButtonStyle(primary: true))
             }.disabled(model.isBusy)
@@ -375,11 +360,6 @@ struct AppleProtectionSetupView: View {
                     detail: "Enter your current 4-digit code so Hard Pause can finish setup."
                 )
             }
-            if let activity = model.activity {
-                ProgressView(activity.label).controlSize(.small)
-            } else if model.hasError, let message = model.message {
-                Text(message).font(.callout).foregroundStyle(.orange)
-            }
             HStack {
                 if showsCodeStep && !isPending {
                     Button("Back") { showsCodeStep = false }.buttonStyle(PauseButtonStyle())
@@ -390,7 +370,7 @@ struct AppleProtectionSetupView: View {
                 if isPending {
                     Button("Continue setup") { runSetup(retry: true) }
                         .buttonStyle(PauseButtonStyle(primary: true))
-                        .disabled(model.setupNeedsCurrentCode && !AppleScreenTimeAutomation.validCode(currentCode))
+                        .disabled(model.setupNeedsCurrentCode && !ScreenTimeCode.validCode(currentCode))
                 } else if !hasInspected {
                     Button("Continue") {
                         Task {
@@ -405,7 +385,7 @@ struct AppleProtectionSetupView: View {
                 } else {
                     Button("Set private code") { runSetup(retry: false) }
                         .buttonStyle(PauseButtonStyle(primary: true))
-                        .disabled(model.codeCheck == true && !AppleScreenTimeAutomation.validCode(currentCode))
+                        .disabled(model.codeCheck == true && !ScreenTimeCode.validCode(currentCode))
                 }
             }.disabled(model.isBusy)
         }
@@ -466,7 +446,63 @@ struct AppleProtectionSetupView: View {
                     enablesAdultFilter: enableAdultFilter,
                     existingPasscode: oldCode.isEmpty ? nil : oldCode)
             }
-            if model.snapshot?.phase == .active { dismiss() }
         }
+    }
+}
+
+/// Cover the main window and any setup or plan sheet without discarding the draft.
+struct ScreenTimeAutomationScreen: ViewModifier {
+    @ObservedObject var model: AppleProtectionModel
+    var onCancel: (() -> Void)?
+    var retrySetup: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        let blocked = model.isBusy || model.automationResult != nil
+        content
+            .disabled(blocked)
+            .accessibilityHidden(blocked)
+            .overlay {
+                if blocked {
+                    VStack(spacing: 16) {
+                        if let activity = model.activity {
+                            ProgressView()
+                            Text(activity.label).font(PauseFont.display(24))
+                            Text("Leave the keyboard and mouse alone.").foregroundStyle(PauseTheme.muted)
+                        } else if let result = model.automationResult {
+                            switch result {
+                            case .success(let message):
+                                Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(
+                                    PauseTheme.coral)
+                                Text(message).font(PauseFont.display(22))
+                                Button("Done") { model.dismissAutomationResult() }
+                                    .buttonStyle(PauseButtonStyle(primary: true))
+                            case .failure(let message):
+                                Text("Screen Time needs attention").font(PauseFont.display(22))
+                                Text(message).foregroundStyle(PauseTheme.muted)
+                                HStack {
+                                    Button("Cancel") {
+                                        model.dismissAutomationResult()
+                                        onCancel?()
+                                    }.buttonStyle(PauseButtonStyle())
+                                    Button("Retry") {
+                                        if model.automationRequest == .setup, let retrySetup {
+                                            model.dismissAutomationResult()
+                                            retrySetup()
+                                        } else {
+                                            Task { await model.retryAutomation() }
+                                        }
+                                    }.buttonStyle(PauseButtonStyle(primary: true))
+                                }
+                            }
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(PauseTheme.background)
+                    .foregroundStyle(PauseTheme.ink)
+                }
+            }
     }
 }

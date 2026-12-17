@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 @MainActor
 final class AppStatusMenu: NSObject {
@@ -14,6 +15,7 @@ final class AppStatusMenu: NSObject {
         }
         if item == nil {
             let menu = NSMenu()
+            protectionItem.target = self
             menu.addItem(protectionItem)
             menu.addItem(plansItem)
             menu.addItem(.separator())
@@ -34,18 +36,24 @@ final class AppStatusMenu: NSObject {
         image?.size = NSSize(width: 18, height: 18)
         image?.isTemplate = true
         item?.button?.image = image
-        item?.button?.toolTip = "Hard Pause"
+        item?.button?.toolTip = "Hard Pause Browser Protection"
         item?.button?.setAccessibilityLabel(
-            activeCount == 0 ? "Hard Pause: no active plans" : "Hard Pause: plan active")
+            activeCount == 0
+                ? "Hard Pause Browser Protection: no active plans" : "Hard Pause Browser Protection: plan active")
+        let needsAccess = !AXIsProcessTrusted()
+        protectionItem.action = needsAccess ? #selector(allowAccess) : nil
         protectionItem.title =
-            snapshot?.protection.isEnforcing == true && snapshot?.protection.issues.isEmpty == true
-            ? "Protection service running" : "Protection needs attention"
+            needsAccess
+            ? "Browser checks need access — Allow…"
+            : snapshot?.protection.isEnforcing == true && snapshot?.protection.issues.isEmpty == true
+                ? "Protection service running" : "Protection needs attention"
         plansItem.title =
             snapshot == nil
             ? "Plan status unavailable"
             : activeCount == 0 ? "No active plans" : activeCount == 1 ? "1 active plan" : "\(activeCount) active plans"
     }
 
+    @objc private func allowAccess() { AccessibilityBrowserProtection.requestPermission() }
     @objc private func openApp() { open(nil) }
     @objc private func checkForUpdates() { open(URL(string: "hardpause://check-for-updates")) }
 

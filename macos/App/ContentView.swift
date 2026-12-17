@@ -99,7 +99,6 @@ struct ContentView: View {
                             case .home:
                                 HomePane(
                                     showBlocks: { selection = .blocks },
-                                    showSetup: { selection = .settings },
                                     showUnlockGuidance: { unlockGuidance = UnlockGuidancePresentation(id: $0) }
                                 )
                             case .blocks:
@@ -117,7 +116,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                         .background(LowLightBackground())
                         .safeAreaInset(edge: .top, spacing: 0) {
-                            if model.isRecoveringServiceConnection {
+                            if selection == .blocks && model.isRecoveringServiceConnection {
                                 ServiceConnectionBanner()
                             }
                         }
@@ -140,6 +139,7 @@ struct ContentView: View {
                 }
             }
         }
+        .modifier(ScreenTimeAutomationScreen(model: model.appleProtection))
         .environment(\.mascotHoverChanged, { hoveredControl = editor == nil ? $0 : nil })
         .onOpenURL { url in
             if url.scheme == "hardpause", url.host == "check-for-updates" {
@@ -152,12 +152,14 @@ struct ContentView: View {
                 }
                 return
             }
-            model.showBrowserAccess(url)
-            if !model.browserAccessRequests.isEmpty {
+            if model.showBrowserAccess(url) {
                 selection = .settings
                 NSApp.activate()
                 NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
             }
+        }
+        .onChange(of: model.updateProgress) { _, progress in
+            if progress != nil, selection == .blocks { selection = .home }
         }
         .onChange(of: editor?.id) { _, _ in
             hoveredControl = nil
@@ -265,33 +267,15 @@ struct ContentView: View {
 private struct HomePane: View {
     @EnvironmentObject private var model: AppModel
     let showBlocks: () -> Void
-    let showSetup: () -> Void
     let showUnlockGuidance: (UUID) -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if (model.hasCompletedSetup || !model.activeBlocks.isEmpty) && model.setupState == .incomplete
-                    && model.serviceAvailability == .ready
-                    && !model.serviceUpdateIsOnlySetupGap
-                {
-                    SetupIncompleteBanner(showSetup: showSetup)
-                }
+                ProtectionStatusCard()
 
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(
-                        model.serviceAvailability != .ready
-                            ? "Last known plan state"
-                            : model.activeBlocks.isEmpty ? "No plans are active." : "Your pause is active."
-                    )
-                    .font(PauseFont.display(26))
-                    if model.activeBlocks.isEmpty && model.serviceAvailability == .ready {
-                        Text("Open Plans to create one or start a saved plan.")
-                            .font(.body)
-                            .foregroundStyle(PauseTheme.muted)
-                    }
-
-                    if model.activeBlocks.isEmpty && model.serviceAvailability == .ready {
+                    if model.activeBlocks.isEmpty && model.protectionStatus == .protected {
                         Button("Go to Plans", action: showBlocks)
                             .buttonStyle(PauseButtonStyle(primary: true))
                     }
@@ -424,37 +408,6 @@ private struct BlocksPane: View {
             .frame(maxWidth: 680, alignment: .leading)
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-    }
-}
-
-private struct SetupIncompleteBanner: View {
-    let showSetup: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .foregroundStyle(PauseTheme.coral)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Setup needs attention")
-                    .font(PauseFont.display(18))
-                Text(
-                    "Complete the missing setup step before starting a new plan. Existing rules and waiting periods stay in place."
-                )
-                .foregroundStyle(PauseTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                Button("Open settings", action: showSetup)
-                    .buttonStyle(PauseButtonStyle(primary: true))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PauseTheme.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(PauseTheme.coral.opacity(0.28), lineWidth: 1)
         }
     }
 }
@@ -974,7 +927,10 @@ private struct BlockEditorView: View {
         .background(LowLightBackground())
         .frame(width: 720, height: min(680, max(480, (NSScreen.main?.visibleFrame.height ?? 800) - 100)))
         .presentationSizing(.fitted)
-        .interactiveDismissDisabled(isSubmitting)
+        .interactiveDismissDisabled(
+            isSubmitting || model.appleProtection.isBusy || model.appleProtection.automationResult != nil
+        )
+        .modifier(ScreenTimeAutomationScreen(model: model.appleProtection))
         .environment(
             \.mascotHoverChanged,
             {
@@ -2281,12 +2237,12 @@ private struct MandatorySetupView: View {
             case .service:
                 SetupActionCard(
                     eyebrow: "Step 1 of 3",
-                    title: model.needsServiceUpdate ? "Update protection" : "Install protection",
+                    title: model.serviceVersion == .older ? "Update protection" : "Install protection",
                     detail: model.serviceCanUpdateWithoutApproval
                         ? "Hard Pause can update protection with the approval you gave during setup."
                         : "Hard Pause needs one macOS administrator approval to protect this Mac.",
                     systemImage: "lock.shield",
-                    actionTitle: model.needsServiceUpdate ? "Update protection" : "Install protection",
+                    actionTitle: model.serviceVersion == .older ? "Update protection" : "Install protection",
                     isBusy: model.isInstallingService,
                     busyTitle: "Installing protection…"
                 ) {
@@ -2295,9 +2251,9 @@ private struct MandatorySetupView: View {
             case .browser(let browser):
                 SetupActionCard(
                     eyebrow: "Step 2 of 3",
-                    title: "Allow \(browser.name)",
+                    title: "Allow Hard Pause Browser Protection in Accessibility",
                     detail: model.browserConnectionMessages[browser.id]
-                        ?? "Keep the browser open. Approve the macOS request so Hard Pause can check tab addresses.",
+                        ?? "This lets Hard Pause check browser tabs and manage Screen Time.",
                     systemImage: "globe",
                     actionTitle: "Allow access",
                     isBusy: model.connectingBrowserID != nil,
@@ -2434,118 +2390,6 @@ private struct SetupRequirementChip: View {
     }
 }
 
-private struct SetupChecklistView: View {
-    @EnvironmentObject private var model: AppModel
-    var showsService = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if case .checking = model.setupState {
-                ProgressView("Checking local setup…")
-            } else {
-                if showsService {
-                    serviceStep
-                }
-                browserSteps
-                loginStep
-            }
-        }
-        .settingsPanel()
-        .task { await model.refreshSetup() }
-    }
-
-    private var serviceStep: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Protection service", systemImage: "lock.shield")
-                    .font(PauseFont.display(18))
-                Spacer()
-                if model.setupServiceReady {
-                    setupReadyLabel
-                }
-            }
-            if model.isRecoveringServiceConnection {
-                Text("Waiting for the protection service to reconnect.")
-                    .foregroundStyle(PauseTheme.muted)
-            } else if !model.setupServiceReady {
-                Text(
-                    model.serviceCanUpdateWithoutApproval
-                        ? "Protection can update with your existing approval."
-                        : "One macOS administrator approval is required."
-                )
-                .foregroundStyle(PauseTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                if model.isInstallingService {
-                    ProgressView("Installing protection…")
-                } else {
-                    Button(model.needsServiceUpdate ? "Update protection" : "Install protection") {
-                        Task { await model.installService() }
-                    }
-                    .buttonStyle(PauseButtonStyle(primary: true))
-                }
-            }
-        }
-    }
-
-    private var browserSteps: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Browser access")
-                .font(PauseFont.display(18))
-            if !model.browserAccessRequests.isEmpty {
-                Text("Allow browser access in macOS Settings, then open your browser again.")
-                    .foregroundStyle(PauseTheme.muted)
-            }
-            ForEach(model.browserReadiness) { browser in
-                HStack(alignment: .center, spacing: 10) {
-                    Label(browser.name, systemImage: "globe")
-                    Spacer()
-                    if !browser.isInstalled {
-                        Text("Not installed")
-                            .font(.caption)
-                            .foregroundStyle(PauseTheme.muted)
-                    } else if browser.permission == .whenOpened && !model.browserAccessRequests.contains(browser.id) {
-                        Text("Checks on open")
-                            .font(.caption)
-                            .foregroundStyle(PauseTheme.muted)
-                    } else if browser.isReady && !model.browserAccessRequests.contains(browser.id) {
-                        setupReadyLabel
-                    } else {
-                        Button("Allow access") {
-                            Task { await model.connectBrowser(browser.id) }
-                        }
-                        .buttonStyle(PauseButtonStyle())
-                        .controlSize(.large)
-                    }
-                }
-                if let message = model.browserConnectionMessages[browser.id] {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(PauseTheme.muted)
-                }
-            }
-        }
-    }
-
-    private var loginStep: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Label("Start at login", systemImage: "power")
-            Spacer()
-            if model.startsAtLogin {
-                setupReadyLabel
-            } else {
-                Button("Enable") { model.enableLoginStart() }
-                    .buttonStyle(PauseButtonStyle())
-                    .controlSize(.large)
-            }
-        }
-    }
-
-    private var setupReadyLabel: some View {
-        Label("Ready", systemImage: "checkmark")
-            .foregroundStyle(PauseTheme.coral)
-    }
-}
-
 private struct ProtectionSettingsPane: View {
     @EnvironmentObject private var model: AppModel
 
@@ -2554,20 +2398,11 @@ private struct ProtectionSettingsPane: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Settings")
                     .font(PauseFont.display(26))
-                Text(
-                    model.setupServiceReady && !model.browserReadiness.isEmpty
-                        && model.browserReadiness.allSatisfy(\.isReady)
-                        ? "Browser protection is ready on this Mac."
-                        : model.serviceUpdateIsOnlySetupGap
-                            ? "Browser protection needs a service update before you start a new plan."
-                            : "Complete setup before starting a new plan."
-                )
-                .foregroundStyle(PauseTheme.muted)
-
-                SetupChecklistView(showsService: !model.setupServiceReady)
+                ProtectionStatusCard(showsAllActions: true)
 
                 AppleProtectionCard(
                     model: model.appleProtection,
+                    waitsForAppUpdate: model.needsAppUpdate,
                     canRemoveCode: model.serviceIsHealthy
                         && !model.activeBlocks.contains {
                             AppleWebsiteSyncTargets.usesScreenTime(
@@ -2660,16 +2495,11 @@ private struct ProtectionSettingsPane: View {
                     }
                 }
             }
-            if !model.serviceIsHealthy {
-                Button("Retry service connection") { Task { await model.refresh() } }
-                    .buttonStyle(PauseButtonStyle())
-                    .disabled(model.isBusy)
-            }
         }
     }
 }
 
-private struct ServiceConnectionBanner: View {
+struct ServiceConnectionBanner: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var updater: AppUpdater
 
@@ -2804,7 +2634,7 @@ extension View {
     }
 
     fileprivate func mascotHoverTarget() -> some View { modifier(MascotHoverTarget()) }
-    fileprivate func settingsPanel() -> some View { modifier(SettingsPanelModifier()) }
+    func settingsPanel() -> some View { modifier(SettingsPanelModifier()) }
 }
 
 private struct ScreenTimeAutomationConfirmation: ViewModifier {
@@ -2815,7 +2645,10 @@ private struct ScreenTimeAutomationConfirmation: ViewModifier {
         content.alert(
             "Update Screen Time?",
             isPresented: Binding(
-                get: { isActive && model.automationRequest != nil && model.showsAutomationConfirmation },
+                get: {
+                    isActive && model.automationResult == nil && model.automationRequest != nil
+                        && model.showsAutomationConfirmation
+                },
                 set: { if !$0 { model.deferAutomation() } })
         ) {
             Button("Continue") { Task { await model.confirmAutomation() } }

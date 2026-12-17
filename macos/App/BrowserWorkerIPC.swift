@@ -2,6 +2,7 @@ import Foundation
 
 /// The LaunchAgent owns this per-user Mach service. Both peers pin the other's signing identity.
 enum BrowserWorkerIdentity {
+    static let accessEntry = "accessibility"
     static let machService = "org.hardpause.browser-worker"
     static let bundleIdentifier = "org.hardpause.browser-worker"
     static let workerRequirement =
@@ -28,6 +29,7 @@ enum BrowserWorkerIdentity {
 }
 
 @objc protocol BrowserWorkerXPC {
+    func screenTimeEndpoint(withReply reply: @escaping (NSXPCListenerEndpoint) -> Void)
     func readiness(_ challenge: NSString, withReply reply: @escaping (NSData) -> Void)
     func requestPermission(
         _ identifier: NSString, challenge: NSString, withReply reply: @escaping (NSData) -> Void)

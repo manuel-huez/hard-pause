@@ -19,7 +19,41 @@ struct AppleWebsiteOverwrite: Equatable, Identifiable {
 @MainActor
 final class AppleProtectionModel: ObservableObject {
     enum AutomationRequest: Int {
-        case removeCode, restoreAppAge, syncWebsites
+        case removeCode, restoreAppAge, syncWebsites, inspectCode, setup, restoreBackup
+
+        var successLabel: String {
+            switch self {
+            case .removeCode: "The Screen Time code was removed."
+            case .restoreAppAge: "The app age setting was restored."
+            case .syncWebsites: "Screen Time website limits are up to date."
+            case .inspectCode: "Screen Time settings were checked."
+            case .setup: "The private Screen Time code is set."
+            case .restoreBackup: "Screen Time protection was restored."
+            }
+        }
+    }
+
+    enum AutomationResult: Equatable {
+        case success(String)
+        case failure(String)
+    }
+
+    @Published private(set) var automationResult: AutomationResult?
+
+    func dismissAutomationResult() {
+        automationResult = nil
+    }
+
+    private func failAutomation(_ request: AutomationRequest, message: String) {
+        automationRequest = request
+        showsAutomationConfirmation = false
+        automationResult = .failure(message)
+    }
+
+    func retryAutomation() async {
+        guard case .failure = automationResult, !isBusy else { return }
+        automationResult = nil
+        await confirmAutomation()
     }
 
     @Published private(set) var automationRequest: AutomationRequest?
@@ -30,6 +64,7 @@ final class AppleProtectionModel: ObservableObject {
         _ request: AutomationRequest, automatically: Bool = false, targets: AppleWebsiteSyncTargets? = nil
     ) {
         guard !isBusy else { return }
+        if automatically && automationResult != nil { return }
         if automatically, let pending = automationRequest {
             if pending.rawValue < request.rawValue { return }
             if pending == .syncWebsites, request == .syncWebsites, requestedWebsiteTargets == nil {
@@ -56,11 +91,21 @@ final class AppleProtectionModel: ObservableObject {
     func confirmAutomation() async {
         guard let request = automationRequest, !isBusy else { return }
         showsAutomationConfirmation = false
+        automationResult = nil
         activity = .checking
         defer { if activity == .checking { activity = nil } }
         do {
             snapshot = try await service.appleLockdownStatus()
             switch request {
+            case .inspectCode:
+                activity = nil
+                await inspectSettings()
+            case .setup:
+                // The setup form owns the current code. Never retain it for retries.
+                return
+            case .restoreBackup:
+                activity = nil
+                await restoreFromBackup()
             case .removeCode:
                 guard [.readyForRelease, .releaseInProgress].contains(snapshot?.phase) else {
                     automationRequest = nil
@@ -75,6 +120,7 @@ final class AppleProtectionModel: ObservableObject {
                 let current = try await service.list()
                 let targets = AppleWebsiteSyncTargets(blocks: current.blocks)
                 guard snapshot?.websiteSyncOperationID != nil || snapshot?.confirmedWebsiteTargets != targets else {
+                    automationResult = .success(request.successLabel)
                     automationRequest = nil
                     return
                 }
@@ -82,8 +128,7 @@ final class AppleProtectionModel: ObservableObject {
                 await syncWebsites(presentingResult: true)
             }
         } catch {
-            hasError = true
-            message = error.localizedDescription
+            failAutomation(request, message: error.localizedDescription)
         }
     }
 
@@ -120,8 +165,6 @@ final class AppleProtectionModel: ObservableObject {
     @Published private(set) var activity: Activity?
     @Published private(set) var message: String?
     @Published private(set) var hasError = false
-    @Published private(set) var websiteSyncMessage: String?
-    @Published private(set) var websiteSyncNeedsRetry = false
     @Published private(set) var nativeWebsites: AppleScreenTimeWebsites?
     @Published private(set) var pendingWebsiteOverwrite: AppleWebsiteOverwrite?
     let hasProAccess: Bool
@@ -131,7 +174,6 @@ final class AppleProtectionModel: ObservableObject {
     private var websiteSyncRequestedWhileBusy = false
     private var statusUnavailable = false
     private var didAttemptAppAgeRestoration = false
-    @Published private(set) var appAgeRestorationNeedsRetry = false
 
     enum BackupStatus: Equatable {
         case unavailable(String)
@@ -154,7 +196,7 @@ final class AppleProtectionModel: ObservableObject {
     ) {
         self.service = service
         self.backupStore = backupStore
-        self.automation = automation ?? AppleScreenTimeAutomation()
+        self.automation = automation ?? ScreenTimeClient()
         self.hasProAccess = hasProAccess
         self.operationLockURL =
             operationLockURL
@@ -172,10 +214,13 @@ final class AppleProtectionModel: ObservableObject {
                 statusUnavailable = false
             }
             if snapshot?.appAgeRestriction == nil {
-                appAgeRestorationNeedsRetry = false
                 if automationRequest == .restoreAppAge { automationRequest = nil }
             }
-            if snapshot?.phase == .inactive { automationRequest = nil } else { lastCode = nil }
+            if snapshot?.phase == .inactive {
+                if automationRequest == .syncWebsites || automationRequest == .removeCode { automationRequest = nil }
+            } else {
+                lastCode = nil
+            }
             if !didAttemptAppAgeRestoration, snapshot?.appAgeRestriction != nil,
                 [.active, .waitingForFullUnlock, .readyForRelease].contains(snapshot?.phase),
                 snapshot?.websiteSyncOperationID == nil
@@ -190,17 +235,13 @@ final class AppleProtectionModel: ObservableObject {
         }
     }
 
-    func retryAppAgeRestoration() async {
-        requestAutomation(.restoreAppAge)
-    }
-
     private func restoreAppAge() async {
         guard !isBusy, snapshot?.appAgeRestriction != nil,
             [.active, .waitingForFullUnlock, .readyForRelease].contains(snapshot?.phase),
             snapshot?.websiteSyncOperationID == nil
         else { return }
         // Keep the saved baseline until native verification and durable completion both succeed.
-        await perform(.restoringAppAge) {
+        await perform(.restoringAppAge, request: .restoreAppAge) {
             let operation = try await self.service.beginAppleAppAgeRestoration()
             // A failed native entry needs an explicit retry, never repeated background code attempts.
             self.didAttemptAppAgeRestoration = true
@@ -213,11 +254,10 @@ final class AppleProtectionModel: ObservableObject {
                 operationID: operation.operationID, verifiedAppRating: verified)
             self.automationRequest = nil
         }
-        appAgeRestorationNeedsRetry = hasError && snapshot?.appAgeRestriction != nil
     }
 
     func inspectSettings() async {
-        await perform(.checking) {
+        await perform(.checking, request: .inspectCode) {
             self.codeCheck = nil
             self.codeCheck = try await self.automation.inspectCode()
         }
@@ -230,8 +270,8 @@ final class AppleProtectionModel: ObservableObject {
             hasError = true
             return
         }
-        await perform(.checking) {
-            if let existingPasscode, !AppleScreenTimeAutomation.validCode(existingPasscode) {
+        await perform(.checking, request: .setup) {
+            if let existingPasscode, !ScreenTimeCode.validCode(existingPasscode) {
                 throw AppleScreenTimeAutomationError.existingPasscodeRequired
             }
             guard try await self.service.appleLockdownStatus().phase == .inactive else {
@@ -270,7 +310,7 @@ final class AppleProtectionModel: ObservableObject {
 
     func continueSetup(existingPasscode: String? = nil) async {
         guard !isBusy else { return }
-        await perform(.checking) {
+        await perform(.checking, request: .setup) {
             let status = try await self.service.appleLockdownStatus()
             self.snapshot = status
             guard status.phase == .pendingSetup, let operationID = status.operationID else {
@@ -298,7 +338,7 @@ final class AppleProtectionModel: ObservableObject {
                 }
             }
             if self.setupNeedsCurrentCode {
-                guard let existingPasscode, AppleScreenTimeAutomation.validCode(existingPasscode) else {
+                guard let existingPasscode, ScreenTimeCode.validCode(existingPasscode) else {
                     throw AppleScreenTimeAutomationError.existingPasscodeRequired
                 }
             }
@@ -343,7 +383,7 @@ final class AppleProtectionModel: ObservableObject {
     }
 
     func finishEnd() async {
-        await perform(.removingCode) {
+        await perform(.removingCode, request: .removeCode) {
             let operation = try await self.service.beginAppleLockdownRelease()
             self.snapshot = operation.snapshot
             if operation.snapshot.mirroredDomains?.isEmpty == false
@@ -361,40 +401,39 @@ final class AppleProtectionModel: ObservableObject {
             self.snapshot = try await self.service.completeAppleLockdownRelease(operationID: operation.operationID)
             self.automationRequest = nil
             self.codeCheck = nil
-            self.websiteSyncMessage = nil
-            self.websiteSyncNeedsRetry = false
             self.nativeWebsites = nil
-            self.message = "Hard Pause's Screen Time code was removed."
             self.markBackupReleased(passcode: operation.passcode)
         }
     }
 
     /// Adds protection on this Mac with the code and wait from the iCloud Keychain backup.
     func restoreFromBackup() async {
-        await perform(.checking) {
+        await perform(.checking, request: .restoreBackup) {
             guard let backupStore = self.backupStore, let backup = try backupStore.read(), !backup.released else {
                 throw AppleLockdownError.unavailable
             }
-            // The service refuses a wait under one day, so a restore never ends sooner than the other device.
-            let delay = min(
-                max(backup.restoreDelay, AppleLockdownRestoreRequest.minimumWait), ProtectedBlockLimits.maximumDelay)
-            self.snapshot = try await self.service.restoreAppleLockdown(
-                AppleLockdownRestoreRequest(
-                    passcode: backup.passcode,
-                    setup: AppleLockdownSetupRequest(
-                        fullUnlockDelay: delay, enablesAdultFilter: backup.enablesAdultFilter,
-                        filterWasAlreadyEnabled: backup.filterWasAlreadyEnabled, shareAcrossDevicesVerified: true)))
-            backupStore.setOwnedBackupID(backup.backupID)
-            self.message = "Screen Time protection was restored on this Mac."
-            do {
-                _ = try await self.automation.verify(
-                    passcode: backup.passcode, requiresAdultFilter: backup.enablesAdultFilter,
-                    appAgeRestriction: nil, requiresSharing: true)
-            } catch {
-                self.message =
-                    "Protection was restored, but Screen Time on this Mac does not match the code: "
-                    + error.localizedDescription
+            // If verification failed after the service accepted the restore, retry only verification.
+            if self.snapshot?.phase == .active {
+                guard self.automationRequest == .restoreBackup, backupStore.ownedBackupID == backup.backupID else {
+                    throw AppleLockdownError.operationMismatch
+                }
+            } else {
+                // The service refuses a wait under one day, so a restore never ends sooner than the other device.
+                let delay = min(
+                    max(backup.restoreDelay, AppleLockdownRestoreRequest.minimumWait), ProtectedBlockLimits.maximumDelay
+                )
+                self.snapshot = try await self.service.restoreAppleLockdown(
+                    AppleLockdownRestoreRequest(
+                        passcode: backup.passcode,
+                        setup: AppleLockdownSetupRequest(
+                            fullUnlockDelay: delay, enablesAdultFilter: backup.enablesAdultFilter,
+                            filterWasAlreadyEnabled: backup.filterWasAlreadyEnabled, shareAcrossDevicesVerified: true)))
+                backupStore.setOwnedBackupID(backup.backupID)
             }
+            self.activity = .verifyingCode
+            _ = try await self.automation.verify(
+                passcode: backup.passcode, requiresAdultFilter: backup.enablesAdultFilter,
+                appAgeRestriction: nil, requiresSharing: true)
         }
         await refreshBackup()
     }
@@ -484,13 +523,13 @@ final class AppleProtectionModel: ObservableObject {
         }
         guard !isBusy else { return false }
         activity = .syncingWebsites
-        websiteSyncMessage = nil
-        websiteSyncNeedsRetry = false
+        automationResult = nil
+        if overwrite != nil { pendingWebsiteOverwrite = nil }
         defer {
             activity = nil
             if websiteSyncRequestedWhileBusy {
                 websiteSyncRequestedWhileBusy = false
-                if !websiteSyncNeedsRetry { Task { await syncWebsites() } }
+                if case .success = automationResult { Task { await syncWebsites() } }
             }
         }
         var synced = false
@@ -499,20 +538,24 @@ final class AppleProtectionModel: ObservableObject {
                 try await self.reconcileWebsites(approving: overwrite)
             }
         } catch AppleLockdownError.websiteSyncTargetsChanged {
-            websiteSyncMessage = "The website rules changed. Review the current rules before continuing."
+            failAutomation(
+                .syncWebsites, message: "The website rules changed. Review the current rules before continuing.")
         } catch {
-            websiteSyncMessage = error.localizedDescription
-            websiteSyncNeedsRetry = true
+            failAutomation(.syncWebsites, message: error.localizedDescription)
         }
         if presentingResult { NSApp?.activate(ignoringOtherApps: true) }
-        if synced { automationRequest = nil }
+        if synced {
+            automationRequest = nil
+            automationResult = .success(AutomationRequest.syncWebsites.successLabel)
+        }
         return synced
     }
 
     func cancelWebsiteOverwrite() {
         guard pendingWebsiteOverwrite != nil else { return }
         pendingWebsiteOverwrite = nil
-        websiteSyncMessage = "Apple’s existing entries were kept. Review website sync when you are ready."
+        automationRequest = .syncWebsites
+        showsAutomationConfirmation = false
     }
 
     private func reconcileWebsites(approving overwrite: AppleWebsiteOverwrite? = nil) async throws -> Bool {
@@ -605,18 +648,20 @@ final class AppleProtectionModel: ObservableObject {
         codeCheck = nil
         setupNeedsCurrentCode = false
         checkedSetupOperationID = nil
-        message = "Screen Time is ready."
         await backUp(passcode: operation.passcode)
     }
 
     private func syncAfterSetup() async {
-        if snapshot?.phase == .active && snapshot?.enablesAdultFilter == true {
+        if !hasError && snapshot?.phase == .active && snapshot?.enablesAdultFilter == true {
             await syncWebsites(presentingResult: true)
         }
     }
 
-    private func perform(_ activity: Activity, _ action: () async throws -> Void) async {
+    private func perform(_ activity: Activity, request: AutomationRequest? = nil, _ action: () async throws -> Void)
+        async
+    {
         guard !isBusy else { return }
+        automationResult = nil
         self.activity = activity
         message = nil
         hasError = false
@@ -624,11 +669,22 @@ final class AppleProtectionModel: ObservableObject {
             self.activity = nil
             NSApp?.activate(ignoringOtherApps: true)
         }
-        do { try await withNativeOperation(action) } catch {
+        do {
+            try await withNativeOperation(action)
+            if let request, request != .setup || snapshot?.phase == .active {
+                if automationRequest == request { automationRequest = nil }
+                automationResult = .success(message ?? request.successLabel)
+            }
+        } catch {
             // These errors contain only fixed descriptions; the automation never returns native UI text.
             message = "\((self.activity ?? activity).failureLabel) \(error.localizedDescription)"
             hasError = true
             if let current = try? await service.appleLockdownStatus() { snapshot = current }
+            if let request {
+                let restored = request == .restoreBackup && snapshot?.phase == .active
+                let prefix = restored ? "Protection was restored. Verification failed. " : ""
+                failAutomation(request, message: prefix + error.localizedDescription)
+            }
         }
     }
 

@@ -57,7 +57,7 @@ if [[ "${mode}" == dry-run ]]; then
     cat <<EOF
 Would ask the authenticated service to confirm that all blocks are inactive.
 Would stop only system/${label}.
-Would stop the enrolled user's browser worker after protection is confirmed inactive.
+Would stop Hard Pause Browser Protection for the enrolled user after protection is confirmed inactive.
 Would check the durable state again while the service is stopped.
 Would run the installed service's owned hosts/PF cleanup.
 Would remove only Hard Pause's launchd, service, CLI, enrollment, state, backup, and log files.
@@ -95,7 +95,7 @@ if [[ "${mode}" == normal ]]; then
 else
     for worker_plist in /Library/LaunchAgents/org.hardpause.browser-worker*.plist; do
         [[ ! -e "${worker_plist}" && ! -L "${worker_plist}" ]] \
-            || fail "browser worker is installed; recovery cannot verify that stopping it is safe"
+            || fail "Hard Pause Browser Protection is installed; recovery cannot verify that stopping it is safe"
     done
     echo "Explicit recovery selected. Protected state will be removed after owned-rule cleanup." >&2
     if /bin/launchctl print "system/${label}" >/dev/null 2>&1; then
@@ -115,17 +115,17 @@ fi
 for worker_plist in /Library/LaunchAgents/org.hardpause.browser-worker*.plist; do
     [[ -e "${worker_plist}" || -L "${worker_plist}" ]] || continue
     [[ -f "${worker_plist}" && ! -L "${worker_plist}" ]] \
-        || fail "the browser worker launch agent path is unsafe"
+        || fail "the Hard Pause Browser Protection launch agent path is unsafe"
     [[ "$(/usr/bin/stat -f '%u' "${worker_plist}")" == 0 ]] \
-        || fail "the browser worker launch agent is not root-owned"
+        || fail "the Hard Pause Browser Protection launch agent is not root-owned"
     worker_label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "${worker_plist}" 2>/dev/null) \
-        || fail "the browser worker launch agent label is unreadable"
+        || fail "the Hard Pause Browser Protection launch agent label is unreadable"
     [[ "${worker_label}" == "${browser_worker_label}" \
         || "${worker_label}" =~ ^org\.hardpause\.browser-worker\.v[0-9]+$ ]] \
-        || fail "the browser worker launch agent label is invalid"
+        || fail "the Hard Pause Browser Protection launch agent label is invalid"
     if /bin/launchctl print "gui/${enrolled_uid}/${worker_label}" >/dev/null 2>&1; then
         /bin/launchctl bootout "gui/${enrolled_uid}/${worker_label}" \
-            || fail "the browser worker could not be stopped; installed files were kept"
+            || fail "Hard Pause Browser Protection could not be stopped; installed files were kept"
     fi
     /bin/rm -f -- "${worker_plist}"
 done
