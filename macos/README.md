@@ -126,6 +126,11 @@ Run `scripts/check-native.sh` from the repository root for native checks, or
 checks do not install protection. Real service, reboot, browser, and Screen Time
 checks remain separate.
 
+GitHub does not run the native checks on each push: its hosted Mac runners are slow
+or unavailable. Agent pushes run them on the local Mac through the pre-push hook
+(the `pre_push_native` step in `.github/workflows/mac.yml`). Run that workflow by
+hand to check on GitHub.
+
 The shared artwork is in `web/mascot/`. After changing its static first frame,
 run `swift scripts/render-icons.swift` to refresh the Mac app icons.
 
