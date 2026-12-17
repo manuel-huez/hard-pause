@@ -100,6 +100,53 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.showBrowserAccess(URL(string: "hardpause://browser-access/future")!))
     }
 
+    func testFinishUpdateWithUnreadableSnapshotUsesOnlyStatusAndTargetWorker() async throws {
+        let build = try XCTUnwrap(UInt64(ReleaseVersion.build)) + 1
+        let service = ControlledProtectedService(snapshot: makeSnapshot(serviceVersion: "999"))
+        service.installedBuild = build
+        service.failNextList()
+        var permission = "denied"
+        let model = AppModel(
+            service: service, automaticallyRefreshes: false, serviceInstallationCheck: { true },
+            replacementWorkerProbe: { name in
+                XCTAssertEqual(name, AppModel.replacementWorkerName(build: build))
+                return BrowserWorkerReadiness(
+                    observedAt: Date(), serviceReady: true, serviceReachable: true, standbyReady: false,
+                    cachedActiveRestrictions: false, pausePageReady: true, adultDatabaseReady: true,
+                    pausePageURL: URL(string: "http://127.0.0.1:1234/BlockedPage/index.html"),
+                    browserAccess: [
+                        BrowserWorkerAccess(
+                            identifier: BrowserWorkerIdentity.accessEntry, installed: true,
+                            running: true, permission: permission)
+                    ], browserStatuses: [:])
+            })
+        await model.refresh()
+        XCTAssertEqual(model.protectionStatus, .needsAction([.finishUpdate]))
+        let updater = AppUpdater()
+        updater.start(model: model)
+        let update = ServiceFirstUpdate(
+            build: build, archiveURL: URL(fileURLWithPath: "/unused"), signature: Data(), length: 1)
+        updater.beginUpdate(
+            timeout: .milliseconds(100), latest: { update },
+            install: { XCTFail("The replacement worker needs permission") })
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        while updater.isPreparingUpdate && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.updateProgress, .failed(.access, ServiceFirstUpdate.Failure.timedOut.localizedDescription))
+        permission = "granted"
+        var installed = false
+        updater.beginUpdate(latest: { update }, install: { installed = true })
+        while updater.isPreparingUpdate && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(installed)
+        XCTAssertEqual(model.updateProgress, .running(.install))
+        let safe = await updater.checkInstallationSafety(build: build)
+        XCTAssertTrue(safe)
+        service.installedBuild += 1
+        let changed = await updater.checkInstallationSafety(build: build)
+        XCTAssertFalse(changed)
+        XCTAssertEqual(service.managedRequests, 0)
+        XCTAssertEqual(service.listCalls, 1)
+    }
+
     func testVersionSkewDirectsOnlyOlderServicesToInstallation() async throws {
         let version = try XCTUnwrap(Int(ProtectedServiceContract.serviceVersion))
         let build = try XCTUnwrap(UInt64(ReleaseVersion.build))
@@ -851,7 +898,13 @@ private final class ControlledProtectedService: ProtectedServiceServing {
     var installedBuild: UInt64 = 0
     var managedRequests = 0
     func updateInstallationStatus() async throws -> ProtectedServiceUpdateInstallationStatus {
-        .init(installedAppBuild: installedBuild, serviceVersion: snapshot.protection.serviceVersion)
+        let protection = snapshot.protection
+        return .init(
+            installedAppBuild: installedBuild,
+            protection: ProtectionStatus(
+                serviceVersion: protection.serviceVersion, isEnforcing: protection.isEnforcing,
+                lastAppliedAt: protection.lastAppliedAt, issues: protection.issues,
+                releaseBuild: String(installedBuild)))
     }
 
     func requestManagedUpdate(bundlePath: String) async throws -> UUID {
@@ -872,7 +925,10 @@ private final class ControlledProtectedService: ProtectedServiceServing {
         shouldFailNextList = true
     }
 
+    private(set) var listCalls = 0
+
     func list() async throws -> ProtectedServiceSnapshot {
+        listCalls += 1
         if shouldSuspendList {
             shouldSuspendList = false
             await withCheckedContinuation { continuation = $0 }

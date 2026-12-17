@@ -2,11 +2,11 @@ import Foundation
 
 enum ProtectedServiceContract {
     static let machServiceName = "org.hardpause.service"
-    static let serviceVersion = "17"
+    static let serviceVersion = "18"
     // Enable only after a native launchd/PF/hosts handoff and rollback proof.
     static let liveServiceHandoffEnabled = true
     static let safeUpdateSourceVersions: Set<String> = [
-        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
     ]
     /// A Darwin notification with no data. It only tells the browser worker to check now.
     static let screenTimeChangedNotification = "org.hardpause.service.screen-time-changed"
@@ -34,9 +34,24 @@ enum ProtectedServiceContract {
     func completeWebsiteSync(_ request: NSData, withReply reply: @escaping (NSData) -> Void)
 }
 
+/// Append-only across releases. Never remove or retype a field in this reply.
+/// Older services omit restart evidence. Missing evidence never authorizes a restart.
 struct ProtectedServiceUpdateInstallationStatus: Codable, Equatable, Sendable {
     let installedAppBuild: UInt64
     let serviceVersion: String
+    let releaseBuild: String?
+    let safeToRestartApp: Bool?
+
+    init(installedAppBuild: UInt64, protection: ProtectionStatus) {
+        self.installedAppBuild = installedAppBuild
+        serviceVersion = protection.serviceVersion
+        releaseBuild = protection.releaseBuild
+        safeToRestartApp = protection.isEnforcing && protection.issues.isEmpty
+    }
+
+    func readyForRestart(build: UInt64) -> Bool {
+        installedAppBuild == build && releaseBuild == String(build) && safeToRestartApp == true
+    }
 }
 
 struct ProtectedServiceUpdateInstallationReply: Codable, Equatable, Sendable {
@@ -166,6 +181,15 @@ struct ProtectedServiceErrorPayload: Codable, Equatable, Sendable {
     let message: String
 }
 
+extension ProtectedServiceErrorPayload {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        code = try values.decodeIfPresent(String.self, forKey: .code) ?? "unknown"
+        message =
+            try values.decodeIfPresent(String.self, forKey: .message) ?? "Protection could not complete the request."
+    }
+}
+
 struct ProtectedServiceReply: Codable, Equatable, Sendable {
     let snapshot: ProtectedServiceSnapshot?
     let error: ProtectedServiceErrorPayload?
@@ -215,9 +239,14 @@ struct ProtectedServiceEnrollment: Codable, Equatable, Sendable {
     }
 }
 
+extension CodingUserInfoKey {
+    static let serviceIPC = CodingUserInfoKey(rawValue: "org.hardpause.service.ipc")!
+}
+
 enum ProtectedServiceCodec {
     static func encode<T: Encodable>(_ value: T) throws -> NSData {
         let encoder = JSONEncoder()
+        encoder.userInfo[.serviceIPC] = true
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(value)
         guard data.count <= ProtectedServiceContract.maximumPayloadBytes else {
@@ -230,7 +259,9 @@ enum ProtectedServiceCodec {
         guard payload.length <= ProtectedServiceContract.maximumPayloadBytes else {
             throw ProtectedServiceCodecError.payloadTooLarge
         }
-        return try JSONDecoder().decode(type, from: payload as Data)
+        let decoder = JSONDecoder()
+        decoder.userInfo[.serviceIPC] = true
+        return try decoder.decode(type, from: payload as Data)
     }
 }
 

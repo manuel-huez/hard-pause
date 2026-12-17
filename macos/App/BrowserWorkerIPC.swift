@@ -56,13 +56,13 @@ struct BrowserWorkerReadiness: Codable, Equatable {
     let observedAt: Date
     let serviceReady: Bool
     let serviceReachable: Bool
-    let standbyReady: Bool
-    let cachedActiveRestrictions: Bool
+    let standbyReady: Bool?
+    let cachedActiveRestrictions: Bool?
     let pausePageReady: Bool
     let adultDatabaseReady: Bool
     let pausePageURL: URL?
     let browserAccess: [BrowserWorkerAccess]
-    let browserStatuses: [String: String]
+    let browserStatuses: [String: String]?
 
     /// Display only. A replacement still needs a successful live service call.
     var cachedServiceReachability: Bool? = nil

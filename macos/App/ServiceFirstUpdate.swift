@@ -9,6 +9,8 @@ struct ServiceFirstUpdate {
     let length: UInt64
 
     enum Failure: LocalizedError {
+        case timedOut
+        case appUnavailable
         case invalidFeed
         case invalidArchive
         case serviceDidNotUpdate
@@ -18,6 +20,8 @@ struct ServiceFirstUpdate {
 
         var errorDescription: String? {
             switch self {
+            case .timedOut: "This step took too long. Keep Hard Pause open and try again."
+            case .appUnavailable: "The app update for the installed protection is not available yet."
             case .invalidFeed: "The signed update feed is invalid."
             case .invalidArchive: "The downloaded update did not pass signature checks."
             case .serviceDidNotUpdate: "Protection did not finish updating. The app was not replaced."

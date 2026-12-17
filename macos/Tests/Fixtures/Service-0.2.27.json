@@ -1,0 +1,53 @@
+{
+  "list": {
+    "snapshot": {
+      "blocks": [
+        {
+          "draft": {
+            "breakDelay": 60,
+            "breakDuration": 60,
+            "fullUnlockDelay": 600,
+            "name": "Focus",
+            "protectionMode": "softLock",
+            "rules": {
+              "blockedAdultDomains": [],
+              "blockedDomains": [
+                "example.com"
+              ],
+              "blockedURLPatterns": []
+            }
+          },
+          "id": "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+          "phase": {
+            "active": {}
+          },
+          "revision": 2
+        }
+      ],
+      "effectiveRestrictions": {
+        "blockedDomains": [
+          "example.com"
+        ],
+        "blockedURLPatterns": [],
+        "contributingBlockIDs": [
+          "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+        ]
+      },
+      "generatedAt": 100,
+      "protection": {
+        "isEnforcing": true,
+        "issues": [],
+        "lastAppliedAt": 100,
+        "releaseBuild": "55",
+        "releaseVersion": "0.2.27",
+        "serviceVersion": "17"
+      }
+    }
+  },
+  "updateInstallationStatus": {
+    "status": {
+      "installedAppBuild": 55,
+      "serviceVersion": "17"
+    }
+  }
+}

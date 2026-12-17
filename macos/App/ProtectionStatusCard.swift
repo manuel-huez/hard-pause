@@ -166,6 +166,7 @@ struct ProtectionStatusCard: View {
         case .needsAccess:
             accessButton
         case .failed:
+            if model.needsAppUpdate { Text("Finish the app update") }
             Button("Retry update") { updater.retryUpdate() }
         }
     }
@@ -189,7 +190,7 @@ struct ProtectionStatusCard: View {
 
     private func updateTitle(_ progress: AppModel.UpdateProgress) -> String {
         switch progress {
-        case .failed: "The update did not finish"
+        case .failed(let step, _): "\(step.rawValue) failed"
         case .needsAccess: "One step needs you"
         case .running: "Updating Hard Pause"
         }
@@ -203,6 +204,7 @@ struct ProtectionStatusCard: View {
         case .running(.download): "Downloading the new version…"
         case .running(.protection): "Installing the new protection. Your blocks stay on."
         case .running(.access): "Checking browser access…"
+        case .running(.install): "Continue in the app update window."
         case .running(.restart): "Restarting Hard Pause…"
         }
     }

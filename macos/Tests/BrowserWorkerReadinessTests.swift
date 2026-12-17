@@ -2,6 +2,17 @@ import Foundation
 import XCTest
 
 final class BrowserWorkerReadinessTests: XCTestCase {
+    func testReminderRoutesOlderAppToItsExistingUpdateHandler() {
+        let action = ScreenTimeReminderAction(appBuild: "99", workerBuild: "100")
+        XCTAssertEqual(action.title, "Finish the app update first")
+        XCTAssertEqual(action.url.absoluteString, "hardpause://check-for-updates")
+        for app in ["100", "101"] {
+            XCTAssertEqual(
+                ScreenTimeReminderAction(appBuild: app, workerBuild: "100").url.absoluteString,
+                "hardpause://restore-screen-time")
+        }
+    }
+
     func testOnlyStableOrVersionedMachServiceNamesAreAccepted() {
         XCTAssertTrue(BrowserWorkerIdentity.acceptsMachService("org.hardpause.browser-worker"))
         XCTAssertTrue(BrowserWorkerIdentity.acceptsMachService("org.hardpause.browser-worker.v4"))
@@ -93,7 +104,14 @@ final class BrowserWorkerReadinessTests: XCTestCase {
         }
         // Old workers omit the capability; decoding them must retain the old safety gate.
         report.checksPermissionsOnLaunch = nil
-        let oldReply = try JSONDecoder().decode(BrowserWorkerReadiness.self, from: JSONEncoder().encode(report))
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+        for key in ["browserStatuses", "standbyReady", "cachedActiveRestrictions"] { fields[key] = nil }
+        fields["futureField"] = true
+        let oldReply = try JSONDecoder().decode(
+            BrowserWorkerReadiness.self, from: JSONSerialization.data(withJSONObject: fields))
+        fields["browserAccess"] = nil
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(BrowserWorkerReadiness.self, from: JSONSerialization.data(withJSONObject: fields)))
         XCTAssertNil(oldReply.checksPermissionsOnLaunch)
         XCTAssertFalse(oldReply.readyForRetirement)
     }

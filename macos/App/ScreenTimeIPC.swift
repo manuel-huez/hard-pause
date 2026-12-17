@@ -1,5 +1,22 @@
 import Foundation
 
+enum ScreenTimeReminderAction {
+    case finishUpdate, restore
+
+    init(appBuild: String?, workerBuild: String) {
+        if let app = appBuild.flatMap(UInt64.init), let worker = UInt64(workerBuild), app < worker {
+            self = .finishUpdate
+        } else {
+            self = .restore
+        }
+    }
+
+    var title: String { self == .finishUpdate ? "Finish the app update first" : "Restore now" }
+    var url: URL {
+        URL(string: self == .finishUpdate ? "hardpause://check-for-updates" : "hardpause://restore-screen-time")!
+    }
+}
+
 struct AppleScreenTimeInspection: Equatable, Codable {
     let hasPasscode: Bool
     let adultFilterEnabled: Bool

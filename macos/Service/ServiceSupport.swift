@@ -341,7 +341,7 @@ final class PrivilegedServiceUpdateTrigger: @unchecked Sendable {
         try requireRootDirectory(URL(fileURLWithPath: ProtectedServiceContract.supportDirectory))
         return ProtectedServiceUpdateInstallationStatus(
             installedAppBuild: try readInstalledBuild(),
-            serviceVersion: ProtectedServiceContract.serviceVersion
+            protection: engine.protectionStatus()
         )
     }
 

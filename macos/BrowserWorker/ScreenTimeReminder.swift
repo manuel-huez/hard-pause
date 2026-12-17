@@ -3,6 +3,7 @@ import SwiftUI
 import UserNotifications
 
 struct ScreenTimeReminderView: View {
+    let action: ScreenTimeReminderAction
     let snooze: () -> Void
     let restore: () -> Void
 
@@ -12,7 +13,7 @@ struct ScreenTimeReminderView: View {
             detail: "You set up this protection. Restore it to keep your plan working."
         ) {
             Button("Remind me in 10 minutes", action: snooze).buttonStyle(PauseButtonStyle())
-            Button("Restore now", action: restore).buttonStyle(PauseButtonStyle(primary: true))
+            Button(action.title, action: restore).buttonStyle(PauseButtonStyle(primary: true))
         }
         .frame(width: 520, height: 380)
     }
@@ -24,6 +25,7 @@ final class ScreenTimeReminder {
     private var wake: Task<Void, Never>?
     private var openingRestore = false
     private var snoozedUntil: Date?
+    private let appURL = URL(fileURLWithPath: "/Applications/HardPause.app")
     private let notificationID = "screen-time-removed"
 
     init() {
@@ -53,10 +55,7 @@ final class ScreenTimeReminder {
         let window = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
-        let host = NSHostingView(
-            rootView: ScreenTimeReminderView(
-                snooze: { [weak self] in self?.snooze() },
-                restore: { [weak self] in self?.restore() }))
+        let host = NSHostingView(rootView: reminderView)
         window.contentView = host
         window.setContentSize(host.fittingSize)
         window.contentView?.wantsLayer = true
@@ -84,13 +83,29 @@ final class ScreenTimeReminder {
         show()
     }
 
+    private var action: ScreenTimeReminderAction {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "org.hardpause.app")
+        let url = running.first?.bundleURL ?? appURL
+        let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any]
+        return ScreenTimeReminderAction(
+            appBuild: info?["CFBundleVersion"] as? String, workerBuild: ReleaseVersion.build)
+    }
+
+    private var reminderView: ScreenTimeReminderView {
+        ScreenTimeReminderView(
+            action: action, snooze: { [weak self] in self?.snooze() },
+            restore: { [weak self] in self?.restore() })
+    }
+
     private func show() {
+        guard let panel else { return }
         // Never take focus from a running Screen Time step; try again after it settles.
         guard !ScreenTimeAutomationActivity.shared.isBusy else { return snooze(for: 65) }
+        (panel.contentView as? NSHostingView<ScreenTimeReminderView>)?.rootView = reminderView
         wake?.cancel()
         snoozedUntil = nil
-        panel?.center()
-        panel?.orderFrontRegardless()
+        panel.center()
+        panel.orderFrontRegardless()
     }
 
     private func snooze(for seconds: Int = 600) {
@@ -105,14 +120,14 @@ final class ScreenTimeReminder {
     }
 
     private func restore() {
-        guard let url = URL(string: "hardpause://restore-screen-time") else { return }
+        let url = action.url
         snooze()
         openingRestore = true
         Task {
             do {
                 _ = try await NSWorkspace.shared.open(
                     [url],
-                    withApplicationAt: URL(fileURLWithPath: "/Applications/HardPause.app"),
+                    withApplicationAt: appURL,
                     configuration: NSWorkspace.OpenConfiguration())
             } catch { show() }
             openingRestore = false
