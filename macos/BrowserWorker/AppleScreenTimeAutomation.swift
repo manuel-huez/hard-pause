@@ -276,8 +276,8 @@ private actor ScreenTimeAccessibilityWorker {
             }
             try await openChangePasscode(in: page.controls)
             try await enterCode(old, from: .authenticateChange, expecting: .prompt(.create))
-        } else {
-            try press(lock.action)
+        } else if let add = lock.action {
+            try press(add)
             try await settle()
         }
         _ = try codePrompt(expecting: .create)
@@ -381,7 +381,10 @@ private actor ScreenTimeAccessibilityWorker {
         let page = try await managementControls()
         let lock = try passcodeState(in: page.controls)
         if lock.locked {
-            try press(lock.action)
+            guard let turnOff = lock.action else {
+                throw AppleScreenTimeAutomationError.missingControl("Turn Off Screen Time Passcode")
+            }
+            try press(turnOff)
             try await settle()
             try await enterCode(passcode, from: .authenticate, expecting: .closed)
         }
@@ -1103,7 +1106,9 @@ private actor ScreenTimeAccessibilityWorker {
         return (try personalControls(), true)
     }
 
-    private func passcodeState(in controls: [AXUIElement]) throws -> (locked: Bool, action: AXUIElement) {
+    /// The action adds the passcode when unlocked, or turns it off when locked. macOS 27 has no
+    /// turn-off control on this page, so a locked state can have no action.
+    private func passcodeState(in controls: [AXUIElement]) throws -> (locked: Bool, action: AXUIElement?) {
         let add = try lockControl(controls)
         let remove = try find(
             in: controls, ids: ["turn-off-screen-time-passcode"], keys: ["Turn Off Screen Time Passcode"])
@@ -1116,6 +1121,10 @@ private actor ScreenTimeAccessibilityWorker {
             else { throw AppleScreenTimeAutomationError.unsupportedScreen }
             return (names.contains(kAXValueAttribute) ? try boolValue(add) : false, add)
         case (nil, let remove?): return (true, remove)
+        case (nil, nil)
+        where try find(in: controls, ids: ["change-screen-time-passcode"], keys: ["Change Screen Time Passcode"])
+            != nil:
+            return (true, nil)
         default:
             throw AppleScreenTimeAutomationError.missingControl(
                 "Lock Screen Time Settings or Turn Off Screen Time Passcode")
