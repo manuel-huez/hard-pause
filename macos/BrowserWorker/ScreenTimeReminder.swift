@@ -25,6 +25,18 @@ final class ScreenTimeReminder {
     private var openingRestore = false
     private let notificationID = "screen-time-removed"
 
+    init() {
+        ScreenTimeAutomationActivity.shared.changed = { [weak self] running in
+            // Hide during automation; check again a minute after it ends, if still needed.
+            if running {
+                self?.wake?.cancel()
+                self?.panel?.orderOut(nil)
+            } else {
+                self?.snooze(for: 65)
+            }
+        }
+    }
+
     func update(needed: Bool) {
         guard needed else {
             guard panel != nil else { return }
@@ -66,16 +78,19 @@ final class ScreenTimeReminder {
     }
 
     private func show() {
+        // Never take focus from a running Screen Time step; try again after it settles.
+        guard !ScreenTimeAutomationActivity.shared.isBusy else { return snooze(for: 65) }
         wake?.cancel()
         panel?.center()
         panel?.orderFrontRegardless()
     }
 
-    private func snooze() {
+    private func snooze(for seconds: Int = 600) {
+        guard panel != nil else { return }
         panel?.orderOut(nil)
         wake?.cancel()
         wake = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             self?.show()
         }
     }

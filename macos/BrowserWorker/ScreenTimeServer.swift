@@ -1,5 +1,34 @@
 import Foundation
 
+/// Screen Time automation needs System Settings to keep focus. The reminder stays hidden while it runs.
+@MainActor
+final class ScreenTimeAutomationActivity {
+    static let shared = ScreenTimeAutomationActivity()
+    private(set) var isRunning = false
+    private(set) var endedAt: Date?
+    private var count = 0
+
+    /// The app runs one restore as several requests. Treat short gaps between them as running.
+    var isBusy: Bool { isRunning || endedAt.map { Date().timeIntervalSince($0) < 60 } == true }
+    var changed: (Bool) -> Void = { _ in }
+
+    func begin() {
+        count += 1
+        guard count == 1 else { return }
+        isRunning = true
+        changed(true)
+    }
+
+    func end() {
+        count = max(0, count - 1)
+        if count == 0 {
+            isRunning = false
+            endedAt = Date()
+            changed(false)
+        }
+    }
+}
+
 /// The shared listener also accepts peer workers. This endpoint accepts only the signed app.
 final class ScreenTimeServer: NSObject, NSXPCListenerDelegate, ScreenTimeXPC {
     let listener = NSXPCListener.anonymous()
@@ -20,6 +49,8 @@ final class ScreenTimeServer: NSObject, NSXPCListenerDelegate, ScreenTimeXPC {
 
     func perform(_ request: NSData, withReply reply: @escaping (NSData) -> Void) {
         Task { @MainActor in
+            ScreenTimeAutomationActivity.shared.begin()
+            defer { ScreenTimeAutomationActivity.shared.end() }
             let response: ScreenTimeReply
             do {
                 let operation = try JSONDecoder().decode(ScreenTimeRequest.self, from: request as Data)
