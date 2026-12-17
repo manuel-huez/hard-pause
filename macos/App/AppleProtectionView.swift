@@ -139,7 +139,7 @@ struct AppleProtectionCard: View {
     }
 
     private var needsAttention: Bool {
-        model.hasError || model.automationRequest != nil || model.snapshot?.phase == .pendingSetup
+        model.needsRestore || model.hasError || model.automationRequest != nil || model.snapshot?.phase == .pendingSetup
     }
 
     private var stateLabel: String {
@@ -164,6 +164,7 @@ struct AppleProtectionCard: View {
         case .pendingSetup:
             return "The private code is saved. Finish setup so Hard Pause can verify it."
         case .active:
+            if model.needsRestore { return "Screen Time protection was removed outside Hard Pause." }
             if model.snapshot?.fullUnlockDelay == 0 {
                 return canRemoveCode
                     ? "The code is ready for your next plan. No current plan needs it."
@@ -463,45 +464,37 @@ struct ScreenTimeAutomationScreen: ViewModifier {
             .accessibilityHidden(blocked)
             .overlay {
                 if blocked {
-                    VStack(spacing: 16) {
-                        if let activity = model.activity {
-                            ProgressView()
-                            Text(activity.label).font(PauseFont.display(24))
-                            Text("Leave the keyboard and mouse alone.").foregroundStyle(PauseTheme.muted)
-                        } else if let result = model.automationResult {
-                            switch result {
-                            case .success(let message):
-                                Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(
-                                    PauseTheme.coral)
-                                Text(message).font(PauseFont.display(22))
+                    if let activity = model.activity {
+                        ScreenTimeMessage(
+                            title: activity.label, detail: "Leave the keyboard and mouse alone until this finishes."
+                        ) {
+                            ProgressView().controlSize(.small).frame(height: 32)
+                        }
+                    } else if let result = model.automationResult {
+                        switch result {
+                        case .success(let message):
+                            ScreenTimeMessage(title: "All done", detail: message) {
                                 Button("Done") { model.dismissAutomationResult() }
                                     .buttonStyle(PauseButtonStyle(primary: true))
-                            case .failure(let message):
-                                Text("Screen Time needs attention").font(PauseFont.display(22))
-                                Text(message).foregroundStyle(PauseTheme.muted)
-                                HStack {
-                                    Button("Cancel") {
+                                    .keyboardShortcut(.defaultAction)
+                            }
+                        case .failure(let message):
+                            ScreenTimeMessage(title: "Screen Time needs attention", detail: message) {
+                                Button("Cancel") {
+                                    model.dismissAutomationResult()
+                                    onCancel?()
+                                }.buttonStyle(PauseButtonStyle())
+                                Button("Retry") {
+                                    if model.automationRequest == .setup, let retrySetup {
                                         model.dismissAutomationResult()
-                                        onCancel?()
-                                    }.buttonStyle(PauseButtonStyle())
-                                    Button("Retry") {
-                                        if model.automationRequest == .setup, let retrySetup {
-                                            model.dismissAutomationResult()
-                                            retrySetup()
-                                        } else {
-                                            Task { await model.retryAutomation() }
-                                        }
-                                    }.buttonStyle(PauseButtonStyle(primary: true))
-                                }
+                                        retrySetup()
+                                    } else {
+                                        Task { await model.retryAutomation() }
+                                    }
+                                }.buttonStyle(PauseButtonStyle(primary: true))
                             }
                         }
                     }
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .frame(maxWidth: 520)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(PauseTheme.background)
-                    .foregroundStyle(PauseTheme.ink)
                 }
             }
     }

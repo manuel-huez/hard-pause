@@ -6,12 +6,6 @@ import WebKit
     import OSLog
 #endif
 
-enum PauseSeedMood: String, Equatable {
-    case calm
-    case waiting
-    case resting
-}
-
 #if DEBUG
     private let mascotLogger = Logger(subsystem: "org.hardpause.app", category: "PauseSeed")
 #endif
@@ -49,39 +43,6 @@ struct PauseSeed: View {
         // native.html owns the single accessible button and its interaction.
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
-    }
-}
-
-private struct MascotFirstFrame: View {
-    let mood: PauseSeedMood
-    private static let image: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "first-frame", withExtension: "svg") else {
-            return nil
-        }
-        return NSImage(contentsOf: url)
-    }()
-    private static let awakeImage: NSImage? = {
-        guard
-            let url = Bundle.main.url(
-                forResource: "first-frame-awake", withExtension: "svg", subdirectory: "mascot")
-        else {
-            return nil
-        }
-        return NSImage(contentsOf: url)
-    }()
-    private var firstImage: NSImage? { mood == .resting ? Self.awakeImage ?? Self.image : Self.image }
-
-    var body: some View {
-        if let image = firstImage {
-            firstFrame(Image(nsImage: image))
-        }
-    }
-
-    private func firstFrame(_ image: Image) -> some View {
-        image
-            .resizable()
-            .scaledToFit()
-            .accessibilityHidden(true)
     }
 }
 

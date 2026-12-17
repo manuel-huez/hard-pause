@@ -9,6 +9,7 @@ enum ProtectedServiceContract {
         "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
     ]
     /// A Darwin notification with no data. It only tells the browser worker to check now.
+    static let screenTimeChangedNotification = "org.hardpause.service.screen-time-changed"
     static let rulesChangedNotification = "org.hardpause.service.rules-changed"
     static let standbyMachServiceName = "org.hardpause.service.standby"
     static let updateMachServiceName = "org.hardpause.service.updates"
@@ -27,6 +28,7 @@ enum ProtectedServiceContract {
 @objc protocol ProtectedServiceUpdateXPC {
     func installationStatus(withReply reply: @escaping (NSData) -> Void)
     func requestUpdate(_ request: NSData, withReply reply: @escaping (NSData) -> Void)
+    func currentAppleProtection(withReply reply: @escaping (NSData) -> Void)
     func inspectWebsiteSync(withReply reply: @escaping (NSData) -> Void)
     func claimWebsiteSync(_ request: NSData, withReply reply: @escaping (NSData) -> Void)
     func completeWebsiteSync(_ request: NSData, withReply reply: @escaping (NSData) -> Void)

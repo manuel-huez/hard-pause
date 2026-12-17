@@ -69,7 +69,7 @@ final class HostsEnforcerTests: XCTestCase {
         let started = expectation(description: "Initial repair")
         let replaced = expectation(description: "Replacement observed")
         let edited = expectation(description: "Edit on the replacement observed")
-        let watcher = HostsFileWatcher(path: hosts.path) {
+        let watcher = ManagedFileWatcher(path: hosts.path) {
             switch try? String(contentsOf: hosts, encoding: .utf8) {
             case "one\n": started.fulfill()
             case "two\n": replaced.fulfill()

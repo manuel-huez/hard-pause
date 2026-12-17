@@ -59,6 +59,22 @@ struct ScreenTimeUIStrings {
         return !text.isEmpty && keys.contains { values[$0]?.contains(text) == true }
     }
 
+    // SwiftUI joins the row label and its live values into one accessibility description.
+    func rowParts(_ text: String) -> [String] {
+        text.split(whereSeparator: { ",،、，".contains($0) }).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    func rowMatches(_ text: String, keys: [String]) -> Bool {
+        matches(text, keys: keys) || rowParts(text).first.map { matches($0, keys: keys) } == true
+    }
+
+    func rowValue<T: Hashable>(_ labels: [String], decode: (String) -> T?) -> T? {
+        let values = Set(labels.flatMap(rowParts).compactMap(decode))
+        return values.count == 1 ? values.first : nil
+    }
+
     func passcodeStage(
         labels: [String], expected: ScreenTimePasscodeStage? = nil
     ) -> ScreenTimePasscodeStage? {
@@ -104,9 +120,9 @@ struct ScreenTimeUIStrings {
         ],
     ]
     private static let filterKeys = [
-        ["UnrestrictedAccessSpecifierName", "Unrestricted"],
+        ["UnrestrictedAccessSpecifierName", "Unrestricted", "Full Web Access"],
         ["LimitAdultWebsitesSpecifierName", "Limit Adult Websites"],
-        ["AllowedWebsitesSpecifierName", "Approved Websites Only"],
+        ["AllowedWebsitesSpecifierName", "Approved Websites Only", "Only Approved Websites"],
     ]
     private static let controlKeys = [
         "Lock Screen Time Settings", "Use a passcode to secure Screen Time settings.",
@@ -116,9 +132,12 @@ struct ScreenTimeUIStrings {
         "Access to Web Content", "Customize…", "Change Passcode…", "Add", "Remove", "Add Website", "Cancel",
         "CancelButton", "URLHeaderAndLabel",
         "Restrict explicit content, purchases, downloads, and privacy settings.",
-        "Family Member",
+        "Family Member", "Passcode & Management", "Change Screen Time Passcode", "Turn Off Screen Time Passcode",
+        "Apps & Websites", "Restrictions", "Filtering", "Age Rating", "Blocked", "Add…", "Enter website URLs",
+        "Allow Website", "Block Website", "Allowed/Blocked Apps & Websites",
+        "Content & Privacy Restrictions", "All Restrictions", "Go Back", "Delete",
         "StoreRestrictionsTitle", "AppsSpecifierName", "DontAllowLabel",
-        "Share Across Devices", "ShareAcrossDevicesFeatureName", "RecoveryAppleIDAlertSkipButton",
+        "Share Across Devices", "ShareAcrossDevicesFeatureName", "RecoveryAppleIDAlertSkipButton", "Skip",
     ]
 
     private static func collect(_ translations: [String: Any], into result: inout [String: Set<String>]) {
@@ -156,12 +175,19 @@ final class AppleScreenTimeAutomation: AppleScreenTimeAutomating {
 
     func install(
         passcode: String, replacing existingPasscode: String?, enableAdultFilter: Bool,
-        appAgeRestriction: AppleAppAgeRestriction?
+        appAgeRestriction: AppleAppAgeRestriction?, repairing: Bool
     ) async throws {
-        try await openScreenTime()
-        try await worker.install(
-            passcode: passcode, replacing: existingPasscode, enableAdultFilter: enableAdultFilter,
-            appAgeRestriction: appAgeRestriction)
+        do {
+            try await openScreenTime()
+            guard
+                try await worker.prepareInstallation(
+                    passcode: passcode, replacing: existingPasscode, enableAdultFilter: enableAdultFilter,
+                    appAgeRestriction: appAgeRestriction, repairing: repairing)
+            else { return }
+        } catch let error as AppleScreenTimeAutomationError {
+            throw AppleScreenTimeAutomationError.installationNotStarted(error.localizedDescription)
+        }
+        try await worker.installCode(passcode)
     }
 
     func verify(
@@ -217,12 +243,13 @@ private actor ScreenTimeAccessibilityWorker {
         let deadline = ContinuousClock.now + .seconds(8)
         readDeadline = deadline
         defer { readDeadline = nil }
-        var returnedFromContentPrivacy = false
-        var timeoutError = AppleScreenTimeAutomationError.unsupportedScreen
+        var returnedFromSubpage = false
+        var timeoutError = AppleScreenTimeAutomationError.missingControl(
+            "Passcode & Management or Lock Screen Time Settings")
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             do {
-                _ = try passcodeSwitch(in: application)
+                _ = try homeControls()
                 return
             } catch AppleScreenTimeAutomationError.personalSettingsRequired {
                 throw AppleScreenTimeAutomationError.personalSettingsRequired
@@ -232,10 +259,10 @@ private actor ScreenTimeAccessibilityWorker {
             } catch {
                 // The pane URL can retain this subpage from a previous attempt.
                 do {
-                    if !returnedFromContentPrivacy, (try? contentPrivacySwitch()) != nil,
+                    if !returnedFromSubpage, try onSettingsSubpage(),
                         try credentialPrompt() == nil
                     {
-                        returnedFromContentPrivacy = true
+                        returnedFromSubpage = true
                         try await goBack()
                     }
                 } catch AppleScreenTimeAutomationError.settingsNotResponding {
@@ -259,13 +286,15 @@ private actor ScreenTimeAccessibilityWorker {
     }
 
     func inspectCode() async throws -> Bool {
-        let root = try await screenTimeRoot()
-        return try boolValue(passcodeSwitch(in: root))
+        let page = try await managementControls()
+        let locked = try passcodeState(in: page.controls).locked
+        if page.navigated { try await goBack() }
+        return locked
     }
 
     func enableSharing(passcode: String?) async throws {
-        let root = try await screenTimeRoot()
-        let toggle = try sharingSwitch(in: root)
+        let page = try await managementControls()
+        let toggle = try sharingSwitch(in: page.controls)
         if try !boolValue(toggle) {
             try press(toggle)
             try await settle()
@@ -276,27 +305,28 @@ private actor ScreenTimeAccessibilityWorker {
                 throw AppleScreenTimeAutomationError.sharingRequired
             }
         }
-        guard try boolValue(sharingSwitch(in: application)) else {
+        guard try boolValue(sharingSwitch(in: personalControls())) else {
             throw AppleScreenTimeAutomationError.sharingRequired
         }
+        if page.navigated { try await goBack() }
     }
 
     func inspect(checkAdultFilter: Bool, checkAdultApps: Bool, passcode: String?) async throws
         -> AppleScreenTimeInspection
     {
-        let root = try await screenTimeRoot()
-        let lock = try passcodeSwitch(in: root)
-        let hasPasscode = try boolValue(lock)
+        let page = try await managementControls()
+        let hasPasscode = try passcodeState(in: page.controls).locked
         if hasPasscode && passcode == nil { throw AppleScreenTimeAutomationError.existingPasscodeRequired }
-        let shared = try boolValue(sharingSwitch(in: root))
+        let shared = try boolValue(sharingSwitch(in: page.controls))
+        if page.navigated { try await goBack() }
         var adultFilterEnabled = false
         if checkAdultFilter {
-            guard try await openWebSettings(passcode: passcode) else {
+            guard try await openRestrictions(.web, passcode: passcode) else {
                 try await goBack()
                 throw AppleScreenTimeAutomationError.contentRestrictionsRequired
             }
-            let level = try await webFilterLevel()
-            try await closeWebSettings()
+            let level = try webFilterLevel()
+            try await closeRestrictionSettings(.web)
             guard level != 2 else { throw AppleScreenTimeAutomationError.unsupportedWebsitePolicy }
             adultFilterEnabled = level == 1
         }
@@ -304,48 +334,64 @@ private actor ScreenTimeAccessibilityWorker {
         if checkAdultApps {
             try await openAppSettings(passcode: passcode)
             rating = try appAgeRating()
-            try await closeAppSettings()
+            try await closeRestrictionSettings(.age)
         }
         return AppleScreenTimeInspection(
             hasPasscode: hasPasscode, adultFilterEnabled: adultFilterEnabled,
             appAgeRating: rating, shareAcrossDevicesEnabled: shared)
     }
 
-    func install(
-        passcode: String, replacing old: String?, enableAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?
-    ) async throws {
+    func prepareInstallation(
+        passcode: String, replacing old: String?, enableAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?,
+        repairing: Bool
+    ) async throws -> Bool {
         guard ScreenTimeCode.validCode(passcode) else {
             throw AppleScreenTimeAutomationError.unsupportedScreen
         }
         if let restriction = appAgeRestriction {
             try await openAppSettings(passcode: old)
             let current = try appAgeRating()
-            if let restored = restriction.restorationTarget(current: current) {
-                try await selectAppAge(restored, passcode: old)
+            let target =
+                repairing
+                ? (current.rawValue > restriction.applied.rawValue ? restriction.applied : nil)
+                : restriction.restorationTarget(current: current)
+            if let target {
+                try await selectRestriction(.age, value: target, passcode: old, decode: strings.appAgeRating)
             }
-            try await closeAppSettings()
+            try await closeRestrictionSettings(.age)
         }
         if enableAdultFilter {
-            guard try await openWebSettings(passcode: old) else {
+            guard try await openRestrictions(.web, passcode: old) else {
                 try await goBack()
                 throw AppleScreenTimeAutomationError.contentRestrictionsRequired
             }
-            let level = try await webFilterLevel()
+            let level = try webFilterLevel()
             guard level != 2 else { throw AppleScreenTimeAutomationError.unsupportedWebsitePolicy }
-            if level == 0 { try await selectWebFilter(1, passcode: old) }
-            try await closeWebSettings()
+            if level == 0 { try await selectRestriction(.web, value: 1, passcode: old, decode: strings.webFilterLevel) }
+            try await closeRestrictionSettings(.web)
         }
-        let lock = try passcodeSwitch(in: application)
-        if try boolValue(lock) {
+        let page = try await managementControls()
+        let lock = try passcodeState(in: page.controls)
+        if lock.locked {
             guard let old, ScreenTimeCode.validCode(old) else {
                 throw AppleScreenTimeAutomationError.existingPasscodeRequired
             }
-            try await openChangePasscode()
+            // Repair may only need to restore restrictions. Verify the existing code separately.
+            if repairing && old == passcode {
+                if page.navigated { try await goBack() }
+                return false
+            }
+            try await openChangePasscode(in: page.controls)
             try await enterCode(old, from: .authenticateChange, expecting: .prompt(.create))
         } else {
-            try press(lock)
+            try press(lock.action)
             try await settle()
         }
+        _ = try codePrompt(expecting: .create)
+        return true
+    }
+
+    func installCode(_ passcode: String) async throws {
         try await enterCode(passcode, from: .create, expecting: .prompt(.confirm))
         try await enterCode(passcode, from: .confirm, expecting: .closed)
         guard try credentialPrompt() == nil else { throw AppleScreenTimeAutomationError.verificationRequired }
@@ -360,7 +406,7 @@ private actor ScreenTimeAccessibilityWorker {
         }
         let inspection = try await inspect(
             checkAdultFilter: requiresAdultFilter, checkAdultApps: appAgeRestriction != nil, passcode: passcode)
-        guard inspection.hasPasscode else { throw AppleScreenTimeAutomationError.verificationRequired }
+        guard inspection.hasPasscode else { throw AppleScreenTimeAutomationError.protectionMissing }
         guard !requiresAdultFilter || inspection.adultFilterEnabled else {
             throw AppleScreenTimeAutomationError.webFilterNotVerified
         }
@@ -372,7 +418,8 @@ private actor ScreenTimeAccessibilityWorker {
         guard !requiresSharing || inspection.shareAcrossDevicesEnabled == true else {
             throw AppleScreenTimeAutomationError.sharingRequired
         }
-        try await openChangePasscode()
+        let page = try await managementControls()
+        try await openChangePasscode(in: page.controls)
         do {
             try await enterCode(passcode, from: .authenticateChange, expecting: .prompt(.create))
         } catch AppleScreenTimeAutomationError.verificationRequired {
@@ -386,9 +433,10 @@ private actor ScreenTimeAccessibilityWorker {
         try cancelCodePrompt()
         try await settle()
         guard try credentialPrompt() == nil else { throw AppleScreenTimeAutomationError.verificationRequired }
-        guard try boolValue(passcodeSwitch(in: application)) else {
+        guard try passcodeState(in: personalControls()).locked else {
             throw AppleScreenTimeAutomationError.verificationRequired
         }
+        if page.navigated { try await goBack() }
         return inspection
     }
 
@@ -396,21 +444,21 @@ private actor ScreenTimeAccessibilityWorker {
         do {
             try await openAppSettings(passcode: passcode)
             if let target = restriction.restorationTarget(current: try appAgeRating()) {
-                try await selectAppAge(target, passcode: passcode)
+                try await selectRestriction(.age, value: target, passcode: passcode, decode: strings.appAgeRating)
             }
             let verified = try appAgeRating()
             guard restriction.restorationTarget(current: verified) == nil else {
                 throw AppleScreenTimeAutomationError.appRestrictionNotVerified
             }
-            try await closeAppSettings()
+            try await closeRestrictionSettings(.age)
             return verified
         } catch {
             if (try? codePrompt(expecting: .authenticate)) != nil {
                 try? cancelCodePrompt()
                 try? await settle()
             }
-            if let sheet = try? credentialPrompt(), (try? appAgeControl(in: sheet)) != nil {
-                try? await closeAppSettings()
+            if let sheet = try? credentialPrompt(), (try? restrictionControl(.age, in: sheet)) != nil {
+                try? await closeRestrictionSettings(.age)
             }
             throw error
         }
@@ -422,36 +470,40 @@ private actor ScreenTimeAccessibilityWorker {
             _ = try await restoreAppAge(passcode: passcode, restriction: restriction)
         }
         if restoreUnrestricted {
-            let hasContentRestrictions = try await openWebSettings(passcode: passcode)
+            let hasContentRestrictions = try await openRestrictions(.web, passcode: passcode)
             if hasContentRestrictions {
-                let current = try await webFilterLevel()
+                let current = try webFilterLevel()
                 if current == 1 {
-                    try await selectWebFilter(0, passcode: passcode)
+                    try await selectRestriction(.web, value: 0, passcode: passcode, decode: strings.webFilterLevel)
                 } else if current != 0 {
                     // Never weaken a stricter allow-only policy added after setup.
                     throw AppleScreenTimeAutomationError.verificationRequired
                 }
-                try await closeWebSettings()
+                try await closeRestrictionSettings(.web)
             } else {
                 try await goBack()
             }
         }
-        let lock = try passcodeSwitch(in: application)
-        if try boolValue(lock) {
-            try press(lock)
+        let page = try await managementControls()
+        let lock = try passcodeState(in: page.controls)
+        if lock.locked {
+            try press(lock.action)
             try await settle()
             try await enterCode(passcode, from: .authenticate, expecting: .closed)
         }
-        guard try !boolValue(passcodeSwitch(in: application)) else {
+        guard try !passcodeState(in: personalControls()).locked else {
             throw AppleScreenTimeAutomationError.verificationRequired
         }
     }
 
     func inspectWebsites(passcode: String) async throws -> AppleScreenTimeWebsites {
         try await openWebsiteList(passcode: passcode)
-        let websites = try websiteLists().websites
+        let restricted = try await websiteList(.restricted).rows
+        let allowed = try await websiteList(.allowed).rows
+        let websites = AppleScreenTimeWebsites(
+            restricted: Set(restricted.compactMap(\.domain)), allowed: Set(allowed.compactMap(\.domain)),
+            restrictedEntries: restricted.map(\.raw), allowedEntries: allowed.map(\.raw))
         try await closeWebsiteList()
-        try await closeWebSettings()
         return websites
     }
 
@@ -464,18 +516,26 @@ private actor ScreenTimeAccessibilityWorker {
         for domain in addRestricted { try await addWebsite(domain, to: .restricted, passcode: passcode) }
         for raw in removeRestricted { try await removeWebsite(raw, from: .restricted, passcode: passcode) }
         for domain in addAllowed { try await addWebsite(domain, to: .allowed, passcode: passcode) }
-        let final = try websiteLists().websites
         try await closeWebsiteList()
-        try await closeWebSettings()
-        return final
+        // Read the saved lists again after leaving the editor, including the live filter level.
+        return try await inspectWebsites(passcode: passcode)
     }
 
     private func closeWebsiteList() async throws {
-        _ = try websiteLists()
-        guard let sheet = try credentialPrompt() else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
-        let done = try unique(sheet) { role($0) == kAXButtonRole && matches($0, keys: ["DoneButton", "Done"]) }
-        try press(done)
-        try await settle()
+        if let sheet = try credentialPrompt() {
+            _ = try websiteSection(.allowed, in: sheet)
+            try await dismissSheet(sheet)
+            try await closeRestrictionSettings(.web)
+        } else {
+            _ = try websitePicker()
+            try await goBack()
+            guard let apps = try appsRow(homeControls()) else {
+                throw AppleScreenTimeAutomationError.missingControl("Apps & Websites")
+            }
+            if let summary = strings.rowValue(try matchingLabels(apps), decode: strings.webFilterLevel), summary != 1 {
+                throw AppleScreenTimeAutomationError.webFilterNotVerified
+            }
+        }
     }
 
     private enum WebsiteKind { case allowed, restricted }
@@ -484,17 +544,16 @@ private actor ScreenTimeAccessibilityWorker {
         var phase = "checking the website list"
         var entry: WebsiteEntryForm?
         do {
-            let list = try websiteLists()
-            if (kind == .allowed ? list.websites.allowed : list.websites.restricted).contains(domain) { return }
+            let list = try await websiteList(kind)
+            if list.rows.contains(where: { $0.domain == domain }) { return }
             phase = "opening the URL form"
-            try press(kind == .allowed ? list.allowedAdd : list.restrictedAdd)
+            try press(list.add)
             try await settle()
             if (try? codePrompt(expecting: .authenticate)) != nil {
                 phase = "authorizing the website change"
                 try await authorizeWebsiteChange(passcode: passcode)
                 if (try? websiteEntryForm()) == nil {
-                    let current = try websiteLists()
-                    try press(kind == .allowed ? current.allowedAdd : current.restrictedAdd)
+                    try press(try await websiteList(kind).add)
                     try await settle()
                 }
             }
@@ -537,8 +596,7 @@ private actor ScreenTimeAccessibilityWorker {
             try press(form.done)
             try await settle()
             phase = "verifying the website list"
-            let updated = try websiteLists().websites
-            guard (kind == .allowed ? updated.allowed : updated.restricted).contains(domain) else {
+            guard try await websiteList(kind).rows.contains(where: { $0.domain == domain }) else {
                 throw AppleScreenTimeAutomationError.websiteSyncUnavailable
             }
         } catch {
@@ -553,8 +611,7 @@ private actor ScreenTimeAccessibilityWorker {
 
     private func removeWebsite(_ raw: String, from kind: WebsiteKind, passcode: String) async throws {
         for attempt in 0..<2 {
-            let list = try websiteLists()
-            let rows = kind == .allowed ? list.allowedRows : list.restrictedRows
+            let rows = try await websiteList(kind).rows
             let matches = rows.filter { $0.raw == raw }
             guard matches.count <= 1 else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
             guard let row = matches.first else { return }
@@ -573,9 +630,8 @@ private actor ScreenTimeAccessibilityWorker {
                 AXUIElementSetAttributeValue(
                     row.element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
             if !selected { try press(row.element) }
-            let current = try websiteLists()
-            let currentRows = kind == .allowed ? current.allowedRows : current.restrictedRows
-            let selectedRows = try currentRows.filter {
+            let current = try await websiteList(kind)
+            let selectedRows = try current.rows.filter {
                 guard let selected = try readAttribute($0.element, kAXSelectedAttribute) as? NSNumber else {
                     throw AppleScreenTimeAutomationError.websiteSyncUnavailable
                 }
@@ -584,7 +640,17 @@ private actor ScreenTimeAccessibilityWorker {
             guard selectedRows.count == 1, selectedRows[0].raw == raw else {
                 throw AppleScreenTimeAutomationError.websiteSyncUnavailable
             }
-            try press(kind == .allowed ? current.allowedRemove : current.restrictedRemove)
+            if let remove = current.remove {
+                try press(remove)
+            } else {
+                // A mixed list can also contain apps. Only invoke a delete action on this exact website.
+                let selected = selectedRows[0].element
+                var actions: CFArray?
+                guard AXUIElementCopyActionNames(selected, &actions) == .success,
+                    (actions as? [String])?.contains("AXDelete") == true,
+                    AXUIElementPerformAction(selected, "AXDelete" as CFString) == .success
+                else { throw AppleScreenTimeAutomationError.missingControl("Remove website") }
+            }
             try await settle()
             if (try? codePrompt(expecting: .authenticate)) != nil {
                 try await authorizeWebsiteChange(passcode: passcode)
@@ -592,8 +658,7 @@ private actor ScreenTimeAccessibilityWorker {
                 break
             }
         }
-        let remaining = try websiteLists().websites
-        guard !(kind == .allowed ? remaining.allowedEntries : remaining.restrictedEntries).contains(raw) else {
+        guard try await !websiteList(kind).rows.contains(where: { $0.raw == raw }) else {
             throw AppleScreenTimeAutomationError.websiteSyncUnavailable
         }
     }
@@ -604,14 +669,10 @@ private actor ScreenTimeAccessibilityWorker {
         let domain: String?
     }
 
-    private struct WebsiteLists {
-        let websites: AppleScreenTimeWebsites
-        let allowedRows: [WebsiteRow]
-        let restrictedRows: [WebsiteRow]
-        let allowedAdd: AXUIElement
-        let allowedRemove: AXUIElement
-        let restrictedAdd: AXUIElement
-        let restrictedRemove: AXUIElement
+    private struct WebsiteList {
+        let rows: [WebsiteRow]
+        let add: AXUIElement
+        let remove: AXUIElement?
     }
 
     private struct WebsiteEntryForm {
@@ -624,12 +685,16 @@ private actor ScreenTimeAccessibilityWorker {
         guard let sheet = try credentialPrompt() else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
         let controls = try nodes(sheet)
         let fields = controls.filter {
-            role($0) == kAXTextFieldRole
+            [kAXTextFieldRole, kAXTextAreaRole].contains(role($0))
                 && !["AXPasscodeBox", kAXSecureTextFieldSubrole].contains(text($0, kAXSubroleAttribute))
-                && (matches($0, keys: ["URLHeaderAndLabel"])
-                    || strings.matches(text($0, kAXPlaceholderValueAttribute), keys: ["URLHeaderAndLabel"]))
+                && (matches($0, keys: ["URLHeaderAndLabel", "Enter website URLs"])
+                    || strings.matches(
+                        text($0, kAXPlaceholderValueAttribute), keys: ["URLHeaderAndLabel", "Enter website URLs"]))
         }
-        let done = controls.filter { role($0) == kAXButtonRole && matches($0, keys: ["DoneButton", "Done"]) }
+        let done = controls.filter {
+            role($0) == kAXButtonRole
+                && matches($0, keys: ["DoneButton", "Done", "Add", "Allow Website", "Block Website"])
+        }
         let cancel = controls.filter { role($0) == kAXButtonRole && matches($0, keys: ["CancelButton", "Cancel"]) }
         guard fields.count == 1, done.count == 1, cancel.count == 1 else {
             throw AppleScreenTimeAutomationError.websiteSyncUnavailable
@@ -638,19 +703,26 @@ private actor ScreenTimeAccessibilityWorker {
     }
 
     private func openWebsiteList(passcode: String) async throws {
-        if (try? websiteLists()) != nil { return }
-        if (try? webFilter()) == nil {
-            guard try await openWebSettings(passcode: passcode) else {
-                throw AppleScreenTimeAutomationError.websiteSyncUnavailable
-            }
+        guard try await openRestrictions(.web, passcode: passcode) else {
+            try await goBack()
+            throw AppleScreenTimeAutomationError.contentRestrictionsRequired
         }
-        let customize = try unique(try application) {
-            role($0) == kAXButtonRole && matches($0, keys: ["Customize…"])
+        let level = try webFilterLevel()
+        guard level == 1 else {
+            try await closeRestrictionSettings(.web)
+            throw level == 2 ? AppleScreenTimeAutomationError.unsupportedWebsitePolicy : .webFilterNotVerified
         }
-        try press(customize)
-        try await settle()
-        try await authorizeWebsiteChange(passcode: passcode)
-        _ = try websiteLists()
+        guard let sheet = try credentialPrompt() else {
+            throw AppleScreenTimeAutomationError.missingControl("Filtering")
+        }
+        if role(try restrictionControl(.web, in: sheet)) == kAXButtonRole {
+            try await dismissSheet(sheet)
+            _ = try websitePicker()
+        } else {
+            try press(try control(in: nodes(sheet), keys: ["Customize…"]))
+            try await settle()
+            try await authorizeWebsiteChange(passcode: passcode)
+        }
     }
 
     private func authorizeWebsiteChange(passcode: String) async throws {
@@ -659,38 +731,49 @@ private actor ScreenTimeAccessibilityWorker {
         }
     }
 
-    private func websiteLists() throws -> WebsiteLists {
-        guard let sheet = try credentialPrompt() else {
-            throw AppleScreenTimeAutomationError.websiteSyncUnavailable
-        }
-        let headings = try nodes(sheet).filter { role($0) == "AXHeading" }
-        let allowedHeading = headings.filter { matches($0, keys: ["Allowed"]) }
-        let restrictedHeading = headings.filter { matches($0, keys: ["RestrictedTitle"]) }
-        guard allowedHeading.count == 1, restrictedHeading.count == 1 else {
-            throw AppleScreenTimeAutomationError.websiteSyncUnavailable
-        }
-        let allowedSection = try websiteSection(after: allowedHeading[0])
-        let restrictedSection = try websiteSection(after: restrictedHeading[0])
-        let restrictedRows = try websiteRows(in: restrictedSection)
-        let allowedRows = try websiteRows(in: allowedSection)
-        return WebsiteLists(
-            websites: AppleScreenTimeWebsites(
-                restricted: Set(restrictedRows.compactMap(\.domain)),
-                allowed: Set(allowedRows.compactMap(\.domain)),
-                restrictedEntries: restrictedRows.map(\.raw),
-                allowedEntries: allowedRows.map(\.raw)),
-            allowedRows: allowedRows,
-            restrictedRows: restrictedRows,
-            allowedAdd: try unique(allowedSection) { role($0) == kAXButtonRole && matches($0, keys: ["Add"]) },
-            allowedRemove: try unique(allowedSection) { role($0) == kAXButtonRole && matches($0, keys: ["Remove"]) },
-            restrictedAdd: try unique(restrictedSection) { role($0) == kAXButtonRole && matches($0, keys: ["Add"]) },
-            restrictedRemove: try unique(restrictedSection) {
-                role($0) == kAXButtonRole && matches($0, keys: ["Remove"])
-            }
-        )
+    private func websitePicker() throws -> AXUIElement {
+        try control(
+            in: personalControls(), roles: [kAXRadioGroupRole], ids: ["allow-block-picker"],
+            keys: ["Allowed/Blocked Apps & Websites"])
     }
 
-    private func websiteSection(after heading: AXUIElement) throws -> AXUIElement {
+    private func websiteList(_ kind: WebsiteKind) async throws -> WebsiteList {
+        if let sheet = try credentialPrompt() {
+            let section = try websiteSection(kind, in: sheet)
+            let controls = try nodes(section)
+            return WebsiteList(
+                rows: try websiteRows(in: section),
+                add: try control(in: controls, keys: ["Add"]), remove: try control(in: controls, keys: ["Remove"]))
+        }
+        func segment(_ picker: AXUIElement) throws -> AXUIElement {
+            try control(
+                in: nodes(picker), roles: [kAXRadioButtonRole],
+                ids: [kind == .allowed ? "allowed-segment" : "blocked-segment"],
+                keys: [kind == .allowed ? "Allowed" : "Blocked"])
+        }
+        let target = try segment(websitePicker())
+        if try !boolValue(target) {
+            try press(target)
+            try await settle()
+        }
+        let picker = try websitePicker()
+        guard try boolValue(segment(picker)), let section = parent(of: picker),
+            let children = try readAttribute(section, kAXChildrenAttribute) as? [AXUIElement]
+        else { throw AppleScreenTimeAutomationError.missingControl("Allowed or Blocked websites") }
+        let areas = children.filter { role($0) == kAXScrollAreaRole }
+        guard areas.count == 1, let scroll = areas.first else {
+            throw AppleScreenTimeAutomationError.missingControl("Website list")
+        }
+        return WebsiteList(
+            rows: try websiteRows(in: scroll),
+            add: try control(in: children, ids: ["add-website-button"], keys: ["Add…"]),
+            remove: try find(in: children, keys: ["Remove", "Delete"]))
+    }
+
+    private func websiteSection(_ kind: WebsiteKind, in sheet: AXUIElement) throws -> AXUIElement {
+        let heading = try control(
+            in: nodes(sheet), roles: ["AXHeading"],
+            keys: kind == .allowed ? ["Allowed"] : ["RestrictedTitle"])
         guard let parent = parent(of: heading),
             let siblings = attribute(parent, kAXChildrenAttribute) as? [AXUIElement],
             let index = siblings.firstIndex(where: { CFEqual($0, heading) }),
@@ -700,16 +783,32 @@ private actor ScreenTimeAccessibilityWorker {
     }
 
     private func websiteRows(in section: AXUIElement) throws -> [WebsiteRow] {
-        let list = try unique(section) { [kAXListRole, kAXOutlineRole].contains(role($0)) }
+        let mixed = role(section) == kAXScrollAreaRole
+        let controls = try mixed ? readAttribute(section, kAXChildrenAttribute) as? [AXUIElement] ?? [] : nodes(section)
+        let lists = controls.filter { [kAXListRole, kAXOutlineRole].contains(role($0)) }
+        guard lists.count == 1, let list = lists.first,
+            !mixed || text(list, kAXIdentifierAttribute) == "apps-and-websites-list"
+        else {
+            throw AppleScreenTimeAutomationError.missingControl("Website list")
+        }
         guard try readAttribute(list, kAXChildrenAttribute) is [AXUIElement] else {
             throw AppleScreenTimeAutomationError.websiteSyncUnavailable
         }
-        return try nodes(list).filter {
+        let candidates = try !mixed ? nodes(list) : (readAttribute(list, kAXRowsAttribute) as? [AXUIElement])
+        guard let candidates else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
+        return try candidates.filter {
             guard let role = try readAttribute($0, kAXRoleAttribute) as? String else {
                 throw AppleScreenTimeAutomationError.websiteSyncUnavailable
             }
             return role == kAXRowRole
-        }.map { row in
+        }.compactMap { row -> WebsiteRow? in
+            if mixed,
+                try nodes(row).contains(where: {
+                    text($0, kAXIdentifierAttribute).hasPrefix("app-list-row-")
+                })
+            {
+                return nil
+            }
             var value = try [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute]
                 .compactMap { try readAttribute(row, $0) as? String }.first { !$0.isEmpty }
             if value == nil {
@@ -738,12 +837,11 @@ private actor ScreenTimeAccessibilityWorker {
         }
     }
 
-    private func openChangePasscode() async throws {
-        let lock = try passcodeSwitch(in: application)
-        guard let group = parent(of: lock) else {
-            throw AppleScreenTimeAutomationError.unsupportedScreen
-        }
-        try press(try unique(group) { role($0) == kAXButtonRole && matches($0, keys: ["Change Passcode…"]) })
+    private func openChangePasscode(in controls: [AXUIElement]) async throws {
+        let change = try control(
+            in: controls, ids: ["change-screen-time-passcode"],
+            keys: ["Change Screen Time Passcode", "Change Passcode…"])
+        try press(change)
         try await settle()
         _ = try codePrompt()
     }
@@ -910,10 +1008,7 @@ private actor ScreenTimeAccessibilityWorker {
                 // An Apple Account recovery would let the account password reset the stored code.
                 guard skippedRecoveryPrompts < 2 else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
                 skippedRecoveryPrompts += 1
-                try press(
-                    try unique(prompt) {
-                        role($0) == kAXButtonRole && matches($0, keys: ["RecoveryAppleIDAlertSkipButton"])
-                    })
+                try press(try control(in: children, keys: ["Skip", "RecoveryAppleIDAlertSkipButton"]))
                 try await settle()
                 continue
             }
@@ -925,8 +1020,11 @@ private actor ScreenTimeAccessibilityWorker {
                 return
             }
             if transition == .authenticated, samePrompt == nil,
-                (try? webFilter(in: prompt)) != nil || (try? appAgeControl(in: prompt)) != nil
-                    || (try? websiteLists()) != nil || (try? websiteEntryForm()) != nil
+                (try? restrictionControl(.web, in: prompt)) != nil || (try? restrictionControl(.age, in: prompt)) != nil
+                    || children.contains(where: {
+                        ["AgeRatingPane", "webContent.filterPolicy.section"].contains(text($0, kAXIdentifierAttribute))
+                    })
+                    || (try? websiteSection(.allowed, in: prompt)) != nil || (try? websiteEntryForm()) != nil
             {
                 return
             }
@@ -985,182 +1083,6 @@ private actor ScreenTimeAccessibilityWorker {
         return codes[Int(digit - 48)]
     }
 
-    private func openWebSettings(passcode: String? = nil) async throws -> Bool {
-        guard try await openContentPrivacy(passcode: passcode) else { return false }
-        let content = try unique(try application) {
-            role($0) == kAXButtonRole
-                && matches(
-                    $0,
-                    keys: [
-                        "ContentRestrictionsTitle", "ContentRestrictionsTitle_GreyMatterAlternate",
-                        "AADC_ContentRestrictionsTitle",
-                    ])
-        }
-        try press(content)
-        try await settle()
-        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
-        return true
-    }
-
-    private func openContentPrivacy(passcode: String?) async throws -> Bool {
-        let root = try application
-        _ = try passcodeSwitch(in: root)
-        try press(try unique(root) { role($0) == kAXButtonRole && matches($0, keys: ["Content & Privacy"]) })
-        try await settle()
-        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
-        return try boolValue(contentPrivacySwitch())
-    }
-
-    private func contentPrivacySwitch() throws -> AXUIElement {
-        try unique(try application) {
-            role($0) == kAXCheckBoxRole
-                && matches(
-                    $0,
-                    keys: [
-                        "Restrict explicit content, purchases, downloads, and privacy settings.",
-                        "ContentPrivacyTitle", "Content & Privacy",
-                    ])
-        }
-    }
-
-    private func closeWebSettings() async throws {
-        _ = try webFilter()
-        try await closeRestrictionSettings()
-    }
-
-    private func closeRestrictionSettings() async throws {
-        guard let sheet = try credentialPrompt() else { throw AppleScreenTimeAutomationError.unsupportedScreen }
-        let done = try unique(sheet) { role($0) == kAXButtonRole && matches($0, keys: ["DoneButton", "Done"]) }
-        try press(done)
-        try await settle()
-        try await goBack()
-        _ = try await screenTimeRoot()
-    }
-
-    private func openAppSettings(passcode: String?) async throws {
-        guard try await openContentPrivacy(passcode: passcode) else {
-            try await goBack()
-            throw AppleScreenTimeAutomationError.contentRestrictionsRequired
-        }
-        try press(
-            try unique(try application) {
-                role($0) == kAXButtonRole && matches($0, keys: ["StoreRestrictionsTitle"])
-            })
-        try await settle()
-        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
-        _ = try appAgeRating()
-    }
-
-    private func closeAppSettings() async throws {
-        _ = try appAgeRating()
-        try await closeRestrictionSettings()
-    }
-
-    private func appAgeControl(in root: AXUIElement? = nil) throws -> AXUIElement {
-        try unique(try root ?? application) {
-            role($0) == kAXPopUpButtonRole && matches($0, keys: ["AppsSpecifierName"])
-        }
-    }
-
-    private func appAgeRating() throws -> AppleAppAgeRating {
-        guard let rating = strings.appAgeRating(text(try appAgeControl(), kAXValueAttribute)) else {
-            throw AppleScreenTimeAutomationError.unsupportedAppAgeRating
-        }
-        return rating
-    }
-
-    private func appAgeChoices() async throws -> [(AXUIElement, AppleAppAgeRating)] {
-        try press(try appAgeControl())
-        try await settle()
-        let choices = try nodes(application).filter { role($0) == kAXMenuItemRole }.compactMap { item in
-            strings.appAgeRating(text(item, kAXTitleAttribute)).map { (item, $0) }
-        }
-        guard choices.filter({ $0.1 == .sixteen }).count == 1,
-            Set(choices.map { $0.1.rawValue }).count == choices.count
-        else { throw AppleScreenTimeAutomationError.unsupportedAppAgeRating }
-        return choices
-    }
-
-    private func dismissMenu() async throws {
-        let menu = try unique(appAgeControl()) { role($0) == kAXMenuRole }
-        guard AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success else {
-            throw AppleScreenTimeAutomationError.unsupportedScreen
-        }
-        try await settle()
-    }
-
-    private func selectAppAge(_ rating: AppleAppAgeRating, passcode: String?) async throws {
-        let choices = try await appAgeChoices()
-        guard let choice = choices.first(where: { $0.1 == rating }) else {
-            throw AppleScreenTimeAutomationError.unsupportedAppAgeRating
-        }
-        try press(choice.0)
-        try await settle()
-        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
-        guard try appAgeRating() == rating else { throw AppleScreenTimeAutomationError.appRestrictionNotVerified }
-    }
-
-    private func sharingSwitch(in root: AXUIElement) throws -> AXUIElement {
-        try unique(root) {
-            role($0) == kAXCheckBoxRole
-                && (text($0, kAXIdentifierAttribute) == "Share across devices"
-                    || matches($0, keys: ["ShareAcrossDevicesFeatureName", "Share Across Devices"]))
-        }
-    }
-
-    private func goBack() async throws {
-        let toolbar = try unique(try application) { role($0) == kAXToolbarRole }
-        let back = try unique(toolbar) {
-            [kAXButtonRole, kAXMenuButtonRole].contains(role($0))
-                && text($0, kAXIdentifierAttribute) == "chevron.backward"
-        }
-        try press(back)
-        try await settle()
-    }
-
-    private func screenTimeRoot() async throws -> AXUIElement {
-        let root = try application
-        _ = try passcodeSwitch(in: root)
-        return root
-    }
-
-    private func webFilter(in root: AXUIElement? = nil) throws -> AXUIElement {
-        try unique(try root ?? application) {
-            role($0) == kAXPopUpButtonRole && matches($0, keys: ["Access to Web Content", "WebContentSpecifierName"])
-        }
-    }
-
-    private func webFilterChoices() async throws -> [(AXUIElement, String)] {
-        try press(try webFilter())
-        try await settle()
-        let choices = try nodes(application).filter { role($0) == kAXMenuItemRole }.compactMap { item in
-            let title = text(item, kAXTitleAttribute)
-            return strings.webFilterLevel(title).map { ($0, item, title) }
-        }
-        guard choices.count == 3, Set(choices.map { $0.0 }) == Set(0..<3) else {
-            throw AppleScreenTimeAutomationError.unsupportedScreen
-        }
-        return choices.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
-    }
-
-    private func webFilterLevel() async throws -> Int {
-        guard let level = strings.webFilterLevel(text(try webFilter(), kAXValueAttribute)) else {
-            throw AppleScreenTimeAutomationError.unsupportedScreen
-        }
-        return level
-    }
-
-    private func selectWebFilter(_ level: Int, passcode: String?) async throws {
-        let choices = try await webFilterChoices()
-        guard choices.indices.contains(level) else { throw AppleScreenTimeAutomationError.unsupportedScreen }
-        try press(choices[level].0)
-        try await settle()
-        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
-        guard text(try webFilter(), kAXValueAttribute) == choices[level].1 else {
-            throw AppleScreenTimeAutomationError.webFilterNotVerified
-        }
-    }
-
     private func settingsControls(in root: AXUIElement) throws -> [AXUIElement] {
         let windows = try readAttribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [root]
         // Settings can retain invalid elements in its virtualized sidebar.
@@ -1169,21 +1091,262 @@ private actor ScreenTimeAccessibilityWorker {
         }
     }
 
-    private func passcodeSwitch(in root: AXUIElement) throws -> AXUIElement {
-        let controls = try settingsControls(in: root)
+    private func personalControls() throws -> [AXUIElement] {
+        let controls = try settingsControls(in: application)
         guard
             try !controls.contains(where: { node in
                 try matchingLabels(node).contains { strings.matches($0, keys: ["Family Member"]) }
             })
+        else { throw AppleScreenTimeAutomationError.personalSettingsRequired }
+        return controls
+    }
+
+    private func find(
+        in controls: [AXUIElement], roles: [String] = [kAXButtonRole],
+        ids: [String] = [], keys: [String]
+    ) throws -> AXUIElement? {
+        let candidates = controls.filter { roles.contains(role($0)) }
+        var hits = candidates.filter { ids.contains(text($0, kAXIdentifierAttribute)) }
+        if hits.isEmpty {
+            hits = try candidates.filter { node in
+                try matchingLabels(node).contains { strings.rowMatches($0, keys: keys) }
+            }
+        }
+        // Some SwiftUI switches only have a sibling static label.
+        if hits.isEmpty, roles == [kAXCheckBoxRole] {
+            hits = candidates.filter { node in
+                guard let group = parent(of: node),
+                    let siblings = attribute(group, kAXChildrenAttribute) as? [AXUIElement],
+                    siblings.filter({ role($0) == kAXCheckBoxRole }).count == 1
+                else { return false }
+                return siblings.contains { role($0) == kAXStaticTextRole && matches($0, keys: keys) }
+            }
+        }
+        guard hits.count <= 1 else { throw AppleScreenTimeAutomationError.missingControl(keys[0]) }
+        return hits.first
+    }
+
+    private func control(
+        in controls: [AXUIElement], roles: [String] = [kAXButtonRole],
+        ids: [String] = [], keys: [String]
+    ) throws -> AXUIElement {
+        guard let node = try find(in: controls, roles: roles, ids: ids, keys: keys) else {
+            throw AppleScreenTimeAutomationError.missingControl(keys[0])
+        }
+        return node
+    }
+
+    private func managementRow(_ controls: [AXUIElement]) throws -> AXUIElement? {
+        try find(in: controls, ids: ["ManageScreenTimeRow"], keys: ["Passcode & Management"])
+    }
+
+    private func appsRow(_ controls: [AXUIElement]) throws -> AXUIElement? {
+        try find(in: controls, ids: ["ScreenTime.AppsAndWebsitesRow"], keys: ["Apps & Websites"])
+    }
+
+    private func lockSwitch(_ controls: [AXUIElement]) throws -> AXUIElement? {
+        try find(
+            in: controls, roles: [kAXCheckBoxRole],
+            keys: ["Lock Screen Time Settings", "Use a passcode to secure Screen Time settings."])
+    }
+
+    private func homeControls() throws -> [AXUIElement] {
+        let controls = try personalControls()
+        guard try managementRow(controls) != nil || appsRow(controls) != nil || lockSwitch(controls) != nil else {
+            throw AppleScreenTimeAutomationError.missingControl("Passcode & Management or Lock Screen Time Settings")
+        }
+        return controls
+    }
+
+    private func onSettingsSubpage() throws -> Bool {
+        let controls = try personalControls()
+        return try find(in: controls, ids: ["app-restrictions-row"], keys: ["Restrictions"]) != nil
+            || find(
+                in: controls, roles: [kAXCheckBoxRole],
+                ids: ["share-across-devices-toggle", "all-restrictions-toggle"],
+                keys: ["Content & Privacy", "ContentPrivacyTitle"]) != nil
+    }
+
+    private func managementControls() async throws -> (controls: [AXUIElement], navigated: Bool) {
+        let home = try homeControls()
+        guard let row = try managementRow(home) else { return (home, false) }
+        try press(row)
+        try await settle()
+        return (try personalControls(), true)
+    }
+
+    private func passcodeState(in controls: [AXUIElement]) throws -> (locked: Bool, action: AXUIElement) {
+        if let toggle = try lockSwitch(controls) { return (try boolValue(toggle), toggle) }
+        let add = try find(in: controls, ids: ["add-screen-time-passcode"], keys: ["Lock Screen Time Settings"])
+        let remove = try find(
+            in: controls, ids: ["turn-off-screen-time-passcode"], keys: ["Turn Off Screen Time Passcode"])
+        switch (add, remove) {
+        case (let add?, nil): return (false, add)
+        case (nil, let remove?): return (true, remove)
+        default:
+            throw AppleScreenTimeAutomationError.missingControl(
+                "Lock Screen Time Settings or Turn Off Screen Time Passcode")
+        }
+    }
+
+    private func sharingSwitch(in controls: [AXUIElement]) throws -> AXUIElement {
+        try control(
+            in: controls, roles: [kAXCheckBoxRole],
+            ids: ["share-across-devices-toggle", "Share across devices"],
+            keys: ["Share Across Devices", "ShareAcrossDevicesFeatureName"])
+    }
+
+    private func goBack() async throws {
+        guard let window = element(try application, kAXMainWindowAttribute),
+            let children = try readAttribute(window, kAXChildrenAttribute) as? [AXUIElement],
+            let toolbar = children.first(where: { role($0) == kAXToolbarRole })
+        else { throw AppleScreenTimeAutomationError.missingControl("Go Back") }
+        try press(
+            try control(
+                in: nodes(toolbar), roles: [kAXButtonRole, kAXMenuButtonRole],
+                ids: ["chevron.backward"], keys: ["Go Back"]))
+        try await settle()
+    }
+
+    private enum Restriction { case web, age }
+
+    private func openRestrictions(_ kind: Restriction, passcode: String?) async throws -> Bool {
+        let home = try homeControls()
+        let apps = try appsRow(home)
+        let row = try apps ?? control(in: home, keys: ["Content & Privacy", "Content & Privacy Restrictions"])
+        try press(row)
+        try await settle()
+        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
+        let page = try personalControls()
+        let restrictions: AXUIElement
+        if let combined = try find(in: page, ids: ["app-restrictions-row"], keys: ["Restrictions"]) {
+            restrictions = combined
+        } else {
+            let toggle = try control(
+                in: page, roles: [kAXCheckBoxRole], ids: ["all-restrictions-toggle"],
+                keys: [
+                    "Content & Privacy", "ContentPrivacyTitle",
+                    "Restrict explicit content, purchases, downloads, and privacy settings.",
+                ])
+            guard try boolValue(toggle) else { return false }
+            restrictions = try control(
+                in: page,
+                keys: kind == .web
+                    ? [
+                        "ContentRestrictionsTitle", "ContentRestrictionsTitle_GreyMatterAlternate",
+                        "AADC_ContentRestrictionsTitle",
+                    ]
+                    : ["StoreRestrictionsTitle"])
+        }
+        try press(restrictions)
+        try await settle()
+        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
+        _ = try restrictionControl(kind)
+        return true
+    }
+
+    private func openAppSettings(passcode: String?) async throws {
+        guard try await openRestrictions(.age, passcode: passcode) else {
+            try await goBack()
+            throw AppleScreenTimeAutomationError.contentRestrictionsRequired
+        }
+    }
+
+    private func dismissSheet(_ sheet: AXUIElement) async throws {
+        try press(try control(in: nodes(sheet), keys: ["Done", "DoneButton"]))
+        try await settle()
+    }
+
+    private func closeRestrictionSettings(_ kind: Restriction) async throws {
+        guard let sheet = try credentialPrompt() else {
+            throw AppleScreenTimeAutomationError.missingControl("Restrictions")
+        }
+        let row = try restrictionControl(kind, in: sheet)
+        let level = kind == .web && role(row) == kAXButtonRole ? try webFilterLevel() : nil
+        try await dismissSheet(sheet)
+        try await goBack()
+        let home = try homeControls()
+        if let level, let apps = try appsRow(home),
+            let summary = strings.rowValue(try matchingLabels(apps), decode: strings.webFilterLevel),
+            summary != level
+        {
+            throw AppleScreenTimeAutomationError.webFilterNotVerified
+        }
+    }
+
+    private func restrictionControl(_ kind: Restriction, in root: AXUIElement? = nil) throws -> AXUIElement {
+        guard let sheet = try root ?? credentialPrompt() else {
+            throw AppleScreenTimeAutomationError.missingControl("Restrictions")
+        }
+        return try control(
+            in: nodes(sheet), roles: [kAXPopUpButtonRole, kAXButtonRole],
+            ids: [kind == .web ? "web-filtering" : "app-permissions-age-rating-toggle"],
+            keys: kind == .web
+                ? ["Filtering", "Access to Web Content", "WebContentSpecifierName"]
+                : ["Age Rating", "AppsSpecifierName"])
+    }
+
+    private func restrictionValue<T: Hashable>(_ kind: Restriction, decode: (String) -> T?) throws -> T? {
+        let node = try restrictionControl(kind)
+        if role(node) == kAXPopUpButtonRole { return decode(text(node, kAXValueAttribute)) }
+        return strings.rowValue(try matchingLabels(node), decode: decode)
+    }
+
+    private func appAgeRating() throws -> AppleAppAgeRating {
+        guard let rating = try restrictionValue(.age, decode: strings.appAgeRating) else {
+            throw AppleScreenTimeAutomationError.unsupportedAppAgeRating
+        }
+        return rating
+    }
+
+    private func webFilterLevel() throws -> Int {
+        guard let level = try restrictionValue(.web, decode: strings.webFilterLevel) else {
+            throw AppleScreenTimeAutomationError.missingControl("Filtering policy")
+        }
+        return level
+    }
+
+    private func selectRestriction<T: Hashable>(
+        _ kind: Restriction, value: T, passcode: String?,
+        decode: (String) -> T?
+    ) async throws {
+        let row = try restrictionControl(kind)
+        let popup = role(row) == kAXPopUpButtonRole
+        try press(row)
+        try await settle()
+        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
+        guard let sheet = try credentialPrompt() else {
+            throw AppleScreenTimeAutomationError.missingControl("Restrictions")
+        }
+        let controls = try popup ? settingsControls(in: application) : nodes(sheet)
+        if !popup {
+            let marker = kind == .web ? "webContent.filterPolicy.section" : "AgeRatingPane"
+            guard
+                controls.contains(where: { text($0, kAXIdentifierAttribute) == marker })
+                    || !controls.contains(where: { CFEqual($0, row) })
+            else { throw AppleScreenTimeAutomationError.missingControl("Restriction choices") }
+        }
+        let choices = try controls.filter {
+            role($0) == (popup ? kAXMenuItemRole : kAXButtonRole)
+        }.compactMap { node in
+            strings.rowValue(try matchingLabels(node), decode: decode).map { (node, $0) }
+        }
+        let values = Set(choices.map { $0.1 })
+        guard values.count == choices.count, kind != .web || choices.count == 3,
+            let choice = choices.first(where: { $0.1 == value })
         else {
-            throw AppleScreenTimeAutomationError.personalSettingsRequired
+            throw AppleScreenTimeAutomationError.missingControl(
+                kind == .web ? "Website filtering choices" : "App age ratings")
         }
-        let switches = controls.filter {
-            role($0) == kAXCheckBoxRole
-                && matches($0, keys: ["Lock Screen Time Settings", "Use a passcode to secure Screen Time settings."])
+        try press(choice.0)
+        try await settle()
+        if let passcode { try await authorizeWebsiteChange(passcode: passcode) }
+        if !popup, let current = try credentialPrompt(), CFEqual(current, sheet) {
+            try await dismissSheet(current)
         }
-        guard switches.count == 1 else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
-        return switches[0]
+        guard try restrictionValue(kind, decode: decode) == value else {
+            throw kind == .web ? AppleScreenTimeAutomationError.webFilterNotVerified : .appRestrictionNotVerified
+        }
     }
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(350)) }
@@ -1194,17 +1357,16 @@ private actor ScreenTimeAccessibilityWorker {
         }
     }
 
-    private func unique(_ root: AXUIElement, matching predicate: (AXUIElement) -> Bool) throws -> AXUIElement {
-        let matches = try nodes(root).filter(predicate)
-        guard matches.count == 1 else { throw AppleScreenTimeAutomationError.unsupportedScreen }
-        return matches[0]
-    }
-
     private func nodes(_ root: AXUIElement, excluding identifier: String? = nil) throws -> [AXUIElement] {
         var result: [AXUIElement] = []
         var pending = [(root, 0)]
         while let (node, depth) = pending.popLast() {
-            if let identifier, try readAttribute(node, kAXIdentifierAttribute) as? String == identifier { continue }
+            if let identifier {
+                // Window chrome and scrollbars can retain invalid AX children after navigation.
+                if role(node) == kAXScrollBarRole || role(node) == kAXToolbarRole { continue }
+                if depth == 1, role(root) == kAXWindowRole, role(node) == kAXButtonRole { continue }
+                if [identifier, "apps-and-websites-list"].contains(text(node, kAXIdentifierAttribute)) { continue }
+            }
             guard result.count < 1_500 else { throw AppleScreenTimeAutomationError.unsupportedScreen }
             result.append(node)
             if let value = try readAttribute(node, kAXChildrenAttribute) {

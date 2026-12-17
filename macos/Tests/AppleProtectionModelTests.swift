@@ -207,10 +207,12 @@ final class AppleProtectionModelTests: XCTestCase {
         let lockURL = directory.appendingPathComponent("native.lock")
         let events = AppleProtectionEventLog()
         let service = FakeAppleProtectionService(events: events, snapshot: makeSnapshot(phase: .active))
+        service.currentOperation = makeOperation(id: UUID(), snapshot: service.snapshot)
         service.websiteOperation = AppleWebsiteSyncOperation(
             passcode: "1234", activeDomains: [], activeAllowedDomains: [],
             mirroredDomains: [], mirroredAllowedDomains: [])
         let automation = FakeAppleScreenTimeAutomation(events: events)
+        automation.inspection = AppleScreenTimeInspection(hasPasscode: true, adultFilterEnabled: true)
         automation.websites = AppleScreenTimeWebsites(
             restricted: [], allowed: [], restrictedEntries: [], allowedEntries: [])
         let entered = expectation(description: "Native list inspection started")
@@ -230,7 +232,7 @@ final class AppleProtectionModelTests: XCTestCase {
         await model.inspectSettings()
         await second.inspectSettings()
         XCTAssertEqual(model.activity, .syncingWebsites)
-        XCTAssertFalse(events.values.contains("inspect code"))
+        XCTAssertEqual(events.values.filter { $0 == "inspect code" }.count, 1)
         XCTAssertTrue(second.hasError)
 
         resume?.resume()
@@ -557,10 +559,104 @@ final class AppleProtectionModelTests: XCTestCase {
         XCTAssertFalse(model.hasError)
     }
 
+    func testActiveProtectionBacksUpAndRepairsTheExistingCodeAfterRemoval() async throws {
+        let events = AppleProtectionEventLog()
+        let status = makeSnapshot(phase: .waitingForFullUnlock, remainingDelay: 100, enablesAdultFilter: true)
+        let service = FakeAppleProtectionService(events: events, snapshot: status)
+        service.currentOperation = AppleLockdownCredentialOperation(
+            operationID: UUID(), passcode: "9712", snapshot: status)
+        let automation = FakeAppleScreenTimeAutomation(events: events)
+        service.websiteOperation = AppleWebsiteSyncOperation(
+            passcode: "9712", activeDomains: [], activeAllowedDomains: [],
+            mirroredDomains: [], mirroredAllowedDomains: [])
+        automation.websites = AppleScreenTimeWebsites(
+            restricted: [], allowed: [], restrictedEntries: [], allowedEntries: [])
+        let store = FakeScreenTimeCodeBackupStore()
+        let model = AppleProtectionModel(service: service, automation: automation, backupStore: store)
+        await model.refresh()
+        XCTAssertEqual(store.backup?.passcode, "9712")
+        XCTAssertFalse(events.values.contains("inspect code"))
+        await model.inspectSettings()
+        XCTAssertTrue(model.needsRestore)
+        model.dismissAutomationResult()
+        model.requestAutomation(.repairProtection)
+        automation.onInstall = { [weak automation] code in
+            automation?.inspection = AppleScreenTimeInspection(hasPasscode: true, adultFilterEnabled: true)
+            XCTAssertEqual(code, "9712")
+            XCTAssertEqual(store.backup?.passcode, code)
+        }
+        await model.confirmAutomation()
+        XCTAssertEqual(automation.installReplacementWasProvided, [false])
+        XCTAssertTrue(events.values.contains("verify"))
+        XCTAssertTrue(events.values.contains("complete website sync"))
+        XCTAssertFalse(model.needsRestore)
+        XCTAssertEqual(model.snapshot, status)
+        XCTAssertFalse(events.values.contains("begin setup"))
+    }
+
+    func testDistinctBackupAccountsAndLegacyItemNeverCompeteForTheSameCode() throws {
+        let legacy = ScreenTimeCodeBackup(
+            backupID: UUID(), passcode: "1234", restoreDelay: 64,
+            enablesAdultFilter: true, filterWasAlreadyEnabled: false, released: false)
+        let second = ScreenTimeCodeBackup(
+            backupID: UUID(), passcode: "5678", restoreDelay: 0,
+            enablesAdultFilter: false, filterWasAlreadyEnabled: false, released: false)
+        typealias Store = KeychainScreenTimeCodeBackupStore
+        var items = ["backup": try JSONEncoder().encode(legacy)]
+        func read() throws -> [ScreenTimeCodeBackup] { try Store.backups(accounts: Array(items.keys)) { items[$0] } }
+        XCTAssertEqual(try read(), [legacy])
+        items[Store.account(for: second.backupID)] = try JSONEncoder().encode(second)
+        let fake = FakeScreenTimeCodeBackupStore()
+        fake.others = try read()
+        XCTAssertThrowsError(try fake.restorableBackup())
+        var released = legacy
+        released.released = true
+        items[Store.account(for: legacy.backupID)] = try JSONEncoder().encode(released)
+        fake.others = try read()
+        XCTAssertEqual(try fake.restorableBackup(), second)
+        XCTAssertEqual(items.count, 3)
+        XCTAssertEqual(try JSONDecoder().decode(ScreenTimeCodeBackup.self, from: XCTUnwrap(items["backup"])), legacy)
+    }
+
+    func testBackupMustBeReadableBeforeInstallingTheCode() async {
+        let events = AppleProtectionEventLog()
+        let id = UUID()
+        let pending = makeSnapshot(phase: .pendingSetup, operationID: id)
+        let service = FakeAppleProtectionService(
+            events: events, snapshot: makeSnapshot(phase: .inactive),
+            setupOperation: makeOperation(id: id, snapshot: pending),
+            completedSetupSnapshot: makeSnapshot(phase: .active))
+        let backups = FakeScreenTimeCodeBackupStore()
+        let automation = FakeAppleScreenTimeAutomation(events: events)
+        let model = AppleProtectionModel(service: service, automation: automation, backupStore: backups)
+        backups.failSave = true
+        await model.setUp(enablesAdultFilter: false, existingPasscode: nil)
+        XCTAssertFalse(events.values.contains("install"))
+        XCTAssertEqual(model.automationResult, .failure(ScreenTimeCodeBackupError.setupFailed.localizedDescription))
+
+        backups.failSave = false
+        automation.verifyErrors = [AppleScreenTimeAutomationError.verificationRequired]
+        automation.onInstall = { _ in
+            XCTAssertEqual(backups.backup?.backupID, id)
+            XCTAssertEqual(backups.backup?.released, false)
+            XCTAssertEqual(backups.backup?.passcode, "1234")
+        }
+        automation.installError = AppleScreenTimeAutomationError.installationNotStarted("Missing control")
+        await model.continueSetup()
+        XCTAssertTrue(events.values.contains("install"))
+        XCTAssertEqual(backups.backup?.released, true)
+        automation.verifyErrors = [AppleScreenTimeAutomationError.verificationRequired]
+        automation.installError = AppleScreenTimeAutomationError.verificationRequired
+        await model.continueSetup()
+        XCTAssertEqual(backups.backup?.backupID, id)
+        XCTAssertEqual(backups.backup?.released, false)
+    }
+
     func testSetupBacksUpCodeAndReleaseMarksItReleasedWithoutDeletingIt() async {
         let events = AppleProtectionEventLog()
         let operationID = UUID()
-        let pending = makeSnapshot(phase: .pendingSetup, operationID: operationID, shareAcrossDevicesVerified: true)
+        let pending = makeSnapshot(
+            phase: .pendingSetup, enablesAdultFilter: true, operationID: operationID, shareAcrossDevicesVerified: true)
         let service = FakeAppleProtectionService(
             events: events, snapshot: makeSnapshot(phase: .inactive),
             setupOperation: makeOperation(id: operationID, snapshot: pending),
@@ -665,8 +761,14 @@ final class AppleProtectionModelTests: XCTestCase {
 private final class FakeScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring, @unchecked Sendable {
     var backup: ScreenTimeCodeBackup?
 
-    func read() throws -> ScreenTimeCodeBackup? { backup }
-    func save(_ backup: ScreenTimeCodeBackup) throws { self.backup = backup }
+    var others: [ScreenTimeCodeBackup] = []
+    func read() throws -> [ScreenTimeCodeBackup] { [backup].compactMap { $0 } + others }
+    var failSave = false
+    func save(_ backup: ScreenTimeCodeBackup) throws {
+        if failSave { throw ScreenTimeCodeBackupError.invalid }
+        if let prior = self.backup, prior.backupID != backup.backupID { others.append(prior) }
+        self.backup = backup
+    }
     private(set) var ownedBackupID: UUID?
     func setOwnedBackupID(_ id: UUID) { ownedBackupID = id }
 }
@@ -688,6 +790,7 @@ private final class FakeAppleScreenTimeAutomation: AppleScreenTimeAutomating {
     )
     var sharingError: Error?
     var installError: Error?
+    var onInstall: ((String) -> Void)?
     var verifyErrors: [Error] = []
     var releaseError: Error?
     var restoreAgeError: Error?
@@ -724,8 +827,9 @@ private final class FakeAppleScreenTimeAutomation: AppleScreenTimeAutomating {
     func install(
         passcode: String,
         replacing existingPasscode: String?,
-        enableAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?
+        enableAdultFilter: Bool, appAgeRestriction: AppleAppAgeRestriction?, repairing: Bool
     ) async throws {
+        onInstall?(passcode)
         events.append("install")
         installReplacementWasProvided.append(existingPasscode != nil)
         installedAppRestrictions.append(appAgeRestriction)
@@ -786,6 +890,10 @@ private final class FakeAppleScreenTimeAutomation: AppleScreenTimeAutomating {
 private final class FakeAppleProtectionService: ProtectedServiceServing {
     let events: AppleProtectionEventLog
     var snapshot: AppleLockdownSnapshot
+    var currentOperation: AppleLockdownCredentialOperation?
+    func currentAppleProtection() async throws -> AppleLockdownCredentialOperation {
+        try required(currentOperation)
+    }
     var setupOperation: AppleLockdownCredentialOperation?
     var releaseOperation: AppleLockdownCredentialOperation?
     var completedSetupSnapshot: AppleLockdownSnapshot?

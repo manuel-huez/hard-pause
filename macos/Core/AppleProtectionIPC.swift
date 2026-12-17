@@ -124,6 +124,12 @@ struct AppleLockdownSnapshot: Codable, Equatable, Sendable {
     var appAgeRestriction: AppleAppAgeRestriction? = nil
     var keepsCodeForLegacyPlans: Bool? = nil
 
+    var screenTimeDrift: Bool? = nil
+
+    var expectsScreenTime: Bool {
+        [.active, .waitingForFullUnlock, .readyForRelease].contains(phase)
+    }
+
     var retainsCodeForLegacyPlans: Bool {
         appAgeRestriction != nil || keepsCodeForLegacyPlans == true
     }

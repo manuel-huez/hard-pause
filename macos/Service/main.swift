@@ -221,7 +221,8 @@ do {
         let appleLockdown = try AppleLockdownEngine(
             stateStore: appleStore,
             credentialVault: SystemFileKeychainAppleLockdownVault(),
-            preloadedState: appleState
+            preloadedState: appleState,
+            driftChanged: { notify_post(ProtectedServiceContract.screenTimeChangedNotification) }
         )
         let delegate = ProtectedServiceListenerDelegate(
             engine: engine,
@@ -253,12 +254,21 @@ do {
         )
         updateListener.delegate = updateDelegate
         engine.start()
-        let hostsWatcher = HostsFileWatcher(path: "/etc/hosts") { engine.repairHosts() }
+        let hostsWatcher = ManagedFileWatcher(path: "/etc/hosts") { engine.repairHosts() }
         hostsWatcher.start()
+        let filterWatcher = getpwuid(authorizer.enrolledUID).map { record in
+            let name = String(cString: record.pointee.pw_name)
+            let url = URL(fileURLWithPath: "/Library/Managed Preferences")
+                .appendingPathComponent(name).appendingPathComponent("com.apple.familycontrols.contentfilter.plist")
+            return ManagedFileWatcher(path: url.path) {
+                appleLockdown.refreshWebFilter { try Data(contentsOf: url) }
+            }
+        }
+        filterWatcher?.start()
         appleLockdown.start()
         listener.activate()
         updateListener.activate()
-        withExtendedLifetime((writerFence, hostsWatcher)) { dispatchMain() }
+        withExtendedLifetime((writerFence, hostsWatcher, filterWatcher)) { dispatchMain() }
     }
 } catch {
     writeStandardError(error.localizedDescription)

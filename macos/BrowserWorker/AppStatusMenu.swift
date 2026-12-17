@@ -7,7 +7,7 @@ final class AppStatusMenu: NSObject {
     private let protectionItem = NSMenuItem(title: "Checking protection…", action: nil, keyEquivalent: "")
     private let plansItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
-    func update(snapshot: ProtectedServiceSnapshot?, ownsMenu: Bool) {
+    func update(snapshot: ProtectedServiceSnapshot?, ownsMenu: Bool, drift: Bool) {
         guard ownsMenu else {
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
@@ -32,7 +32,12 @@ final class AppStatusMenu: NSObject {
             self.item = item
         }
         let activeCount = snapshot?.blocks.filter { $0.phase != .inactive }.count ?? 0
-        let image = NSImage(named: activeCount == 0 ? "MenuBarInactive" : "MenuBarActive")
+        let image =
+            drift
+            ? NSImage(
+                systemSymbolName: "exclamationmark.triangle.fill",
+                accessibilityDescription: "Screen Time needs attention")
+            : NSImage(named: activeCount == 0 ? "MenuBarInactive" : "MenuBarActive")
         image?.size = NSSize(width: 18, height: 18)
         image?.isTemplate = true
         item?.button?.image = image
@@ -47,6 +52,12 @@ final class AppStatusMenu: NSObject {
             ? "Browser checks need access — Allow…"
             : snapshot?.protection.isEnforcing == true && snapshot?.protection.issues.isEmpty == true
                 ? "Protection service running" : "Protection needs attention"
+        if drift {
+            protectionItem.title = "Screen Time needs attention — Open Hard Pause"
+            protectionItem.action = #selector(openApp)
+            item?.button?.toolTip = protectionItem.title
+            item?.button?.setAccessibilityLabel(protectionItem.title)
+        }
         plansItem.title =
             snapshot == nil
             ? "Plan status unavailable"

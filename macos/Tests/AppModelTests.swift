@@ -77,6 +77,24 @@ final class AppModelTests: XCTestCase {
         await model.probeBrowserWorkerReadiness()
         XCTAssertTrue(required.allSatisfy { $0.confirmed(by: worker) })
         XCTAssertEqual(model.protectionStatus, .protected)
+        worker = nil
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertFalse(model.browserWorkerReadyForHandoff)
+        XCTAssertEqual(model.protectionStatus, .protected)
+        worker = report("granted")
+        worker?.cachedServiceReachability = true
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertFalse(AppModel.readyForReplacement(try XCTUnwrap(worker)))
+        XCTAssertEqual(model.protectionStatus, .protected)
+        worker = nil
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertFalse(model.browserWorkerReadyForHandoff)
+        XCTAssertEqual(model.protectionStatus, .needsAction([.retryBrowsers]))
+        worker = report("granted")
+        await model.probeBrowserWorkerReadiness()
+        worker = report("denied")
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertEqual(model.protectionStatus, .needsAction([.allowAccess]))
         model.updateProgress = .needsAccess
         XCTAssertEqual(model.protectionStatus, .updating(.needsAccess))
         XCTAssertTrue(model.showBrowserAccess(URL(string: "hardpause://browser-access/future")!))
