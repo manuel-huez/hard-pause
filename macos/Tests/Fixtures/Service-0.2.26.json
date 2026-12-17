@@ -12,9 +12,7 @@
             "rules": {
               "blockedAdultDomains": [],
               "blockedApplications": [],
-              "blockedDomains": [
-                "example.com"
-              ],
+              "blockedDomains": ["example.com"],
               "blockedURLPatterns": []
             }
           },
@@ -27,13 +25,9 @@
       ],
       "effectiveRestrictions": {
         "blockedApplications": [],
-        "blockedDomains": [
-          "example.com"
-        ],
+        "blockedDomains": ["example.com"],
         "blockedURLPatterns": [],
-        "contributingBlockIDs": [
-          "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
-        ]
+        "contributingBlockIDs": ["AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"]
       },
       "generatedAt": 100,
       "protection": {

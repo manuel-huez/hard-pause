@@ -11,9 +11,7 @@
             "protectionMode": "softLock",
             "rules": {
               "blockedAdultDomains": [],
-              "blockedDomains": [
-                "example.com"
-              ],
+              "blockedDomains": ["example.com"],
               "blockedURLPatterns": []
             }
           },
@@ -25,13 +23,9 @@
         }
       ],
       "effectiveRestrictions": {
-        "blockedDomains": [
-          "example.com"
-        ],
+        "blockedDomains": ["example.com"],
         "blockedURLPatterns": [],
-        "contributingBlockIDs": [
-          "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
-        ]
+        "contributingBlockIDs": ["AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"]
       },
       "generatedAt": 100,
       "protection": {
