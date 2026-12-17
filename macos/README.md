@@ -89,8 +89,6 @@ path preserves saved plans only after live and offline checks confirm inactive
 protection. See [agent maintenance guidance](#agent-maintenance-guidance) before
 removal or recovery.
 
-For a local handoff check, run `scripts/test-macos-service-handoff-local.sh` from the repository root. It builds development-signed fixture apps and uses separate launchd names, root storage, Keychain items, a copy of the hosts file, and PF anchors. It requests one administrator approval after building. A failure leaves its test evidence for inspection. It does not migrate the installed v2 service.
-
 ## Enforcement boundary
 
 - Each saved host name becomes an exact protected hosts entry. The **Include subdomains** switch adds browser coverage for all subdomains and an exact `www` hosts entry.
