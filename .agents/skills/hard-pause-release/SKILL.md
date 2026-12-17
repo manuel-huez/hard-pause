@@ -16,7 +16,7 @@ The Sparkle public key is `hqO11mB5r81uup2mbAJ1oYRwbVbEFxczONdXHFZVD8U=`. Its pr
 
 ## Prepare and publish
 
-1. Match the `vMAJOR.MINOR.PATCH` tag to `MARKETING_VERSION` in `macos/project.yml`; increase `CURRENT_PROJECT_VERSION` for each Mac release. Increase `ProtectedServiceContract.serviceVersion` when its wire protocol changes. The service update checks the higher app build and changes to the signed service binary. Commit the source and generated project. Require repository Checks to pass for that exact commit before tagging.
+1. Match the `vMAJOR.MINOR.PATCH` tag to `MARKETING_VERSION` in `macos/project.yml`; increase `CURRENT_PROJECT_VERSION` for each Mac release. Increase `ProtectedServiceContract.serviceVersion` when its wire protocol changes. The service update checks the higher app build and changes to the signed service binary. Commit the source and generated project. Repository Checks must pass for that exact commit; `stage` refuses to create the draft until they do. Never publish a release without that draft.
 2. For the development path, run `scripts/release-macos-development.sh prepare <tag>`. Approve Keychain access if macOS asks. Inspect the ZIP and appcast under `build/release-development/<tag>/`.
 3. Push the tag for the checked commit. Run `scripts/release-macos-development.sh stage <tag>` to create a draft with both assets. Inspect that draft and publish it as a normal release. The app feed uses `/releases/latest/download/appcast.xml`, which excludes drafts and prereleases.
 4. For Developer ID, run the release workflow on that tag. Inspect any existing draft before retrying a failed run; never overwrite a published release blindly.

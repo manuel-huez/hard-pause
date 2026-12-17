@@ -125,6 +125,8 @@ remote_commit="$(git ls-remote origin "refs/tags/$tag^{}" | awk '{print $1}')"
 if [[ -z "$remote_commit" ]]; then remote_commit="$(git ls-remote origin "refs/tags/$tag" | awk '{print $1}')"; fi
 [[ "$remote_commit" == "$build_commit" ]] || fail 'Remote tag does not point to the prepared build commit'
 [[ "$(gh repo view "$repo" --json nameWithOwner --jq '.nameWithOwner')" == "$repo" ]] || fail 'GitHub repository is unavailable'
+checks_passed="$(gh run list --repo "$repo" --workflow Checks --commit "$build_commit" --json conclusion --jq 'any(.[]; .conclusion == "success")')"
+[[ "$checks_passed" == true ]] || fail "Checks have not passed for $build_commit; wait for them before staging"
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then fail 'Release already exists; inspect it before retrying'; fi
 gh release create "$tag" --repo "$repo" --draft --verify-tag \
     --title "Hard Pause ${tag#v} (development signed)" \
