@@ -934,7 +934,10 @@ private actor ScreenTimeAccessibilityWorker {
         let labels = children.filter {
             [kAXStaticTextRole, "AXHeading"].contains(role($0))
                 && !["AXPasscodeBox", kAXSecureTextFieldSubrole].contains(text($0, kAXSubroleAttribute))
-        }.flatMap { [text($0, kAXValueAttribute), text($0, kAXTitleAttribute)] }
+        }.flatMap {
+            // macOS 27 puts the prompt heading in AXDescription.
+            [text($0, kAXValueAttribute), text($0, kAXTitleAttribute), text($0, kAXDescriptionAttribute)]
+        }
         return strings.passcodeStage(labels: labels, expected: stage)
     }
 
