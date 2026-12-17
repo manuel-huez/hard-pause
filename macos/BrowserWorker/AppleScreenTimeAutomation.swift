@@ -904,6 +904,9 @@ private actor ScreenTimeAccessibilityWorker {
             enabled($0)
                 && (role($0) == "AXSecureTextField"
                     || ["AXPasscodeBox", kAXSecureTextFieldSubrole].contains(text($0, kAXSubroleAttribute)))
+                // macOS 27 exposes the passcode box as an unknown role labeled "Passcode".
+                || role($0) == kAXUnknownRole && (attribute($0, kAXEnabledAttribute) as? NSNumber)?.boolValue != false
+                    && strings.matches(text($0, kAXDescriptionAttribute), keys: ["Passcode"])
         }
         guard [1, 4].contains(fields.count), let stage = promptStage(in: children, expecting: expected),
             ![.recovery, .confirmRecoverySkip].contains(stage)

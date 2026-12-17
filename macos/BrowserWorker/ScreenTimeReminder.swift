@@ -23,6 +23,7 @@ final class ScreenTimeReminder {
     private var panel: NSPanel?
     private var wake: Task<Void, Never>?
     private var openingRestore = false
+    private var snoozedUntil: Date?
     private let notificationID = "screen-time-removed"
 
     init() {
@@ -74,13 +75,20 @@ final class ScreenTimeReminder {
     }
 
     func appOpened() {
-        if openingRestore { openingRestore = false } else { show() }
+        if openingRestore {
+            openingRestore = false
+            return
+        }
+        // A snooze holds until it ends, even when Hard Pause comes to the front.
+        if let snoozedUntil, Date() < snoozedUntil { return }
+        show()
     }
 
     private func show() {
         // Never take focus from a running Screen Time step; try again after it settles.
         guard !ScreenTimeAutomationActivity.shared.isBusy else { return snooze(for: 65) }
         wake?.cancel()
+        snoozedUntil = nil
         panel?.center()
         panel?.orderFrontRegardless()
     }
@@ -89,6 +97,7 @@ final class ScreenTimeReminder {
         guard panel != nil else { return }
         panel?.orderOut(nil)
         wake?.cancel()
+        snoozedUntil = Date().addingTimeInterval(TimeInterval(seconds))
         wake = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             self?.show()
