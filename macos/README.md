@@ -62,7 +62,7 @@ The installed v2 service still needs its first migration after all blocks end.
 On first launch, complete the setup in the app:
 
 1. Select **Install protection** and approve the standard macOS administrator prompt. The app never handles the password.
-2. Select **Allow access** for each installed browser. Keep the browser open and approve the macOS permission request. If access was denied, Hard Pause opens the permission pane. The app detects the approval.
+2. Select **Allow access**. In Accessibility, enable **Hard Pause Browser Protection**. This one permission covers all browsers and Screen Time setup.
 3. Enable **Start at login**.
 
 The normal setup does not require finding app files or using Terminal. Readiness is detected again before a block starts. Existing blocks retain their normal break and end controls if setup later needs attention.
@@ -80,9 +80,10 @@ Other users or binaries cannot control the service.
 
 **Update protection** preserves saved plans and enrollment. The replacement
 clients must match the enrolled signing requirements. A service with handoff
-support can update during a later active block while the separate browser
-worker and old service keep enforcement on. A replacement worker starts without
-opening closed browsers; the permitted worker stays until access is confirmed.
+support can update during a later active block while Hard Pause Browser
+Protection and the old service keep enforcement on. If Home shows **Finish
+the app update**, select it. Grant any requested access. The update resumes
+automatically.
 The installed v2 service cannot do this; its first migration requires inactive
 protection.
 
@@ -109,10 +110,10 @@ is required.
 
 - Add domains, IPs, or URL patterns in the same website field. Whole hosts retain network enforcement. Page paths and `*` patterns stay out of hosts and PF.
 - `reddit.com/r/example` matches that path and its descendants. `*.example.com` matches subdomains; add `example.com` for the bare host. `*.xxx` matches names under that TLD. `*` in a path or query matches any sequence.
-- Every browser uses Accessibility. Use **Allow access** in Hard Pause to request macOS permission. The browser monitor runs outside the App Sandbox to use it. It finds browsers as the apps that can open `https` links, checks the front tab when it changes, and redirects through the address field or opens the pause page in a new tab.
+- Hard Pause Browser Protection finds browsers as the apps that can open `https` links, checks the front tab when it changes, and redirects through the address field or opens the pause page in a new tab.
 - Closing an approved browser keeps setup complete, including after restarting Hard Pause. Access is checked again when the browser runs; saved approval never authorizes tab access.
 - A loopback-only server exposes an exact allowlist of bundled pause-page, mascot, and font assets. Redirects contain no original URL, and the app stores no browsing history.
-- Normal window closure and Quit leave the app running while a website block is active. System logout is allowed. Starting a page-pattern block in the GUI requires browser permission and login startup.
+- Browser checks run separately from the main app. If Hard Pause Browser Protection is unavailable, the main app cannot check tabs. Check Home for current coverage.
 - Direct CLI activation is an administrative interface: configure browser access and login startup first. The root service does not perform browser automation.
 
 ## Screen Time on other devices

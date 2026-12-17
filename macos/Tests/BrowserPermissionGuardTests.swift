@@ -27,7 +27,7 @@ final class BrowserPermissionGuardTests: XCTestCase {
         let result = await fixture.guard.check(
             active: true, permission: permission, currentRules: { true }, otherWorkerAccess: { _ in false })
         // Every browser shares the one Accessibility permission.
-        let identifiers: Set<String> = [BrowserProtection.accessEntry]
+        let identifiers: Set<String> = [BrowserWorkerIdentity.accessEntry]
         XCTAssertEqual(result, identifiers)
         XCTAssertEqual(fixture.authenticator.terminated, [chrome, firefox, brave])
         XCTAssertEqual(fixture.guard.blockedBrowsers, identifiers)

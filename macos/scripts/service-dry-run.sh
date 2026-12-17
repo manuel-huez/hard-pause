@@ -17,7 +17,7 @@ for name in hard-pause-service hard-pause "${label}.plist" install-macos-service
 done
 worker_bundle="${script_dir}/HardPauseBrowserWorker.app"
 [[ -d "${worker_bundle}" && ! -L "${worker_bundle}" ]] \
-    || fail "missing or unsafe browser worker bundle"
+    || fail "missing or unsafe Hard Pause Browser Protection bundle"
 /usr/bin/plutil -lint "${script_dir}/${label}.plist" >/dev/null
 /usr/bin/codesign --verify --strict "${app_bundle}"
 /usr/bin/codesign --verify --strict "${script_dir}/hard-pause-service"
@@ -38,7 +38,7 @@ Bundle validation passed.
 App: ${app_bundle}
 Service source: ${script_dir}/hard-pause-service
 CLI source: ${script_dir}/hard-pause
-Browser worker source: ${worker_bundle}
+Hard Pause Browser Protection source: ${worker_bundle}
 Launchd label: ${label}
 No launchd, hosts, PF, state, application, or installation change was made.
 EOF

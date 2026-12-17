@@ -6,7 +6,7 @@ final class AppModelTests: XCTestCase {
     func testReplacementWorkerGateRejectsReadyOlderWorkerAndStaleTarget() async {
         let oldName = AppModel.replacementWorkerName(build: 51)
         let targetName = AppModel.replacementWorkerName(build: 52)
-        let browsers = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox"]
+        let browsers = [BrowserWorkerIdentity.accessEntry]
         func report(permission: String, observedAt: Date = Date()) -> BrowserWorkerReadiness {
             BrowserWorkerReadiness(
                 observedAt: observedAt, serviceReady: true, serviceReachable: true, standbyReady: false,
@@ -38,6 +38,74 @@ final class AppModelTests: XCTestCase {
         let ready = await model.replacementWorkerReady(build: 52)
         XCTAssertTrue(ready)
         XCTAssertEqual(probedNames, [targetName, targetName, targetName])
+    }
+
+    func testProtectionRequiresLiveBrowserCoverageAndExplicitUpdatePermission() async throws {
+        func report(_ permission: String, id: String = BrowserWorkerIdentity.accessEntry, age: TimeInterval = 0)
+            -> BrowserWorkerReadiness
+        {
+            BrowserWorkerReadiness(
+                observedAt: Date().addingTimeInterval(-age), serviceReady: true, serviceReachable: true,
+                standbyReady: false,
+                cachedActiveRestrictions: false, pausePageReady: true, adultDatabaseReady: true,
+                pausePageURL: URL(string: "http://127.0.0.1:1234/BlockedPage/index.html"),
+                browserAccess: [
+                    BrowserWorkerAccess(identifier: id, installed: true, running: false, permission: permission)
+                ],
+                browserStatuses: [:], checksPermissionsOnLaunch: true)
+        }
+        let required = try WorkerPermission.requirements(in: ["HardPauseRequiredPermissions": ["Accessibility"]])
+        XCTAssertThrowsError(try WorkerPermission.requirements(in: [:]))
+        XCTAssertThrowsError(try WorkerPermission.requirements(in: ["HardPauseRequiredPermissions": ["Unknown"]]))
+        XCTAssertFalse(required.allSatisfy { $0.confirmed(by: report("granted", id: "com.apple.Safari")) })
+        XCTAssertFalse(required.allSatisfy { $0.confirmed(by: report("granted", age: 20)) })
+        var worker: BrowserWorkerReadiness?
+        let model = AppModel(
+            service: ControlledProtectedService(snapshot: makeSnapshot()), automaticallyRefreshes: false,
+            setupProbe: { SetupAccessState(browsers: [], startsAtLogin: true) },
+            replacementWorkerProbe: { _ in worker })
+        XCTAssertEqual(model.protectionStatus, .unknown)
+        await model.refresh()
+        await model.refreshSetup()
+        XCTAssertEqual(model.protectionStatus, .needsAction([.retryBrowsers]))
+        worker = report("denied")
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertTrue(model.browserWorkerReadyForHandoff)
+        XCTAssertFalse(required.allSatisfy { $0.confirmed(by: worker) })
+        XCTAssertEqual(model.protectionStatus, .needsAction([.allowAccess]))
+        worker = report("granted")
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertTrue(required.allSatisfy { $0.confirmed(by: worker) })
+        XCTAssertEqual(model.protectionStatus, .protected)
+        model.updateProgress = .needsAccess
+        XCTAssertEqual(model.protectionStatus, .updating(.needsAccess))
+        XCTAssertTrue(model.showBrowserAccess(URL(string: "hardpause://browser-access/future")!))
+    }
+
+    func testVersionSkewDirectsOnlyOlderServicesToInstallation() async throws {
+        let version = try XCTUnwrap(Int(ProtectedServiceContract.serviceVersion))
+        let build = try XCTUnwrap(UInt64(ReleaseVersion.build))
+        for (installed, installedBuild) in [(version - 1, build), (version + 1, build), (version, build + 1)] {
+            let service = ControlledProtectedService(snapshot: makeSnapshot(serviceVersion: String(installed)))
+            service.installedBuild = installedBuild
+            var installs = 0
+            let model = AppModel(
+                service: service, automaticallyRefreshes: false,
+                setupProbe: { SetupAccessState(browsers: [], startsAtLogin: false) },
+                serviceInstallAction: { _, _, _ in installs += 1 })
+            await model.refresh()
+            await model.refreshSetup()
+            if installed < version {
+                XCTAssertEqual(model.protectionStatus, .needsAction([.updateProtection, .retryBrowsers, .enableLogin]))
+            } else {
+                XCTAssertEqual(model.protectionStatus, .needsAction([.finishUpdate]))
+                XCTAssertFalse(model.shouldShowInitialSetup)
+                XCTAssertFalse(model.serviceCanUpdateWithoutApproval)
+                await model.installService()
+                XCTAssertEqual(installs, 0)
+                XCTAssertEqual(service.managedRequests, 0)
+            }
+        }
     }
 
     func testActivationRechecksPermissionAndUnlockRemainsAvailable() async {
@@ -118,6 +186,19 @@ final class AppModelTests: XCTestCase {
 
             XCTAssertEqual(model.appleProtection.automationRequest, .syncWebsites)
             XCTAssertEqual(service.websiteSyncBeginCalls, 0)
+            await model.appleProtection.confirmAutomation()
+            guard case .failure = model.appleProtection.automationResult else {
+                return XCTFail("Expected the unavailable sync to fail")
+            }
+            model.appleProtection.dismissAutomationResult()
+            await model.refresh()
+            await waitForAppleStatusRead(service)
+            XCTAssertFalse(model.appleProtection.showsAutomationConfirmation)
+            guard case .needsAction(let actions) = model.protectionStatus else {
+                return XCTFail("Home lost the pending sync")
+            }
+            XCTAssertTrue(actions.contains(.screenTime))
+            XCTAssertEqual(service.websiteSyncBeginCalls, 1)
         }
     }
 
@@ -136,6 +217,18 @@ final class AppModelTests: XCTestCase {
         await waitForAutomationRequest(model)
 
         XCTAssertEqual(model.appleProtection.automationRequest, .syncWebsites)
+        XCTAssertEqual(service.websiteSyncBeginCalls, 0)
+    }
+
+    func testPendingWebsiteSyncWaitsWhenTheAppIsBehind() async {
+        let service = ControlledProtectedService(
+            snapshot: makeSnapshot(serviceVersion: "17"),
+            appleSnapshot: makeAppleSnapshot(
+                phase: .active, enablesAdultFilter: true, websiteSyncOperationID: UUID()))
+        let model = AppModel(service: service, automaticallyRefreshes: false)
+        await model.refresh()
+        await waitForAppleStatusRead(service)
+        XCTAssertNil(model.appleProtection.automationRequest)
         XCTAssertEqual(service.websiteSyncBeginCalls, 0)
     }
 
@@ -376,21 +469,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(
             SetupReadiness.ready(
                 serviceReady: true, access: SetupAccessState(browsers: [granted], startsAtLogin: false)))
-    }
-
-    func testPreviouslyApprovedClosedBrowserKeepsSetupComplete() {
-        let closed = BrowserSetupState(
-            id: "com.apple.Safari", name: "Safari", isInstalled: true, permission: .previouslyGranted)
-        XCTAssertTrue(
-            SetupReadiness.ready(
-                serviceReady: true, access: SetupAccessState(browsers: [closed], startsAtLogin: true)))
-        for permission in [BrowserPermissionState.denied, .unknown] {
-            let unapproved = BrowserSetupState(
-                id: closed.id, name: closed.name, isInstalled: true, permission: permission)
-            XCTAssertFalse(
-                SetupReadiness.ready(
-                    serviceReady: true, access: SetupAccessState(browsers: [unapproved], startsAtLogin: true)))
-        }
     }
 
     func testInstallerQuotesPathsAsDataAtBothBoundaries() {
@@ -752,6 +830,17 @@ private final class ControlledProtectedService: ProtectedServiceServing {
         self.appleEndResponse = appleEndResponse
         self.activationError = activationError
         self.failsNextListAfterActivation = failsNextListAfterActivation
+    }
+
+    var installedBuild: UInt64 = 0
+    var managedRequests = 0
+    func updateInstallationStatus() async throws -> ProtectedServiceUpdateInstallationStatus {
+        .init(installedAppBuild: installedBuild, serviceVersion: snapshot.protection.serviceVersion)
+    }
+
+    func requestManagedUpdate(bundlePath: String) async throws -> UUID {
+        managedRequests += 1
+        return UUID()
     }
 
     func suspendNextList() {

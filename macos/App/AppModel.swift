@@ -24,15 +24,21 @@ final class AppModel: ObservableObject {
     @Published private(set) var isInstallingService = false
     @Published private(set) var isRecoveringAppAfterUpdate = false
     @Published private(set) var startsAtLogin = false
-    private let browserProtection = BrowserProtection()
+    private let adultDatabase = AdultWebsiteDatabase()
     private var browserWorker = BrowserWorkerClient()
     @Published private(set) var browserWorkerReadiness: BrowserWorkerReadiness?
-    private(set) var pendingBrowserWorkerBuild: UInt64?
+    @Published private(set) var installedAppBuild: UInt64?
+    private var replacementBuild: UInt64? {
+        guard let installedAppBuild, let build = UInt64(ReleaseVersion.build), installedAppBuild > build else {
+            return nil
+        }
+        return installedAppBuild
+    }
+    @Published private var replacementReadiness: BrowserWorkerReadiness?
     private let replacementWorkerProbe: (@MainActor (String) async -> BrowserWorkerReadiness?)?
     var browserWorkerReadyForHandoff: Bool {
         browserWorkerReadiness?.isFresh() == true
             && browserWorkerReadiness?.readyForHandoff == true
-            && !browserProtection.mayHaveLocalPauseTabs
     }
     private var lastBrowserWorkerProbe = Date.distantPast
     private var browserWorkerProbeGeneration = 0
@@ -43,8 +49,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var adultDatabaseStatus = "Loading local adult website list…"
 
     func refreshAdultDatabase(force: Bool = true) async {
-        await browserProtection.refreshAdultDatabase(force: force)
-        adultDatabaseStatus = browserProtection.adultDatabaseStatus
+        await adultDatabase.refreshIfNeeded(force: force)
+        adultDatabaseStatus = await adultDatabase.status
     }
     private let setupProbe: (@MainActor () async -> SetupAccessState)?
     private let serviceInstallationCheck: () -> Bool
@@ -56,8 +62,12 @@ final class AppModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var secondsSinceIdleRefresh = 0
     private var isReconcilingAppleProtection = false
-    private var browserActivity: NSObjectProtocol?
-    private(set) var keepsBrowserProtectionRunning = false
+    var hasActiveBrowserRules: Bool {
+        activeBlocks.contains {
+            !$0.draft.rules.allBlockedDomains.isEmpty || !$0.draft.rules.blockedURLPatterns.isEmpty
+                || $0.draft.rules.blocksAdultWebsites
+        }
+    }
     private var displayAnchor = SystemClock.read().continuousTime
 
     var blocks: [ProtectedBlockSnapshot] { snapshot?.blocks ?? [] }
@@ -75,15 +85,14 @@ final class AppModel: ObservableObject {
     }
     var setupReady: Bool { setupState == .ready }
     var shouldShowInitialSetup: Bool {
-        !isRecoveringServiceConnection && !hasCompletedSetup
+        !isRecoveringServiceConnection && !hasCompletedSetup && !needsAppUpdate && updateProgress == nil
             && activeBlocks.isEmpty && setupState == .incomplete
     }
     var canRecoverAppAfterUpdate: Bool {
         guard case .unavailable = serviceAvailability else { return false }
         return !isBusy && !hasPendingMutation && !isInstallingService && !isRefreshing
             && !isRequestingServiceUpdate && !isReconcilingAppleProtection && !appleProtection.isBusy
-            && connectingBrowserID == nil && !browserProtection.isChecking
-            && !browserProtection.mayHaveLocalPauseTabs
+            && connectingBrowserID == nil
     }
 
     /// The caller must first verify fresh coverage from the signed browser worker.
@@ -94,28 +103,91 @@ final class AppModel: ObservableObject {
     }
 
     func endAppUpdateRecovery() { isRecoveringAppAfterUpdate = false }
-    var needsServiceUpdate: Bool {
-        snapshot.map { $0.protection.serviceVersion != ProtectedServiceContract.serviceVersion } ?? false
+    enum ServiceVersion {
+        case older, current, newer, unknown
     }
-    var serviceCanUpdateWithoutApproval: Bool {
+
+    var serviceVersion: ServiceVersion {
         guard let installed = Int(snapshot?.protection.serviceVersion ?? ""),
             let bundled = Int(ProtectedServiceContract.serviceVersion)
-        else { return false }
-        return installed >= 8 && bundled >= installed
+        else { return .unknown }
+        if installed == bundled { return .current }
+        return installed < bundled ? .older : .newer
+    }
+
+    var needsAppUpdate: Bool { serviceVersion == .newer || replacementBuild != nil }
+    var serviceCanUpdateWithoutApproval: Bool {
+        !needsAppUpdate && (Int(snapshot?.protection.serviceVersion ?? "") ?? 0) >= 8
     }
     var serviceIsHealthy: Bool {
         serviceAvailability == .ready && snapshot?.protection.isEnforcing == true
             && snapshot?.protection.issues.isEmpty == true
     }
     var setupServiceReady: Bool {
-        serviceIsHealthy && snapshot?.protection.serviceVersion == ProtectedServiceContract.serviceVersion
+        serviceIsHealthy && serviceVersion == .current && !needsAppUpdate
     }
-    var serviceUpdateIsOnlySetupGap: Bool {
-        needsServiceUpdate && serviceIsHealthy
-            && SetupReadiness.ready(
-                serviceReady: true,
-                access: SetupAccessState(browsers: browserReadiness, startsAtLogin: startsAtLogin)
-            )
+
+    enum ProtectionAction: Hashable {
+        case retryService, finishUpdate, updateProtection, allowAccess, retryBrowsers, enableLogin, screenTime
+    }
+
+    enum UpdateStep: String, CaseIterable {
+        case download = "Download"
+        case protection = "Update protection"
+        case access = "Allow access"
+        case restart = "Restart"
+    }
+
+    enum UpdateProgress: Equatable {
+        case running(UpdateStep)
+        case needsAccess
+        case failed(UpdateStep, String)
+
+        var step: UpdateStep {
+            switch self {
+            case .running(let step), .failed(let step, _): step
+            case .needsAccess: .access
+            }
+        }
+    }
+
+    enum ProtectionStatus: Equatable {
+        case protected
+        case needsAction([ProtectionAction])
+        case updating(UpdateProgress)
+        case unknown
+    }
+
+    @Published var updateProgress: UpdateProgress?
+
+    var displayedWorker: BrowserWorkerReadiness? {
+        replacementBuild == nil ? browserWorkerReadiness : replacementReadiness
+    }
+
+    var browserChecksReady: Bool {
+        guard let worker = displayedWorker else { return false }
+        return Self.readyForReplacement(worker)
+    }
+
+    var needsBrowserAccess: Bool {
+        displayedWorker?.isFresh() == true && !WorkerPermission.accessibility.confirmed(by: displayedWorker)
+    }
+
+    var protectionStatus: ProtectionStatus {
+        if let updateProgress { return .updating(updateProgress) }
+        guard serviceAvailability == .ready, serviceVersion != .unknown else { return .unknown }
+        guard serviceIsHealthy else { return .needsAction([.retryService]) }
+        if needsAppUpdate { return .needsAction([.finishUpdate]) }
+        var actions: [ProtectionAction] = []
+        if serviceVersion == .older { actions.append(.updateProtection) }
+        if !browserChecksReady {
+            actions.append(needsBrowserAccess ? .allowAccess : .retryBrowsers)
+        }
+        if appleProtection.automationRequest != nil || appleProtection.snapshot?.phase == .pendingSetup {
+            actions.append(.screenTime)
+        }
+        if !startsAtLogin { actions.append(.enableLogin) }
+        return actions.isEmpty ? .protected : .needsAction(actions)
     }
 
     var installCommand: String? {
@@ -179,7 +251,14 @@ final class AppModel: ObservableObject {
         defer { isRefreshing = false }
         let requestStartedAt = SystemClock.read().continuousTime
         do {
-            accept(try await service.list())
+            let latest = try await service.list()
+            if (Int(latest.protection.serviceVersion) ?? 0) >= 8,
+                let status = try? await service.updateInstallationStatus()
+            {
+                if installedAppBuild != status.installedAppBuild { replacementReadiness = nil }
+                installedAppBuild = status.installedAppBuild
+            }
+            accept(latest)
             serviceAvailability = .ready
             secondsSinceIdleRefresh = 0
             updateSetupState()
@@ -300,7 +379,7 @@ final class AppModel: ObservableObject {
 
     private func adultFilterReady(for rules: ProtectedRules) async -> Bool {
         guard rules.blocksAdultWebsites else { return true }
-        guard await browserProtection.hasAdultDatabase() else {
+        guard await adultDatabase.current() != nil else {
             errorMessage =
                 "The adult website list must finish downloading before adult-site blocking can be enabled. Check the download in Settings."
             return false
@@ -313,8 +392,11 @@ final class AppModel: ObservableObject {
     }
 
     func cancelBreak(for block: ProtectedBlockSnapshot) async -> Bool {
-        guard !needsServiceUpdate else {
-            errorMessage = "Update Hard Pause protection before cancelling a break request."
+        guard !needsAppUpdate, serviceVersion == .current else {
+            errorMessage =
+                needsAppUpdate
+                ? "Finish the app update before cancelling a break request."
+                : "Update Hard Pause protection before cancelling a break request."
             return false
         }
         return await mutate { try await service.cancelBreak(id: block.id) }
@@ -413,20 +495,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    @Published var browserAccessRequests: Set<String> = []
-
-    func showBrowserAccess(_ url: URL) {
-        guard url.scheme == "hardpause", url.host == "browser-access",
-            url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-            BrowserProtection.browsers.contains(where: { url.path == "/" + $0.id })
-        else { return }
-        browserAccessRequests.insert(String(url.path.dropFirst()))
-    }
-
-    func setPendingBrowserWorkerBuild(_ build: UInt64?) {
-        guard pendingBrowserWorkerBuild != build else { return }
-        pendingBrowserWorkerBuild = build
-        Task { await refreshSetup() }
+    func showBrowserAccess(_ url: URL) -> Bool {
+        url.scheme == "hardpause" && url.host == "browser-access"
+            && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
+            && url.pathComponents.count == 2
     }
 
     static func replacementWorkerName(build: UInt64) -> String {
@@ -442,7 +514,11 @@ final class AppModel: ObservableObject {
 
     func replacementWorkerReady(build: UInt64) async -> Bool {
         guard let report = await replacementWorkerReadiness(build: build) else { return false }
-        return report.isFresh() && report.readyForRetirement && report.serviceReachable
+        return Self.readyForReplacement(report)
+    }
+
+    static func readyForReplacement(_ report: BrowserWorkerReadiness) -> Bool {
+        WorkerPermission.accessibility.confirmed(by: report) && report.readyForRetirement && report.serviceReachable
             && report.pausePageURL.map(BrowserWorkerIdentity.isLocalPausePage) == true
     }
 
@@ -451,46 +527,30 @@ final class AppModel: ObservableObject {
         connectingBrowserID = identifier
         browserConnectionMessages[identifier] = nil
         defer { connectingBrowserID = nil }
-        if let pendingBrowserWorkerBuild {
-            let name = Self.replacementWorkerName(build: pendingBrowserWorkerBuild)
-            guard BrowserWorkerClient.installedMachServices().contains(name),
-                let target = BrowserWorkerClient(machServiceName: name)
-            else {
-                browserConnectionMessages[identifier] =
-                    "The new browser worker is missing. Its installation needs repair before the update can continue."
-                return
+        let target =
+            replacementBuild.flatMap { BrowserWorkerClient(machServiceName: Self.replacementWorkerName(build: $0)) }
+            ?? browserWorker
+        if await target.requestPermission(for: identifier) == nil {
+            browserConnectionMessages[identifier] = "Hard Pause Browser Protection is unavailable. Try again."
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
             }
-            let readiness = await target.requestPermission(for: identifier)
-            browserConnectionMessages[identifier] =
-                readiness?.browserStatuses[identifier]
-                ?? "The new browser worker did not reply. Retry the app update."
-        } else if !BrowserWorkerClient.installedMachServices().isEmpty {
-            _ = await probeBrowserWorkerReadiness()
-            guard browserWorkerReadiness != nil else {
-                browserConnectionMessages[identifier] = "Hard Pause Worker is unavailable. Try again."
-                return
-            }
-            browserWorkerProbeGeneration += 1
-            let generation = browserWorkerProbeGeneration
-            let readiness = await browserWorker.requestPermission(for: identifier)
-            if generation == browserWorkerProbeGeneration { browserWorkerReadiness = readiness }
-            browserConnectionMessages[identifier] =
-                readiness?.browserStatuses[identifier]
-                ?? "Check the macOS permission prompt or try again."
-        } else {
-            await browserProtection.requestPermission(for: identifier)
-            browserConnectionMessages[identifier] = browserProtection.statuses[identifier]
         }
+        await probeBrowserWorkerReadiness()
         await refreshSetup()
     }
 
-    /// Always asks the signed worker directly; the cached value is only for display and fallback polling.
+    /// Always asks the signed worker directly; the cached value is only for display.
     @discardableResult
     func probeBrowserWorkerReadiness() async -> Bool {
         guard !isRecoveringAppAfterUpdate else { return false }
         lastBrowserWorkerProbe = Date()
         browserWorkerProbeGeneration += 1
         let generation = browserWorkerProbeGeneration
+        if let replacementWorkerProbe {
+            browserWorkerReadiness = await replacementWorkerProbe(browserWorker.machServiceName)
+            return browserWorkerReadyForHandoff
+        }
         var candidates = BrowserWorkerClient.installedMachServices()
         if browserWorkerReadiness != nil, !candidates.contains(browserWorker.machServiceName) {
             candidates.append(browserWorker.machServiceName)
@@ -510,14 +570,7 @@ final class AppModel: ObservableObject {
             if let selected { browserWorker = selected.0 }
             browserWorkerReadiness = readiness
         }
-        if generation == browserWorkerProbeGeneration,
-            readiness?.isFresh() == true, readiness?.readyForHandoff == true,
-            let newPage = readiness?.pausePageURL, browserProtection.mayHaveLocalPauseTabs
-        {
-            _ = await browserProtection.migrateLocalPauseTabs(to: newPage)
-        }
         return readiness?.isFresh() == true && readiness?.readyForHandoff == true
-            && !browserProtection.mayHaveLocalPauseTabs
     }
 
     func enableLoginStart() {
@@ -532,10 +585,10 @@ final class AppModel: ObservableObject {
     func refreshSetup() async {
         guard !isCheckingSetup, !isRecoveringAppAfterUpdate else { return }
         isCheckingSetup = true
-        let pendingBuild = pendingBrowserWorkerBuild
+        let pendingBuild = replacementBuild
         defer {
             isCheckingSetup = false
-            if pendingBuild != pendingBrowserWorkerBuild { Task { await refreshSetup() } }
+            if pendingBuild != replacementBuild { Task { await refreshSetup() } }
         }
         let access: SetupAccessState
         if let setupProbe {
@@ -557,55 +610,34 @@ final class AppModel: ObservableObject {
             } else {
                 pendingReadiness = nil
             }
-            let presentedWorker = pendingBuild == nil ? browserWorkerReadiness : pendingReadiness
-            let browsers: [BrowserSetupState]
-            if let worker = presentedWorker, worker.isFresh() {
-                browsers = worker.browserAccess.map { browser in
-                    let permission: BrowserPermissionState
-                    if !browser.installed {
-                        permission = .unavailable
-                    } else if browser.permission == "granted" {
-                        permission = .granted
-                    } else if worker.browsersClosedForMissingAccess?.contains(browser.identifier) == true {
-                        permission = .denied
-                    } else if browser.accessCanBeCheckedOnOpen && worker.checksPermissionsOnLaunch == true {
-                        permission = .whenOpened
-                    } else if browser.permission == "previouslyGranted" && !browser.running {
-                        permission = .previouslyGranted
-                    } else {
-                        permission = browser.permission == "denied" ? .denied : .unknown
-                    }
-                    return BrowserSetupState(
-                        id: browser.identifier,
-                        name: BrowserProtection.browsers.first { $0.id == browser.identifier }?.name
-                            ?? browser.identifier,
-                        isInstalled: browser.installed,
-                        permission: permission)
-                }
-            } else if pendingBuild != nil {
-                let installed = !browserProtection.browserIdentifiers().isEmpty
-                browsers = BrowserProtection.browsers.map { browser in
-                    BrowserSetupState(
-                        id: browser.id, name: browser.name, isInstalled: installed,
-                        permission: installed ? .unknown : .unavailable)
-                }
+            guard pendingBuild == replacementBuild else { return }
+            replacementReadiness = pendingReadiness
+            let permission: BrowserPermissionState
+            if WorkerPermission.accessibility.confirmed(by: displayedWorker) {
+                permission = .granted
+            } else if displayedWorker?.isFresh() == true {
+                permission = .denied
             } else {
-                browsers = await browserProtection.readiness()
+                permission = .unknown
             }
+            let browsers = [
+                BrowserSetupState(
+                    id: BrowserWorkerIdentity.accessEntry, name: "Web browsers", isInstalled: true,
+                    permission: permission)
+            ]
             access = await SetupAccessState(
                 browsers: browsers,
                 startsAtLogin: loginStatus.value)
         }
-        guard pendingBuild == pendingBrowserWorkerBuild else { return }
+        guard pendingBuild == replacementBuild else { return }
         browserReadiness = access.browsers
-        browserAccessRequests.subtract(access.browsers.filter { $0.permission == .granted }.map(\.id))
         startsAtLogin = access.startsAtLogin
         hasCheckedSetup = true
         updateSetupState()
     }
 
     func installService() async {
-        guard !isInstallingService, !isRequestingServiceUpdate, !isBusy, !hasPendingMutation,
+        guard !needsAppUpdate, !isInstallingService, !isRequestingServiceUpdate, !isBusy, !hasPendingMutation,
             !isRecoveringAppAfterUpdate
         else {
             return
@@ -623,7 +655,7 @@ final class AppModel: ObservableObject {
         var activeLegacyUpdate = false
         if serviceAvailability == .ready {
             await refresh()
-            guard let snapshot else {
+            guard let snapshot, serviceAvailability == .ready, !needsAppUpdate, serviceVersion != .unknown else {
                 errorMessage = "The protection service could not report its current state."
                 return
             }
@@ -634,12 +666,12 @@ final class AppModel: ObservableObject {
             if snapshot.blocks.contains(where: { $0.phase != .inactive })
                 || appleStatus.phase != .inactive
             {
-                guard needsServiceUpdate,
+                guard serviceVersion == .older,
                     let installedVersion = Int(snapshot.protection.serviceVersion),
                     snapshot.protection.isEnforcing,
                     snapshot.protection.issues.isEmpty
                 else {
-                    errorMessage = "Protection can update after all plans end or the browser worker is ready."
+                    errorMessage = "Hard Pause Browser Protection must be ready to update during a plan."
                     return
                 }
                 if installedVersion == 2 && appleStatus.phase == .inactive {
@@ -651,17 +683,18 @@ final class AppModel: ObservableObject {
                 {
                     liveUpdate = true
                 } else {
-                    errorMessage = "Protection can update after all plans end or the browser worker is ready."
+                    errorMessage = "Hard Pause Browser Protection must be ready to update during a plan."
                     return
                 }
             }
         }
+        guard !needsAppUpdate else { return }
         do {
             if serviceCanUpdateWithoutApproval {
                 _ = try await service.requestManagedUpdate(bundlePath: Bundle.main.bundleURL.path)
                 lastServiceUpdateRequest = Date()
             } else {
-                try await serviceInstallAction(needsServiceUpdate, liveUpdate, activeLegacyUpdate)
+                try await serviceInstallAction(serviceVersion == .older, liveUpdate, activeLegacyUpdate)
             }
             await refresh()
             await refreshSetup()
@@ -714,17 +747,14 @@ final class AppModel: ObservableObject {
         }
         await requestAutomaticServiceUpdateIfReady()
         guard !isRecoveringAppAfterUpdate else { return }
-        if let worker = browserWorkerReadiness, worker.isFresh(), worker.readyForHandoff {
-            browserStatuses = worker.browserStatuses
-            return
-        }
-        await browserProtection.check(snapshot: snapshot) { [weak self] in self?.snapshot }
-        browserStatuses = browserProtection.statuses
-        adultDatabaseStatus = browserProtection.adultDatabaseStatus
+        browserStatuses = displayedWorker?.browserStatuses ?? [:]
+        adultDatabaseStatus = await adultDatabase.status
     }
 
     private func requestAutomaticServiceUpdateIfReady() async {
-        guard !isRecoveringAppAfterUpdate, serviceCanUpdateWithoutApproval, !appleProtection.isBusy,
+        guard let installedAppBuild, let bundleBuild = UInt64(ReleaseVersion.build), bundleBuild > installedAppBuild,
+            !isRecoveringAppAfterUpdate, updateProgress == nil, serviceCanUpdateWithoutApproval,
+            !appleProtection.isBusy,
             !isRequestingServiceUpdate, !isInstallingService, !isBusy, !hasPendingMutation,
             !isReconcilingAppleProtection,
             snapshot?.protection.isEnforcing == true,
@@ -735,8 +765,6 @@ final class AppModel: ObservableObject {
         defer { isRequestingServiceUpdate = false }
         guard let status = try? await service.updateInstallationStatus(),
             status.serviceVersion == snapshot?.protection.serviceVersion,
-            let bundleBuildText = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-            let bundleBuild = UInt64(bundleBuildText),
             bundleBuild > status.installedAppBuild
         else { return }
         guard let appleStatus = try? await service.appleLockdownStatus(),
@@ -780,15 +808,18 @@ final class AppModel: ObservableObject {
             appleProtection.requestAutomation(.removeCode, automatically: true)
             return
         }
-        guard appleProtection.pendingWebsiteOverwrite == nil, !appleProtection.websiteSyncNeedsRetry else { return }
+        guard !needsAppUpdate else {
+            appleProtection.clearWebsiteSyncRequest()
+            return
+        }
+        guard appleProtection.pendingWebsiteOverwrite == nil else { return }
         if status.websiteSyncOperationID != nil {
             appleProtection.requestAutomation(
                 .syncWebsites, automatically: true,
                 targets: snapshot.map { AppleWebsiteSyncTargets(blocks: $0.blocks) })
             return
         }
-        guard snapshot?.protection.serviceVersion == ProtectedServiceContract.serviceVersion,
-            [.active, .waitingForFullUnlock, .readyForRelease].contains(status.phase),
+        guard serviceVersion == .current, [.active, .waitingForFullUnlock, .readyForRelease].contains(status.phase),
             status.enablesAdultFilter,
             let snapshot
         else { return }
@@ -805,20 +836,6 @@ final class AppModel: ObservableObject {
             await reconcileAppleProtection()
         }
         snapshot = nextSnapshot
-        keepsBrowserProtectionRunning = nextSnapshot.blocks.contains {
-            $0.phase != .inactive
-                && (!$0.draft.rules.allBlockedDomains.isEmpty || !$0.draft.rules.blockedURLPatterns.isEmpty
-                    || $0.draft.rules.blocksAdultWebsites)
-        }
-        if keepsBrowserProtectionRunning && browserActivity == nil {
-            browserActivity = ProcessInfo.processInfo.beginActivity(
-                options: .userInitiatedAllowingIdleSystemSleep,
-                reason: "Check browser pages during an active Hard Pause block"
-            )
-        } else if !keepsBrowserProtectionRunning, let activity = browserActivity {
-            ProcessInfo.processInfo.endActivity(activity)
-            browserActivity = nil
-        }
         displayAnchor = SystemClock.read().continuousTime
         displayElapsed = 0
     }

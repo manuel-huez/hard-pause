@@ -233,13 +233,12 @@ private final class BrowserWorkerRuntime {
         case .unknown: "unknown"
         case .denied: "denied"
         case .granted: "granted"
-        case .previouslyGranted: "previouslyGranted"
-        case .whenOpened: "unknown"
         }
     }
 }
 
 private final class BrowserWorkerServer: NSObject, NSXPCListenerDelegate, BrowserWorkerXPC {
+    private let screenTime = ScreenTimeServer()
     private let runtime: BrowserWorkerRuntime
 
     init(runtime: BrowserWorkerRuntime) { self.runtime = runtime }
@@ -252,6 +251,10 @@ private final class BrowserWorkerServer: NSObject, NSXPCListenerDelegate, Browse
         return true
     }
 
+    func screenTimeEndpoint(withReply reply: @escaping (NSXPCListenerEndpoint) -> Void) {
+        reply(screenTime.listener.endpoint)
+    }
+
     func readiness(_ challenge: NSString, withReply reply: @escaping (NSData) -> Void) {
         respond(to: challenge, withReply: reply) { await $0.readiness() }
     }
@@ -259,7 +262,7 @@ private final class BrowserWorkerServer: NSObject, NSXPCListenerDelegate, Browse
     func requestPermission(
         _ identifier: NSString, challenge: NSString, withReply reply: @escaping (NSData) -> Void
     ) {
-        guard identifier as String == BrowserProtection.accessEntry else {
+        guard identifier as String == BrowserWorkerIdentity.accessEntry else {
             reply(NSData())
             return
         }
@@ -320,7 +323,7 @@ enum BrowserWorkerMain {
                 {
                     print(json)
                 }
-                if !ready { fputs("Hard Pause Worker is not ready.\n", stderr) }
+                if !ready { fputs("Hard Pause Browser Protection is not ready.\n", stderr) }
                 exit(ready ? EXIT_SUCCESS : EXIT_FAILURE)
             }
             RunLoop.main.run()

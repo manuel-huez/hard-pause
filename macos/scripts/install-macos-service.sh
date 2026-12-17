@@ -29,8 +29,8 @@ Usage: sudo install-macos-service.sh [--update | --live-update | --active-legacy
 
 --update replaces the installed service and CLI while preserving the enrolled
 user and approved code requirements. Every block must be inactive.
---live-update transfers an active v8 service to a signed successor while the
-browser worker and overlapping service enforcement remain available.
+--live-update transfers an active v8 service to a signed successor while
+Hard Pause Browser Protection and overlapping service enforcement remain available.
 --active-legacy-update migrates an active v2 service when Screen Time protection
 is inactive and no applications are blocked. Native rules stay installed while
 the new service is checked.
@@ -107,9 +107,9 @@ for source in "${service_source}" "${cli_source}" "${plist_source}" "${uninstall
     [[ -f "${source}" && ! -L "${source}" ]] || fail "missing or unsafe bundled file: ${source}"
 done
 [[ -d "${browser_worker_source}" && ! -L "${browser_worker_source}" ]] \
-    || fail "missing or unsafe bundled browser worker"
+    || fail "missing or unsafe bundled Hard Pause Browser Protection"
 [[ -f "${browser_worker_source}/Contents/MacOS/HardPauseBrowserWorker" ]] \
-    || fail "the bundled browser worker executable is missing"
+    || fail "the bundled Hard Pause Browser Protection executable is missing"
 [[ $(/usr/bin/stat -f '%z' "${guidance_source}") -le 16384 ]] || fail "the bundled agent guidance is too large"
 /usr/bin/plutil -lint "${plist_source}" >/dev/null
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "${plist_source}")" == "${label}" ]] \
@@ -536,7 +536,7 @@ probe_installed_browser_worker() {
             return 0
         fi
     done
-    fail "no installed browser worker is ready to maintain active browser rules"
+    fail "Hard Pause Browser Protection is not ready to maintain active browser rules"
 }
 
 verify_existing_inactive_blocks() {
@@ -609,15 +609,15 @@ fi
 browser_worker_build=$(
     /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
         "${stage}/HardPauseBrowserWorker.app/Contents/Info.plist"
-) || fail "the browser worker build version is unreadable"
+) || fail "the Hard Pause Browser Protection build version is unreadable"
 browser_worker_bundle_id=$(
     /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
         "${stage}/HardPauseBrowserWorker.app/Contents/Info.plist"
-) || fail "the browser worker bundle identifier is unreadable"
+) || fail "the Hard Pause Browser Protection bundle identifier is unreadable"
 [[ "${browser_worker_bundle_id}" == "${browser_worker_label}" ]] \
-    || fail "the browser worker bundle identifier is invalid"
+    || fail "the Hard Pause Browser Protection bundle identifier is invalid"
 [[ "${browser_worker_build}" =~ ^[0-9]+$ ]] \
-    || fail "the browser worker build version is invalid"
+    || fail "the Hard Pause Browser Protection build version is invalid"
 browser_worker_job_label="${browser_worker_label}.v${browser_worker_build}"
 browser_worker_plist_destination="/Library/LaunchAgents/${browser_worker_job_label}.plist"
 validate_destination "${browser_worker_plist_destination}"
@@ -687,11 +687,11 @@ if [[ ${update_existing} -eq 1 || ${live_update} -eq 1 ]]; then
         fi
     done
     if [[ ${live_update} -eq 1 && ${browser_worker_enrolled} -eq 0 ]]; then
-        fail "live update requires an already enrolled browser worker"
+        fail "live update requires prior enrollment of Hard Pause Browser Protection"
     fi
     if [[ ${browser_worker_enrolled} -eq 0 ]]; then
         [[ ${#existing_requirements[@]} -lt 8 ]] \
-            || fail "the existing enrollment has no room for the browser worker"
+            || fail "the existing enrollment has no room for Hard Pause Browser Protection"
         /usr/bin/plutil -convert xml1 "${enrollment_stage}"
         /usr/bin/plutil -insert "approvedClientRequirements.${#existing_requirements[@]}" \
             -string "${browser_worker_requirement}" "${enrollment_stage}"
@@ -1088,37 +1088,37 @@ fi
 install_browser_worker() {
     if [[ -e "${browser_worker_root}" ]]; then
         [[ -d "${browser_worker_root}" && ! -L "${browser_worker_root}" ]] \
-            || fail "the browser worker directory is unsafe"
+            || fail "the Hard Pause Browser Protection directory is unsafe"
         [[ "$(/usr/bin/stat -f '%u' "${browser_worker_root}")" == 0 ]] \
-            || fail "the browser worker directory is not root-owned"
+            || fail "the Hard Pause Browser Protection directory is not root-owned"
     else
         /usr/bin/install -d -o root -g wheel -m 0755 "${browser_worker_root}"
     fi
     /bin/chmod 0755 "${browser_worker_root}"
     if [[ -e "${browser_worker_destination}" ]]; then
         [[ -d "${browser_worker_destination}" && ! -L "${browser_worker_destination}" ]] \
-            || fail "the installed browser worker path is unsafe"
+            || fail "the installed Hard Pause Browser Protection path is unsafe"
         [[ "$(/usr/bin/stat -f '%u' "${browser_worker_destination}")" == 0 ]] \
-            || fail "the installed browser worker is not root-owned"
+            || fail "Hard Pause Browser Protection is not root-owned"
         local staged_hash installed_hash
         staged_hash=$(/usr/bin/codesign -dv --verbose=4 \
             "${stage}/HardPauseBrowserWorker.app" 2>&1 | /usr/bin/sed -n 's/^CDHash=//p')
         installed_hash=$(/usr/bin/codesign -dv --verbose=4 \
             "${browser_worker_destination}" 2>&1 | /usr/bin/sed -n 's/^CDHash=//p')
         [[ -n "${staged_hash}" && "${staged_hash}" == "${installed_hash}" ]] \
-            || fail "the installed browser worker build number has different signed code"
+            || fail "the installed Hard Pause Browser Protection build number has different signed code"
     else
         /usr/bin/ditto "${stage}/HardPauseBrowserWorker.app" "${browser_worker_destination}"
         /usr/sbin/chown -R root:wheel "${browser_worker_destination}"
     fi
     /bin/chmod -R a+rX,go-w "${browser_worker_destination}"
     [[ -x "${browser_worker_executable}" && ! -L "${browser_worker_executable}" ]] \
-        || fail "the installed browser worker executable is unsafe"
+        || fail "the installed Hard Pause Browser Protection executable is unsafe"
     [[ "$(/usr/bin/stat -f '%u' "${browser_worker_executable}")" == 0 ]] \
-        || fail "the installed browser worker executable is not root-owned"
+        || fail "the installed Hard Pause Browser Protection executable is not root-owned"
     /usr/bin/codesign --verify --strict --deep -R="${browser_worker_requirement}" \
         "${browser_worker_destination}" \
-        || fail "the installed browser worker signature is invalid"
+        || fail "the installed Hard Pause Browser Protection signature is invalid"
 
     local worker_plist="${stage}/${browser_worker_job_label}.plist"
     /usr/bin/plutil -create xml1 "${worker_plist}"
@@ -1146,16 +1146,16 @@ install_browser_worker() {
     fi
     if /bin/launchctl print "gui/${sudo_uid}/${browser_worker_job_label}" >/dev/null 2>&1; then
         [[ ${had_prior_plist} -eq 1 ]] \
-            || fail "an unrelated browser worker launchd job already exists"
+            || fail "an unrelated Hard Pause Browser Protection launchd job already exists"
         if [[ ${live_update} -eq 1 ]]; then
             /bin/launchctl asuser "${sudo_uid}" \
                 "${stage}/HardPauseBrowserWorker.app/Contents/MacOS/HardPauseBrowserWorker" \
                 --probe-existing "${browser_worker_job_label}" \
-                >/dev/null || fail "the existing browser worker is not ready during live update"
+                >/dev/null || fail "Hard Pause Browser Protection is not ready during live update"
             return 0
         fi
         /bin/launchctl bootout "gui/${sudo_uid}/${browser_worker_job_label}" \
-            || fail "the existing browser worker could not be stopped"
+            || fail "Hard Pause Browser Protection could not be stopped"
         prior_loaded=1
     fi
     /usr/bin/install -o root -g wheel -m 0644 "${worker_plist}" \
@@ -1166,12 +1166,12 @@ install_browser_worker() {
             /bin/cp -p "${prior_plist}" "${browser_worker_plist_destination}"
             if [[ ${prior_loaded} -eq 1 ]]; then
                 /bin/launchctl bootstrap "gui/${sudo_uid}" "${browser_worker_plist_destination}" \
-                    || fail "the browser worker and its previous launchd job could not be started"
+                    || fail "Hard Pause Browser Protection and its previous launchd job could not be started"
             fi
         else
             /bin/rm -f -- "${browser_worker_plist_destination}"
         fi
-        fail "the browser worker could not be started; the protection service remains installed"
+        fail "Hard Pause Browser Protection could not be started; the protection service remains installed"
     fi
 
     local remaining_probes=5
@@ -1181,7 +1181,7 @@ install_browser_worker() {
         2>"${stage}/new-browser-worker-probe.stderr"; do
         remaining_probes=$((remaining_probes - 1))
         if [[ ${remaining_probes} -eq 0 ]]; then
-            echo "hard-pause installer: the new browser worker needs setup before taking over." >&2
+            echo "hard-pause installer: Hard Pause Browser Protection needs setup before taking over." >&2
             return 0
         fi
         /bin/sleep 1
@@ -1233,6 +1233,6 @@ fi
 
 echo "Hard Pause enrolled user ${sudo_user} (${sudo_uid}) and started ${label}."
 echo "Installed CLI: ${cli_destination}"
-echo "Browser worker: ${browser_worker_destination}"
+echo "Hard Pause Browser Protection: ${browser_worker_destination}"
 echo "Agent maintenance guidance: ${guidance_destination}"
 install_complete=1

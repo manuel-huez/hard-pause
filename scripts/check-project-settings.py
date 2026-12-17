@@ -142,11 +142,11 @@ def validate_deployment(objects, minimum):
 def validate_macos_entitlements(settings):
     require(
         "com.apple.security.app-sandbox" not in settings,
-        "Mac app must remain unsandboxed for browser Accessibility",
+        "Mac targets must remain unsandboxed for system integration",
     )
     require(
         settings.get("com.apple.security.network.client") is True,
-        "Mac app needs network client access for the local pause page",
+        "Mac targets need network client access for website list updates",
     )
     require(
         "com.apple.developer.networking.networkextension" not in settings,
