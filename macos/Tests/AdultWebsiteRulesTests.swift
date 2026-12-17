@@ -87,7 +87,7 @@ final class AdultWebsiteRulesTests: XCTestCase {
 
     func testCategoryIsPersistedAndLegacyRulesDoNotChange() throws {
         let rules = ProtectedRules(
-            blockedDomains: [], blockedApplications: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
+            blockedDomains: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
         try rules.validateForPersistence()
         let encoded = try JSONEncoder().encode(rules)
         XCTAssertEqual(try JSONDecoder().decode(ProtectedRules.self, from: encoded), rules)
@@ -109,9 +109,9 @@ final class AdultWebsiteRulesTests: XCTestCase {
     func testAdultDatabaseOnlyAppliesToSelectedCategory() throws {
         let database = try AdultDomainDatabase(data: fixture(["adult.example"]), minimumCount: 1)
         let enabled = ProtectedRules(
-            blockedDomains: [], blockedApplications: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
+            blockedDomains: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
         let disabled = ProtectedRules(
-            blockedDomains: ["manual.example"], blockedApplications: [], blocksStarterAdultSites: false)
+            blockedDomains: ["manual.example"], blocksStarterAdultSites: false)
         let url = try XCTUnwrap(URL(string: "https://video.adult.example/"))
         XCTAssertTrue(BrowserURLMatcher.matches(url, rules: [enabled], adultDomains: database))
         XCTAssertFalse(BrowserURLMatcher.matches(url, rules: [disabled], adultDomains: database))
@@ -124,7 +124,7 @@ final class AdultWebsiteRulesTests: XCTestCase {
     func testAdultListDoesNotApplyDuringBreakOrAfterEnd() throws {
         let database = try AdultDomainDatabase(data: fixture(["unlisted.example"]), minimumCount: 1)
         let rules = ProtectedRules(
-            blockedDomains: [], blockedApplications: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
+            blockedDomains: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
         let draft = ProtectedBlockDraft(
             name: "Adult sites", rules: rules, breakDelay: 300, fullUnlockDelay: 300, breakDuration: 300,
             elapsedDuration: nil)
@@ -140,7 +140,7 @@ final class AdultWebsiteRulesTests: XCTestCase {
                 generatedAt: Date(),
                 blocks: [ProtectedBlockSnapshot(id: UUID(), revision: 1, draft: draft, phase: phase)],
                 effectiveRestrictions: EffectiveRestrictions(
-                    blockedDomains: [], blockedApplications: [], contributingBlockIDs: []),
+                    blockedDomains: [], contributingBlockIDs: []),
                 protection: .unavailable)
             XCTAssertEqual(
                 BrowserURLMatcher.matches(

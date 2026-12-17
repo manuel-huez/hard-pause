@@ -18,7 +18,7 @@ private func liveUpdateToken(_ text: String) throws -> UUID {
     return token
 }
 
-private func makeEnforcer(enrolledUID: UInt32, standby: Bool) -> CompositeProtectionEnforcer {
+private func makeEnforcer(standby: Bool) -> CompositeProtectionEnforcer {
     let supportDirectory = URL(fileURLWithPath: ProtectedServiceContract.supportDirectory)
     let packetFilter =
         standby
@@ -34,8 +34,7 @@ private func makeEnforcer(enrolledUID: UInt32, standby: Bool) -> CompositeProtec
             standby: standby,
             lockPath: supportDirectory.appendingPathComponent("hosts-update.lock").path
         ),
-        packetFilter: packetFilter,
-        applications: ApplicationEnforcer(enrolledUID: uid_t(enrolledUID))
+        packetFilter: packetFilter
     )
 }
 
@@ -81,7 +80,6 @@ do {
         let state = try JSONProtectedStateStore(allowActiveLegacyMigration: true)
             .loadReadOnly(requireCurrentFormat: false)
         guard state.blocks.contains(where: { $0.activation != nil }),
-            state.blocks.allSatisfy({ $0.draft.rules.blockedApplications.isEmpty }),
             state.updateGateToken == nil, state.liveUpdateGate == nil,
             try JSONAppleLockdownStateStore().loadReadOnly(requireCurrentFormat: false).phase == .inactive,
             try !SystemFileKeychainAppleLockdownVault().containsAnyCredential()
@@ -142,29 +140,29 @@ do {
     let appleStore = JSONAppleLockdownStateStore()
     let runningDigest = try ServiceCodeIdentity.runningDigest()
     if let standbyToken {
-        let state = try store.loadReadOnly(requireCurrentFormat: true)
+        let stored = try store.loadSnapshot(requireCurrentFormat: true)
         let appleState = try appleStore.loadReadOnly(requireCurrentFormat: true)
         let standby = try ProtectedStandbyEngine(
             stateStore: store,
-            state: state,
+            stored: stored,
             appleStateDigest: ServiceStateDigest.hash(appleState),
             token: standbyToken,
             runningDigest: runningDigest,
-            enforcer: makeEnforcer(enrolledUID: enrollment.enrolledUID, standby: true)
+            enforcer: makeEnforcer(standby: true)
         )
         let delegate = ProtectedStandbyListenerDelegate(engine: standby, authorizer: authorizer)
         let listener = NSXPCListener(
             machServiceName: ProtectedServiceContract.standbyMachServiceName
         )
         listener.delegate = delegate
-        standby.start()
         listener.activate()
         dispatchMain()
     } else {
         let writerFence = try ServiceWriterFence()
-        let preloadedState: ProtectedState?
+        let preloadedState: StoredProtectedState?
         if let migrationToken = inactiveMigrationToken ?? activeLegacyMigrationToken {
-            let state = try store.loadReadOnly(requireCurrentFormat: false)
+            let stored = try store.loadSnapshot(requireCurrentFormat: false)
+            let state = stored.state
             if state.lastInactiveMigrationToken == migrationToken {
                 preloadedState = nil
             } else {
@@ -175,15 +173,16 @@ do {
                     state.liveUpdateGate == nil,
                     state.updateGateToken == nil
                 else { throw ProtectedStateError.updateUnavailable }
-                preloadedState = state
+                preloadedState = stored
             }
         } else if let primaryToken {
-            let state = try store.loadReadOnly(requireCurrentFormat: true)
+            let stored = try store.loadSnapshot(requireCurrentFormat: true)
+            let state = stored.state
             if let gate = state.liveUpdateGate {
                 guard gate.token == primaryToken,
                     gate.successorDigest == runningDigest
                 else { throw ProtectedStateError.updateNotOwned }
-                preloadedState = state
+                preloadedState = stored
             } else {
                 guard state.lastLiveUpdateCompletion?.token == primaryToken,
                     state.lastLiveUpdateCompletion?.successorDigest == runningDigest,
@@ -194,7 +193,7 @@ do {
         } else if let readOnlyState = try? store.loadReadOnly(requireCurrentFormat: false),
             readOnlyState.liveUpdateGate != nil
         {
-            preloadedState = try store.loadReadOnly(requireCurrentFormat: true)
+            preloadedState = try store.loadSnapshot(requireCurrentFormat: true)
         } else {
             preloadedState = nil
         }
@@ -215,7 +214,7 @@ do {
         }
         let engine = try ProtectedServiceEngine(
             stateStore: store,
-            enforcer: makeEnforcer(enrolledUID: enrollment.enrolledUID, standby: false),
+            enforcer: makeEnforcer(standby: false),
             preloadedState: preloadedState,
             rulesChanged: { notify_post(ProtectedServiceContract.rulesChangedNotification) }
         )

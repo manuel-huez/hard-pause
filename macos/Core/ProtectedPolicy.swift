@@ -46,7 +46,6 @@ enum ProtectedPolicy {
         let rules: ProtectedRules
         let domains: [String]
         let urlPatterns: [String]
-        let applications: [ProtectedApplication]
         let adultWebsites: Bool
     }
 
@@ -57,7 +56,6 @@ enum ProtectedPolicy {
 
     private struct RulesValidation: Encodable {
         let rules: ProtectedRules
-        let allowLegacyApplicationIdentity: Bool
     }
 
     private struct WireDraft: Encodable {
@@ -83,7 +81,6 @@ enum ProtectedPolicy {
     private struct DraftValidation: Encodable {
         let draft: WireDraft
         let mutation: Bool
-        let allowLegacyApplicationIdentity: Bool
     }
 
     static func normalizeDomain(_ input: String) -> String? {
@@ -157,14 +154,13 @@ enum ProtectedPolicy {
         _ rules: ProtectedRules,
         domains: [String],
         urlPatterns: [String],
-        applications: [ProtectedApplication],
         adultWebsites: Bool
     ) -> ProtectedRules {
         let result: RulesResult? = try? RustCoreBridge.call(
             "policy.add_rules",
             RuleAdditions(
                 rules: rules, domains: domains, urlPatterns: urlPatterns,
-                applications: applications, adultWebsites: adultWebsites
+                adultWebsites: adultWebsites
             )
         )
         return result?.rules ?? invalidRules(rules)
@@ -177,34 +173,22 @@ enum ProtectedPolicy {
         return result?.value == true
     }
 
-    static func validateRules(
-        _ rules: ProtectedRules, allowLegacyApplicationIdentity: Bool
-    ) throws {
+    static func validateRules(_ rules: ProtectedRules) throws {
         do {
             let _: EmptyResult = try RustCoreBridge.call(
                 "policy.validate_rules",
-                RulesValidation(
-                    rules: rules,
-                    allowLegacyApplicationIdentity: allowLegacyApplicationIdentity
-                )
+                RulesValidation(rules: rules)
             )
         } catch {
             throw policyError(error)
         }
     }
 
-    static func validateDraft(
-        _ draft: ProtectedBlockDraft,
-        mutation: Bool,
-        allowLegacyApplicationIdentity: Bool
-    ) throws -> String {
+    static func validateDraft(_ draft: ProtectedBlockDraft, mutation: Bool) throws -> String {
         do {
             let result: NameResult = try RustCoreBridge.call(
                 "policy.validate_draft",
-                DraftValidation(
-                    draft: WireDraft(draft), mutation: mutation,
-                    allowLegacyApplicationIdentity: allowLegacyApplicationIdentity
-                )
+                DraftValidation(draft: WireDraft(draft), mutation: mutation)
             )
             return result.name
         } catch {
@@ -216,7 +200,6 @@ enum ProtectedPolicy {
         // Nonthrowing callers must produce a draft that persistence validation rejects.
         ProtectedRules(
             blockedDomains: rules.blockedDomains + [""],
-            blockedApplications: rules.blockedApplications,
             blockedAdultDomains: rules.blockedAdultDomains,
             adultRulesVersion: rules.adultRulesVersion,
             blockedURLPatterns: rules.blockedURLPatterns,
@@ -230,15 +213,10 @@ enum ProtectedPolicy {
         }
         switch code {
         case "too_many_rules": return .invalid("The block has too many rules.")
-        case "no_rules": return .invalid("Add at least one website or application.")
+        case "no_rules": return .invalid("Add a website or turn on the adult website filter.")
         case "invalid_domain": return .invalid("The block contains an invalid or duplicate domain.")
         case "invalid_url_pattern": return .invalid("The block contains an invalid or duplicate URL pattern.")
         case "invalid_adult_rules": return .invalid("The adult website rules are inconsistent.")
-        case "duplicate_application": return .invalid("The block contains a duplicate application.")
-        case "invalid_application": return .invalid("The block contains an invalid application.")
-        case "invalid_application_identity": return .invalid("An application identity is invalid.")
-        case "missing_application_identity":
-            return .invalid("Choose the application again so Hard Pause can save its signed identity.")
         case "invalid_mutation_name": return .invalid("Enter a block name with 120 characters or fewer.")
         case "invalid_saved_name": return .invalid("A saved block name is invalid.")
         case "invalid_break_delay": return .invalid("The break delay is outside the supported range.")

@@ -127,7 +127,7 @@ final class AppleProtectionEngineTests: XCTestCase {
         XCTAssertEqual(vault.values.count, 1)
     }
 
-    func testRemovingAgeCapKeepsLegacyCodeThroughAppPlanBreakAndUnlockWait() throws {
+    func testRemovingAgeCapKeepsLegacyCodeThroughPlanBreakAndUnlockWait() throws {
         var state = AppleLockdownState()
         try state.beginSetup(
             AppleLockdownSetupRequest(
@@ -146,7 +146,7 @@ final class AppleProtectionEngineTests: XCTestCase {
         let block = try XCTUnwrap(
             protected.create(
                 ProtectedCreateRequest(
-                    draft: serviceTestDraft(domains: [], applications: [serviceTestApplication()]))
+                    draft: serviceTestDraft())
             ).blocks.first)
         _ = try protected.activate(ProtectedRevisionRequest(id: block.id, expectedRevision: block.revision))
         let endpoint = ProtectedServiceEndpoint(
@@ -170,7 +170,7 @@ final class AppleProtectionEngineTests: XCTestCase {
         _ = try protected.requestBreak(ProtectedBlockRequest(id: block.id))
         clock.reading = serviceTestReading(60)
         guard case .breakActive = protected.list().blocks.first?.phase else {
-            return XCTFail("The app plan must reach its break.")
+            return XCTFail("The plan must reach its break.")
         }
         endpoint.list { _ in }
         XCTAssertEqual(try apple.status().phase, .active)
@@ -1023,7 +1023,7 @@ final class AppleProtectionEngineTests: XCTestCase {
         XCTAssertEqual(guardedReleaseReply?.error?.code, "normal_protection_active")
     }
 
-    func testEndpointReleasesAfterLastScreenTimePlanDespiteUnrelatedAppPlan() throws {
+    func testEndpointReleasesAfterLastScreenTimePlan() throws {
         let clock = FakeServiceClock(serviceTestReading(0))
         let protectedEngine = try ProtectedServiceEngine(
             stateStore: FakeProtectedStateStore(), enforcer: FakeProtectionEnforcer(), clock: clock)
@@ -1052,14 +1052,7 @@ final class AppleProtectionEngineTests: XCTestCase {
                 ProtectedCreateRequest(draft: serviceTestDraft(name: "Website"))
             )
             .blocks.last)
-        let appOnly = try XCTUnwrap(
-            protectedEngine.create(
-                ProtectedCreateRequest(
-                    draft: serviceTestDraft(
-                        name: "App", domains: [], applications: [serviceTestApplication()]))
-            )
-            .blocks.last)
-        for block in [lockdown, website, appOnly] {
+        for block in [lockdown, website] {
             _ = try protectedEngine.activate(
                 ProtectedRevisionRequest(id: block.id, expectedRevision: block.revision),
                 appleLockdownActive: true)
@@ -1076,7 +1069,6 @@ final class AppleProtectionEngineTests: XCTestCase {
         clock.reading = serviceTestReading(360)
         endpoint.list { _ in }
         XCTAssertEqual(try appleEngine.status().phase, .readyForRelease)
-        XCTAssertNotEqual(protectedEngine.list().blocks.first(where: { $0.id == appOnly.id })?.phase, .inactive)
 
         var releaseReply: AppleLockdownServiceReply?
         endpoint.beginAppleLockdownRelease { data in

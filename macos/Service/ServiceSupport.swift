@@ -821,7 +821,11 @@ enum ServiceStateDigest {
     static func hash<Value: Encodable>(_ value: Value) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return SHA256.hash(data: try encoder.encode(value))
+        return hashPayload(try encoder.encode(value))
+    }
+
+    static func hashPayload(_ data: Data) -> String {
+        SHA256.hash(data: data)
             .map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -829,13 +833,11 @@ enum ServiceStateDigest {
 extension EffectiveRestrictions {
     private struct CoreSet: Encodable {
         let blockedDomains: [String]
-        let blockedApplications: [ProtectedApplication]
         let contributingIds: [UUID]
         let blockedUrlPatterns: [String]
 
         init(_ value: EffectiveRestrictions) {
             blockedDomains = value.blockedDomains
-            blockedApplications = value.blockedApplications
             contributingIds = value.contributingBlockIDs
             blockedUrlPatterns = value.blockedURLPatterns
         }
@@ -852,18 +854,14 @@ extension EffectiveRestrictions {
         ) {
             return EffectiveRestrictions(
                 blockedDomains: core.blockedDomains.sorted(),
-                blockedApplications: core.blockedApplications.sorted { $0.id < $1.id },
                 contributingBlockIDs: core.contributingBlockIDs.sorted { $0.uuidString < $1.uuidString },
                 blockedURLPatterns: core.blockedURLPatterns.sorted()
             )
         }
 
         // Keep both sets of rules if the shared core cannot compute the union.
-        var applications = Dictionary(uniqueKeysWithValues: blockedApplications.map { ($0.id, $0) })
-        for application in other.blockedApplications { applications[application.id] = application }
         return EffectiveRestrictions(
             blockedDomains: Array(Set(blockedDomains).union(other.blockedDomains)).sorted(),
-            blockedApplications: applications.values.sorted { $0.id < $1.id },
             contributingBlockIDs: Array(Set(contributingBlockIDs).union(other.contributingBlockIDs))
                 .sorted { $0.uuidString < $1.uuidString },
             blockedURLPatterns: Array(Set(blockedURLPatterns).union(other.blockedURLPatterns)).sorted()

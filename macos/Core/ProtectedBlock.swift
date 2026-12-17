@@ -8,18 +8,9 @@ enum ProtectedBlockLimits {
     static let maximumDelay: TimeInterval = 366 * 24 * 60 * 60
 }
 
-struct ProtectedApplication: Codable, Equatable, Hashable, Identifiable, Sendable {
-    let bundleIdentifier: String
-    let displayName: String
-    let designatedRequirement: String?
-
-    var id: String { "\(bundleIdentifier)\u{0}\(designatedRequirement ?? "legacy")" }
-}
-
 struct ProtectedRules: Codable, Equatable, Sendable {
     let blockedDomains: [String]
     let allowedDomains: [String]
-    let blockedApplications: [ProtectedApplication]
     let blockedAdultDomains: [String]
     let adultRulesVersion: Int?
     let blockedURLPatterns: [String]
@@ -35,19 +26,17 @@ struct ProtectedRules: Codable, Equatable, Sendable {
     func adding(
         domains: [String] = [],
         urlPatterns: [String] = [],
-        applications: [ProtectedApplication] = [],
         adultWebsites: Bool = false
     ) -> ProtectedRules {
         ProtectedPolicy.addRules(
             self, domains: domains, urlPatterns: urlPatterns,
-            applications: applications, adultWebsites: adultWebsites
+            adultWebsites: adultWebsites
         )
     }
 
     init(
         blockedDomains: [String],
         allowedDomains: [String] = [],
-        blockedApplications: [ProtectedApplication],
         blocksStarterAdultSites: Bool,
         blockedURLPatterns: [String] = [],
         blocksAdultWebsites: Bool = false
@@ -56,7 +45,6 @@ struct ProtectedRules: Codable, Equatable, Sendable {
             ProtectedRules(
                 blockedDomains: blockedDomains,
                 allowedDomains: allowedDomains,
-                blockedApplications: blockedApplications,
                 blockedAdultDomains: blocksStarterAdultSites ? StarterAdultRules.domains : [],
                 adultRulesVersion: blocksStarterAdultSites ? StarterAdultRules.version : nil,
                 blockedURLPatterns: blockedURLPatterns,
@@ -67,7 +55,6 @@ struct ProtectedRules: Codable, Equatable, Sendable {
     init(
         blockedDomains: [String],
         allowedDomains: [String] = [],
-        blockedApplications: [ProtectedApplication],
         blockedAdultDomains: [String],
         adultRulesVersion: Int?,
         blockedURLPatterns: [String] = [],
@@ -76,7 +63,6 @@ struct ProtectedRules: Codable, Equatable, Sendable {
         self.blocksAdultWebsites = blocksAdultWebsites
         self.blockedDomains = blockedDomains
         self.allowedDomains = allowedDomains
-        self.blockedApplications = blockedApplications
         self.blockedAdultDomains = blockedAdultDomains
         self.adultRulesVersion = adultRulesVersion
         self.blockedURLPatterns = blockedURLPatterns
@@ -85,7 +71,6 @@ struct ProtectedRules: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case blockedDomains
         case allowedDomains
-        case blockedApplications
         case blockedAdultDomains
         case adultRulesVersion
         case blockedURLPatterns
@@ -97,10 +82,6 @@ struct ProtectedRules: Codable, Equatable, Sendable {
         self.init(
             blockedDomains: try container.decode([String].self, forKey: .blockedDomains),
             allowedDomains: try container.decodeIfPresent([String].self, forKey: .allowedDomains) ?? [],
-            blockedApplications: try container.decode(
-                [ProtectedApplication].self,
-                forKey: .blockedApplications
-            ),
             blockedAdultDomains: try container.decode([String].self, forKey: .blockedAdultDomains),
             adultRulesVersion: try container.decodeIfPresent(Int.self, forKey: .adultRulesVersion),
             blockedURLPatterns: try container.decodeIfPresent(
@@ -116,17 +97,14 @@ struct ProtectedRules: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(blockedDomains, forKey: .blockedDomains)
         if !allowedDomains.isEmpty { try container.encode(allowedDomains, forKey: .allowedDomains) }
-        try container.encode(blockedApplications, forKey: .blockedApplications)
         try container.encode(blockedAdultDomains, forKey: .blockedAdultDomains)
         try container.encodeIfPresent(adultRulesVersion, forKey: .adultRulesVersion)
         try container.encode(blockedURLPatterns, forKey: .blockedURLPatterns)
         if blocksAdultWebsites { try container.encode(true, forKey: .blocksAdultWebsites) }
     }
 
-    func validateForPersistence(allowLegacyApplicationIdentity: Bool = false) throws {
-        try ProtectedPolicy.validateRules(
-            self, allowLegacyApplicationIdentity: allowLegacyApplicationIdentity
-        )
+    func validateForPersistence() throws {
+        try ProtectedPolicy.validateRules(self)
     }
 }
 
@@ -183,9 +161,7 @@ struct ProtectedBlockDraft: Codable, Equatable, Sendable {
     }
 
     func validatedForMutation() throws -> ProtectedBlockDraft {
-        let cleanName = try ProtectedPolicy.validateDraft(
-            self, mutation: true, allowLegacyApplicationIdentity: false
-        )
+        let cleanName = try ProtectedPolicy.validateDraft(self, mutation: true)
         return ProtectedBlockDraft(
             name: cleanName,
             rules: rules,
@@ -197,11 +173,8 @@ struct ProtectedBlockDraft: Codable, Equatable, Sendable {
         )
     }
 
-    func validateForPersistence(allowLegacyApplicationIdentity: Bool = false) throws {
-        _ = try ProtectedPolicy.validateDraft(
-            self, mutation: false,
-            allowLegacyApplicationIdentity: allowLegacyApplicationIdentity
-        )
+    func validateForPersistence() throws {
+        _ = try ProtectedPolicy.validateDraft(self, mutation: false)
     }
 }
 
@@ -728,9 +701,6 @@ struct ProtectedState: Codable, Equatable, Sendable {
         if let result: EffectiveRestrictions = try? RustCoreBridge.call("restrictions.compose", input) {
             return EffectiveRestrictions(
                 blockedDomains: result.blockedDomains.sorted(),
-                blockedApplications: result.blockedApplications.sorted {
-                    $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-                },
                 contributingBlockIDs: result.contributingBlockIDs.sorted { $0.uuidString < $1.uuidString },
                 blockedURLPatterns: result.blockedURLPatterns.sorted()
             )
@@ -739,7 +709,6 @@ struct ProtectedState: Codable, Equatable, Sendable {
         // A core failure must keep every active block's rules in force, including breaks.
         var domains = Set<String>()
         var urlPatterns = Set<String>()
-        var applications: [String: ProtectedApplication] = [:]
         var contributingBlocks = Set<UUID>()
         for block in blocks {
             guard let activation = block.activation else { continue }
@@ -747,15 +716,9 @@ struct ProtectedState: Codable, Equatable, Sendable {
             let rules = activation.frozenDraft.rules
             domains.formUnion(Set(rules.allBlockedDomains).subtracting(rules.allowedDomains))
             urlPatterns.formUnion(activation.frozenDraft.rules.blockedURLPatterns)
-            for application in activation.frozenDraft.rules.blockedApplications {
-                applications[application.id] = application
-            }
         }
         return EffectiveRestrictions(
             blockedDomains: domains.sorted(),
-            blockedApplications: applications.values.sorted {
-                ($0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending)
-            },
             contributingBlockIDs: contributingBlocks.sorted { $0.uuidString < $1.uuidString },
             blockedURLPatterns: urlPatterns.sorted()
         )
@@ -848,25 +811,21 @@ struct ProtectedState: Codable, Equatable, Sendable {
 
 struct EffectiveRestrictions: Codable, Equatable, Sendable {
     let blockedDomains: [String]
-    let blockedApplications: [ProtectedApplication]
     let contributingBlockIDs: [UUID]
     let blockedURLPatterns: [String]
 
     init(
         blockedDomains: [String],
-        blockedApplications: [ProtectedApplication],
         contributingBlockIDs: [UUID],
         blockedURLPatterns: [String] = []
     ) {
         self.blockedDomains = blockedDomains
-        self.blockedApplications = blockedApplications
         self.contributingBlockIDs = contributingBlockIDs
         self.blockedURLPatterns = blockedURLPatterns
     }
 
     private enum CodingKeys: String, CodingKey {
         case blockedDomains
-        case blockedApplications
         case contributingBlockIDs
         case blockedURLPatterns
     }
@@ -875,24 +834,12 @@ struct EffectiveRestrictions: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             blockedDomains: try container.decode([String].self, forKey: .blockedDomains),
-            blockedApplications: try container.decode(
-                [ProtectedApplication].self,
-                forKey: .blockedApplications
-            ),
             contributingBlockIDs: try container.decode([UUID].self, forKey: .contributingBlockIDs),
             blockedURLPatterns: try container.decodeIfPresent(
                 [String].self,
                 forKey: .blockedURLPatterns
             ) ?? []
         )
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(blockedDomains, forKey: .blockedDomains)
-        try container.encode(blockedApplications, forKey: .blockedApplications)
-        try container.encode(contributingBlockIDs, forKey: .contributingBlockIDs)
-        try container.encode(blockedURLPatterns, forKey: .blockedURLPatterns)
     }
 }
 
@@ -911,13 +858,6 @@ struct ProtectionIssue: Codable, Equatable, Identifiable, Sendable {
     var id: String { "\(code):\(blockIDs.map(\.uuidString).joined(separator: ","))" }
 }
 
-struct ClosedApplicationNotice: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    let applicationName: String
-    let blockNames: [String]
-    let closedAt: Date
-}
-
 struct ProtectionStatus: Codable, Equatable, Sendable {
     let serviceVersion: String
     let releaseVersion: String?
@@ -925,14 +865,12 @@ struct ProtectionStatus: Codable, Equatable, Sendable {
     let isEnforcing: Bool
     let lastAppliedAt: Date?
     let issues: [ProtectionIssue]
-    let recentApplicationClosures: [ClosedApplicationNotice]
 
     init(
         serviceVersion: String,
         isEnforcing: Bool,
         lastAppliedAt: Date?,
         issues: [ProtectionIssue],
-        recentApplicationClosures: [ClosedApplicationNotice],
         releaseVersion: String? = nil,
         releaseBuild: String? = nil
     ) {
@@ -948,22 +886,13 @@ struct ProtectionStatus: Codable, Equatable, Sendable {
                 blockIDs: Array($0.blockIDs.prefix(8))
             )
         }
-        self.recentApplicationClosures = recentApplicationClosures.prefix(8).map {
-            ClosedApplicationNotice(
-                id: $0.id,
-                applicationName: $0.applicationName.utf8Prefix(maxBytes: 120),
-                blockNames: $0.blockNames.prefix(4).map { $0.utf8Prefix(maxBytes: 120) },
-                closedAt: $0.closedAt
-            )
-        }
     }
 
     static let unavailable = ProtectionStatus(
         serviceVersion: "unavailable",
         isEnforcing: false,
         lastAppliedAt: nil,
-        issues: [],
-        recentApplicationClosures: []
+        issues: []
     )
 }
 

@@ -1,9 +1,7 @@
 import AppKit
 import Combine
 import Foundation
-import Security
 import ServiceManagement
-import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -419,23 +417,6 @@ final class AppModel: ObservableObject {
         return requested
     }
 
-    func chooseApplications() async -> [ProtectedApplication] {
-        let panel = NSOpenPanel()
-        panel.title = "Choose apps that Hard Pause will close"
-        panel.prompt = "Add apps"
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        let response = await panel.begin()
-        guard response == .OK else { return [] }
-        do {
-            return try panel.urls.map(Self.protectedApplication)
-        } catch {
-            errorMessage = error.localizedDescription
-            return []
-        }
-    }
-
     func copyInstallCommand() {
         guard let installCommand else {
             errorMessage = "The service installer is missing from this app build."
@@ -840,59 +821,7 @@ final class AppModel: ObservableObject {
         displayElapsed = 0
     }
 
-    private static func protectedApplication(at url: URL) throws -> ProtectedApplication {
-        guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier else {
-            throw ApplicationSelectionError.invalidBundle(url.lastPathComponent)
-        }
-        let name =
-            bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? url.deletingPathExtension().lastPathComponent
-
-        var staticCode: SecStaticCode?
-        var result = SecStaticCodeCreateWithPath(url as CFURL, SecCSFlags(), &staticCode)
-        guard result == errSecSuccess, let staticCode else {
-            throw ApplicationSelectionError.cannotReadIdentity(name, result)
-        }
-        result = SecStaticCodeCheckValidity(staticCode, SecCSFlags(), nil)
-        guard result == errSecSuccess else {
-            throw ApplicationSelectionError.invalidSignature(name, result)
-        }
-        var requirement: SecRequirement?
-        result = SecCodeCopyDesignatedRequirement(staticCode, SecCSFlags(), &requirement)
-        guard result == errSecSuccess, let requirement else {
-            throw ApplicationSelectionError.cannotReadIdentity(name, result)
-        }
-        var requirementText: CFString?
-        result = SecRequirementCopyString(requirement, SecCSFlags(), &requirementText)
-        guard result == errSecSuccess, let requirementText else {
-            throw ApplicationSelectionError.cannotReadIdentity(name, result)
-        }
-        return ProtectedApplication(
-            bundleIdentifier: identifier,
-            displayName: name,
-            designatedRequirement: requirementText as String
-        )
-    }
-
     private static func shellQuote(_ value: String) -> String {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
-    }
-}
-
-private enum ApplicationSelectionError: LocalizedError {
-    case invalidBundle(String)
-    case cannotReadIdentity(String, OSStatus)
-    case invalidSignature(String, OSStatus)
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidBundle(let name):
-            return "\(name) is not an application bundle."
-        case .cannotReadIdentity(let name, let status):
-            return "Hard Pause could not read the signed identity for \(name) (\(status))."
-        case .invalidSignature(let name, let status):
-            return "\(name) does not have a valid code signature (\(status))."
-        }
     }
 }

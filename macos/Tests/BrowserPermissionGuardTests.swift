@@ -207,8 +207,6 @@ final class BrowserPermissionGuardTests: XCTestCase {
             }
         }
 
-        func satisfies(_ process: AuditedRunningProcess, requirement: String) -> Bool { true }
-
         func refresh(_ process: AuditedRunningProcess) -> AuditedRunningProcess? {
             running.first { $0.processIdentifier == process.processIdentifier }
         }

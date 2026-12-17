@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import Security
@@ -43,6 +42,23 @@ enum OfflineServiceMaintenance {
     }
 }
 
+struct StoredProtectedState {
+    let state: ProtectedState
+    let digest: String
+
+    init(_ state: ProtectedState) throws {
+        self.state = state
+        digest = try ServiceStateDigest.hash(state)
+    }
+
+    init(payload: Data) throws {
+        // Hash the authenticated bytes. Re-encoding drops unknown fields during a service handoff.
+        digest = ServiceStateDigest.hashPayload(payload)
+        state = try JSONDecoder().decode(ProtectedState.self, from: payload)
+        try state.validateForPersistence()
+    }
+}
+
 final class JSONProtectedStateStore: ProtectedStateStoring {
     private static let maximumPendingBytes = ProtectedServiceContract.maximumPayloadBytes + 4 * 1_024
     private static let maximumAuthenticatedBytes = 2 * maximumPendingBytes + 4 * 1_024
@@ -82,13 +98,13 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
         do {
             if fileManager.fileExists(atPath: pendingStateURL.path) {
                 let (pending, legacyPending) = try readPendingTransition()
-                let pendingDigest = try stateDigest(pending.candidate)
+                let pendingDigest = try ServiceStateDigest.hash(pending.candidate)
                 let anchor = try authenticator.keys.readAnchor()
                 let primary =
                     fileManager.fileExists(atPath: stateURL.path)
                     ? try readState(at: stateURL)
-                    : try emptyStateIfNeverCommitted(allowPending: true)
-                if primary == pending.candidate {
+                    : try StoredProtectedState(emptyStateIfNeverCommitted(allowPending: true))
+                if primary.digest == pendingDigest {
                     guard
                         anchor?.pendingDigest == pendingDigest
                             || anchor?.currentDigest == pendingDigest || legacyPending
@@ -101,7 +117,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
                         StateCommitAnchor(currentDigest: pendingDigest, pendingDigest: nil)
                     )
                     try clearPendingCandidate()
-                    return primary
+                    return primary.state
                 }
                 if anchor?.pendingDigest != pendingDigest && !legacyPending {
                     guard anchor?.pendingDigest == nil else {
@@ -111,9 +127,9 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
                     }
                     // The journal was written, but its Keychain commit was interrupted.
                     try clearPendingCandidate()
-                    return primary
+                    return primary.state
                 }
-                guard try stateDigest(primary) == pending.baseStateDigest else {
+                guard primary.digest == pending.baseStateDigest else {
                     throw ServiceRuntimeError.unreadableState(
                         "the pending transition does not match the primary protected state"
                     )
@@ -128,7 +144,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             guard fileManager.fileExists(atPath: stateURL.path) else {
                 return try emptyStateIfNeverCommitted()
             }
-            return try readState(at: stateURL)
+            return try readState(at: stateURL).state
         } catch let error as ServiceRuntimeError {
             throw error
         } catch {
@@ -137,6 +153,10 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
     }
 
     func loadReadOnly(requireCurrentFormat: Bool) throws -> ProtectedState {
+        try loadSnapshot(requireCurrentFormat: requireCurrentFormat).state
+    }
+
+    func loadSnapshot(requireCurrentFormat: Bool) throws -> StoredProtectedState {
         guard !fileManager.fileExists(atPath: pendingStateURL.path) else {
             throw ServiceRuntimeError.unreadableState(
                 "a pending protected transition must be recovered by the current service"
@@ -149,7 +169,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             guard !requireCurrentFormat else {
                 throw ServiceRuntimeError.unreadableState("the protected state is missing")
             }
-            return try emptyStateIfNeverCommitted()
+            return try StoredProtectedState(emptyStateIfNeverCommitted())
         }
         return try readState(
             at: stateURL,
@@ -167,7 +187,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             guard data.count <= ProtectedServiceContract.maximumPayloadBytes else {
                 throw ProtectedStateError.aggregateLimitReached
             }
-            let digest = try stateDigest(state)
+            let digest = ServiceStateDigest.hashPayload(data)
             if allowActiveLegacyMigration,
                 try authenticator.keys.readAnchor() == nil,
                 fileManager.fileExists(atPath: stateURL.path)
@@ -193,7 +213,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
                 try savePendingCandidate(state)
             } else {
                 guard fileManager.fileExists(atPath: pendingStateURL.path),
-                    try stateDigest(readPendingTransition().0.candidate) == digest
+                    try ServiceStateDigest.hash(readPendingTransition().0.candidate) == digest
                 else {
                     throw ServiceRuntimeError.unreadableState(
                         "the anchored pending protected state is missing or invalid"
@@ -235,9 +255,8 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             let base =
                 fileManager.fileExists(atPath: stateURL.path)
                 ? try readState(at: stateURL)
-                : try emptyStateIfNeverCommitted()
-            try base.validateForPersistence()
-            let baseDigest = try stateDigest(base)
+                : try StoredProtectedState(emptyStateIfNeverCommitted())
+            let baseDigest = base.digest
             let anchor = try authenticator.keys.readAnchor()
             guard anchor == nil || anchor?.currentDigest == baseDigest else {
                 throw ServiceRuntimeError.unreadableState(
@@ -259,7 +278,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             try authenticator.keys.saveAnchor(
                 StateCommitAnchor(
                     currentDigest: fileManager.fileExists(atPath: stateURL.path) ? baseDigest : nil,
-                    pendingDigest: try stateDigest(state)
+                    pendingDigest: try ServiceStateDigest.hash(state)
                 )
             )
         } catch let error as ProtectedStateError {
@@ -291,16 +310,16 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
         at url: URL,
         readOnly: Bool = false,
         requireCurrentFormat: Bool = false
-    ) throws -> ProtectedState {
+    ) throws -> StoredProtectedState {
         try validateProtectedFile(at: url, maximumBytes: Self.maximumAuthenticatedBytes)
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let opened = try authenticator.open(data, purpose: "primary")
         guard opened.payload.count <= ProtectedServiceContract.maximumPayloadBytes else {
             throw ServiceRuntimeError.unreadableState("protected state is too large")
         }
-        let state = try JSONDecoder().decode(ProtectedState.self, from: opened.payload)
-        try state.validateForPersistence()
-        let digest = try stateDigest(state)
+        let stored = try StoredProtectedState(payload: opened.payload)
+        let state = stored.state
+        let digest = stored.digest
         let anchor = try authenticator.keys.readAnchor()
         if requireCurrentFormat {
             guard !opened.isLegacy,
@@ -342,7 +361,7 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             }
         }
         if !readOnly { try authenticator.keys.markCommittedState() }
-        return state
+        return stored
     }
 
     private func readPendingTransition() throws -> (PendingStateTransition, Bool) {
@@ -380,12 +399,6 @@ final class JSONProtectedStateStore: ProtectedStateStoring {
             throw ServiceRuntimeError.unreadableState("the protected state is missing")
         }
         return ProtectedState()
-    }
-
-    private func stateDigest(_ state: ProtectedState) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return SHA256.hash(data: try encoder.encode(state)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func validateProtectedFile(at url: URL, maximumBytes: Int) throws {

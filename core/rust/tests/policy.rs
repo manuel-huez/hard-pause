@@ -82,14 +82,11 @@ fn unicode_domains_use_composed_storage_and_grapheme_validation() {
     );
     let rules = json!({
         "blocked_domains": ["é.example", devanagari],
-        "blocked_applications": [], "blocked_adult_domains": [],
+        "blocked_adult_domains": [],
         "adult_rules_version": null
     });
     assert_eq!(
-        call(
-            "policy.validate_rules",
-            json!({"rules": rules, "allow_legacy_application_identity": false})
-        )["ok"],
+        call("policy.validate_rules", json!({"rules": rules}))["ok"],
         true
     );
 }
@@ -145,7 +142,6 @@ fn browser_match_uses_idna_path_boundaries_and_literal_globs() {
 fn normalized_rules_keep_native_json_field_and_legacy_defaults() {
     let rules = json!({
         "blocked_domains": ["Example.COM", "example.com"],
-        "blocked_applications": [],
         "blocked_adult_domains": [],
         "adult_rules_version": null,
         "blocked_url_patterns": ["*.Example.COM", "*.example.com"]
@@ -169,7 +165,6 @@ fn normalized_rules_keep_native_json_field_and_legacy_defaults() {
 fn active_rule_update_cannot_add_allowed_domain() {
     let previous = json!({
         "blocked_domains": ["example.com"],
-        "blocked_applications": [],
         "blocked_adult_domains": [],
         "adult_rules_version": null
     });
@@ -187,47 +182,28 @@ fn active_rule_update_cannot_add_allowed_domain() {
 }
 
 #[test]
-fn draft_validation_preserves_legacy_identity_and_wait_errors() {
-    let mut rules = json!({
+fn draft_validation_checks_delays_and_trims_name() {
+    let rules = json!({
         "blocked_domains": ["example.com"],
-        "blocked_applications": [{
-            "bundle_identifier": "org.example.legacy",
-            "display_name": "Legacy",
-            "designated_requirement": null
-        }],
         "blocked_adult_domains": [],
         "adult_rules_version": null
     });
-    let draft = |rules: Value, delay: &str| {
+    let args = |delay: &str| {
         json!({
-            "name": " Study ", "rules": rules, "protection_mode": "softLock",
-            "break_delay": delay, "full_unlock_delay": "60", "break_duration": "60",
-            "elapsed_duration": null
-        })
-    };
-    let args = |draft: Value, legacy: bool| {
-        json!({
-            "draft": draft, "mutation": true,
-            "allow_legacy_application_identity": legacy
+            "draft": {
+                "name": " Study ", "rules": rules, "protection_mode": "softLock",
+                "break_delay": delay, "full_unlock_delay": "60", "break_duration": "60",
+                "elapsed_duration": null
+            },
+            "mutation": true
         })
     };
     assert_eq!(
-        call(
-            "policy.validate_draft",
-            args(draft(rules.clone(), "60"), false)
-        )["error"]["code"],
-        "missing_application_identity"
-    );
-    assert_eq!(
-        call(
-            "policy.validate_draft",
-            args(draft(rules.clone(), "NaN"), true)
-        )["error"]["code"],
+        call("policy.validate_draft", args("NaN"))["error"]["code"],
         "invalid_break_delay"
     );
-    rules["blocked_applications"] = json!([]);
     assert_eq!(
-        call("policy.validate_draft", args(draft(rules, "60"), false))["result"]["name"],
+        call("policy.validate_draft", args("60"))["result"]["name"],
         "Study"
     );
 }

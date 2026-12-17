@@ -12,7 +12,7 @@ Active Mac blocks offer an optional "Looking to unlock?" screen. Explain the use
 
 ## Independent blocks
 
-Each block has a UUID, name, editable inactive draft, and immutable active policy. It stores selected apps and website rules, separate break and full-unlock delays, a break duration, and an optional fixed duration. No fixed duration is the default.
+Each block has a UUID, name, editable inactive draft, and immutable active policy. It stores website rules, separate break and full-unlock delays, a break duration, and an optional fixed duration. No fixed duration is the default.
 
 A pending request cannot be shortened or replaced. A break suspends only its block's restrictions. The block stays active and immutable during the break. Other active blocks continue to contribute their rules. A natural end releases only its block and takes priority over a pending request or break.
 
@@ -27,7 +27,6 @@ The service uses three local controls:
 - Add exact blocked domains to an owned section of the hosts file. Preserve every unrelated entry. An exact domain rule does not promise wildcard subdomain coverage.
 - Watch the hosts file and its folder, and rebuild the owned section when the service starts and when the file changes, at most once per second. Nothing runs while the file is unchanged. Comment out an unrelated entry that sends a blocked domain to another address, and restore it when the domain is no longer blocked.
 - Apply only literal IP rules in the owned `com.apple/hard-pause` PF child anchor. Use an existing active `com.apple/*` dispatcher and an owned PF enable token. Do not edit or reload the main ruleset, flush global state, disable PF, release foreign tokens, resolve domains to changing CDN addresses, or change system DNS.
-- Close selected running apps only after the process and signed code identity match the saved selection. Closing an app can interrupt unsaved work and does not prevent a later launch by itself.
 
 Hard Pause Browser Protection checks browser tab URLs against the protected rules. Exact domain matches and URL patterns redirect to a bundled local pause page with Low Light. Every installed app that opens web links is a browser. One Accessibility permission covers all browsers and Screen Time automation. Hard Pause Browser Protection reads the address of the front tab, and redirects through the address field or opens the pause page in a new tab. Checks run when the front app, window, tab title, or page load changes, and when the service signals that a block started, ended, or changed. One safety check runs every 30 seconds. Tabs in the background are checked when they come to the front. A browser without the permission closes while rules apply. No URL history is retained. Page patterns never expand into whole-domain network rules. Browser setup uses normal macOS consent, and page-pattern activation requires login startup.
 
@@ -41,7 +40,7 @@ Verify that enforcement continues until restart: an extension awaiting removal a
 
 ## Persistence and authentication
 
-Store only rules, selected app code identities, lock state, deadlines, enforcement status, and bounded backups. No browsing history is stored. Root state and enrollment files use root-only permissions.
+Store only rules, lock state, deadlines, enforcement status, and bounded backups. No browsing history is stored. Root state and enrollment files use root-only permissions.
 
 The Screen Time code has no Apple Account recovery: setup skips Apple's recovery step, so an account password cannot reset it. Hard Pause must therefore never lose the code:
 
@@ -61,7 +60,6 @@ Elapsed time uses a continuous clock tied to the current boot. A restart or unav
 - Mixed transitions apply new restrictions before commit and release old restrictions only after a durable commit, including state-write failures.
 - Exact-domain, subdomain, IDN, IPv4, IPv6, browser, encrypted DNS, VPN, and offline checks.
 - PF tests prove owned-anchor and owned-token cleanup without main-ruleset changes or global flushes.
-- App-close tests bind process identity to the audited executable and never act on a bare PID or process name.
 - Audit CPU, memory, disk writes, and runtime network traffic. The app must not start external service requests.
 - Validate VoiceOver, keyboard navigation, Dynamic Type, contrast, and reduced motion.
 - Choose a source license and obtain Apple distribution capabilities before release.

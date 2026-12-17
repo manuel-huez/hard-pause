@@ -83,7 +83,6 @@ struct TextArgs {
 #[derive(Deserialize)]
 struct RulesArgs {
     rules: policy::Rules,
-    allow_legacy_application_identity: bool,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +95,6 @@ struct RulesComparison {
 struct DraftArgs {
     draft: policy::Draft,
     mutation: bool,
-    allow_legacy_application_identity: bool,
 }
 
 fn args<T: DeserializeOwned>(value: Value) -> Result<T, &'static str> {
@@ -235,16 +233,12 @@ fn dispatch_result(input: &[u8]) -> Result<Value, &'static str> {
         }
         "policy.validate_rules" => {
             let input: RulesArgs = args(request.args)?;
-            policy::validate_rules(&input.rules, input.allow_legacy_application_identity)?;
+            policy::validate_rules(&input.rules)?;
             Ok(json!({}))
         }
         "policy.validate_draft" => {
             let input: DraftArgs = args(request.args)?;
-            let name = policy::validate_draft(
-                &input.draft,
-                input.mutation,
-                input.allow_legacy_application_identity,
-            )?;
+            let name = policy::validate_draft(&input.draft, input.mutation)?;
             Ok(json!({"name": name}))
         }
         _ => Err("unknown_operation"),

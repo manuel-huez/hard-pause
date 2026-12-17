@@ -111,7 +111,7 @@ final class AppModelTests: XCTestCase {
     func testActivationRechecksPermissionAndUnlockRemainsAvailable() async {
         let status = ProtectionStatus(
             serviceVersion: ProtectedServiceContract.serviceVersion, isEnforcing: true, lastAppliedAt: Date(),
-            issues: [], recentApplicationClosures: [])
+            issues: [])
         let snapshot = ProtectedState().snapshot(at: Date(), protection: status)
         let service = ControlledProtectedService(snapshot: snapshot)
         var permission = BrowserPermissionState.granted
@@ -132,7 +132,7 @@ final class AppModelTests: XCTestCase {
             draft: ProtectedBlockDraft(
                 name: "Test",
                 rules: ProtectedRules(
-                    blockedDomains: ["example.com"], blockedApplications: [], blocksStarterAdultSites: false),
+                    blockedDomains: ["example.com"], blocksStarterAdultSites: false),
                 breakDelay: 60, fullUnlockDelay: 60, breakDuration: 60, elapsedDuration: nil),
             phase: .active(naturalEndRemaining: nil))
         permission = .denied
@@ -220,9 +220,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(service.websiteSyncBeginCalls, 0)
     }
 
-    func testPendingWebsiteSyncWaitsWhenTheAppIsBehind() async {
+    func testPendingWebsiteSyncWaitsWhenTheAppIsBehind() async throws {
+        let version = try XCTUnwrap(Int(ProtectedServiceContract.serviceVersion))
         let service = ControlledProtectedService(
-            snapshot: makeSnapshot(serviceVersion: "17"),
+            snapshot: makeSnapshot(serviceVersion: String(version + 1)),
             appleSnapshot: makeAppleSnapshot(
                 phase: .active, enablesAdultFilter: true, websiteSyncOperationID: UUID()))
         let model = AppModel(service: service, automaticallyRefreshes: false)
@@ -690,7 +691,6 @@ final class AppModelTests: XCTestCase {
             name: name,
             rules: ProtectedRules(
                 blockedDomains: ["example.com"],
-                blockedApplications: [],
                 blocksStarterAdultSites: false
             ),
             protectionMode: protectionMode,
@@ -719,15 +719,13 @@ final class AppModelTests: XCTestCase {
             blocks: blocks,
             effectiveRestrictions: EffectiveRestrictions(
                 blockedDomains: [],
-                blockedApplications: [],
                 contributingBlockIDs: []
             ),
             protection: ProtectionStatus(
                 serviceVersion: serviceVersion,
                 isEnforcing: true,
                 lastAppliedAt: Date(timeIntervalSince1970: 100),
-                issues: [],
-                recentApplicationClosures: []
+                issues: []
             )
         )
     }

@@ -44,17 +44,13 @@ final class ProtectedBlockTests: XCTestCase {
 
     func testActiveBlockCanGainRulesWithoutChangingItsCommitment() throws {
         var state = ProtectedState()
-        let original = makeDraft(
-            domains: ["example.com"],
-            applications: [makeApplication("org.example.old", name: "Old")]
-        )
+        let original = makeDraft(domains: ["example.com"])
         let created = try state.create(original)
         try state.activate(id: created.id, expectedRevision: created.revision, at: reading(0))
         let active = try XCTUnwrap(state.blocks.first)
         let addedRules = original.rules.adding(
             domains: ["new.example"],
             urlPatterns: ["*.new.example"],
-            applications: [makeApplication("org.example.new", name: "New")],
             adultWebsites: true
         )
         let strengthened = ProtectedBlockDraft(
@@ -77,7 +73,6 @@ final class ProtectedBlockTests: XCTestCase {
             Set(state.effectiveRestrictions().blockedDomains),
             Set(["example.com", "new.example", "www.new.example"])
         )
-        XCTAssertEqual(state.effectiveRestrictions().blockedApplications.count, 2)
         try state.validateForPersistence()
 
         XCTAssertThrowsError(
@@ -216,13 +211,11 @@ final class ProtectedBlockTests: XCTestCase {
     }
 
     func testOverlappingBlocksKeepSharedRestrictionDuringOneBlocksBreak() throws {
-        let app = makeApplication("org.example.chat", name: "Chat")
         var state = ProtectedState()
         let first = try state.create(
             makeDraft(
                 name: "First",
                 domains: ["shared.example", "first.example"],
-                applications: [app],
                 breakDelay: 60,
                 breakDuration: 180
             )
@@ -230,8 +223,7 @@ final class ProtectedBlockTests: XCTestCase {
         let second = try state.create(
             makeDraft(
                 name: "Second",
-                domains: ["shared.example", "second.example"],
-                applications: [app]
+                domains: ["shared.example", "second.example"]
             )
         )
         try state.activate(id: first.id, expectedRevision: first.revision, at: reading(0))
@@ -242,13 +234,11 @@ final class ProtectedBlockTests: XCTestCase {
             Set(restrictions.blockedDomains),
             Set(["first.example", "second.example", "shared.example"])
         )
-        XCTAssertEqual(restrictions.blockedApplications, [app])
 
         try state.request(.breakAccess, id: first.id, at: reading(0))
         state.advance(to: reading(60))
         restrictions = state.effectiveRestrictions()
         XCTAssertEqual(Set(restrictions.blockedDomains), Set(["second.example", "shared.example"]))
-        XCTAssertEqual(restrictions.blockedApplications, [app])
         XCTAssertEqual(restrictions.contributingBlockIDs, [second.id])
     }
 
@@ -464,22 +454,6 @@ final class ProtectedBlockTests: XCTestCase {
         XCTAssertEqual(Set(restored.effectiveRestrictions().contributingBlockIDs), Set([first.id, second.id]))
     }
 
-    func testNewApplicationRuleRequiresSignedIdentity() {
-        let legacyApplication = ProtectedApplication(
-            bundleIdentifier: "org.example.legacy",
-            displayName: "Legacy",
-            designatedRequirement: nil
-        )
-        let draft = makeDraft(applications: [legacyApplication])
-
-        XCTAssertThrowsError(try draft.validatedForMutation()) { error in
-            XCTAssertEqual(
-                error as? ProtectedStateError,
-                .invalid("Choose the application again so Hard Pause can save its signed identity.")
-            )
-        }
-    }
-
     func testDomainRulesPreserveExactHostAndAcceptLiteralAddresses() {
         XCTAssertEqual(DomainRule.normalize(" HTTPS://WWW.Example.COM/path "), "www.example.com")
         XCTAssertNil(DomainRule.normalize("*.example.com"))
@@ -498,7 +472,7 @@ final class ProtectedBlockTests: XCTestCase {
         XCTAssertEqual(URLPatternRule.normalize("e\u{301}.example/read"), "é.example/read")
         let rules = ProtectedRules(
             blockedDomains: ["e\u{301}.example", "क\u{93F}.example"],
-            blockedApplications: [], blocksStarterAdultSites: false
+            blocksStarterAdultSites: false
         )
         XCTAssertEqual(rules.blockedDomains, ["é.example", "कि.example"])
         try rules.validateForPersistence()
@@ -643,7 +617,6 @@ final class ProtectedBlockTests: XCTestCase {
     func testWildcardRulesIncludeCommonHostCoverage() throws {
         let rules = ProtectedRules(
             blockedDomains: [],
-            blockedApplications: [],
             blocksStarterAdultSites: false,
             blockedURLPatterns: [" *.Example.COM ", "example.com/r/focus", "*.example.com"]
         )
@@ -668,7 +641,7 @@ final class ProtectedBlockTests: XCTestCase {
 
     func testNetworkAliasesAreDeduplicatedAndPersistedAsExactRules() throws {
         let rules = ProtectedRules(
-            blockedDomains: ["example.com", "www.example.com"], blockedApplications: [],
+            blockedDomains: ["example.com", "www.example.com"],
             blocksStarterAdultSites: false, blockedURLPatterns: ["*.example.com", "*.example.com"]
         )
         XCTAssertEqual(rules.blockedDomains, ["example.com", "www.example.com"])
@@ -678,7 +651,7 @@ final class ProtectedBlockTests: XCTestCase {
 
     func testProtectedRulesDecodeLegacyDataWithoutURLPatterns() throws {
         let legacy = Data(
-            #"{"blockedDomains":["example.com"],"blockedApplications":[],"blockedAdultDomains":[]}"#.utf8
+            #"{"blockedDomains":["example.com"],"blockedAdultDomains":[]}"#.utf8
         )
 
         let rules = try JSONDecoder().decode(ProtectedRules.self, from: legacy)
@@ -692,7 +665,6 @@ final class ProtectedBlockTests: XCTestCase {
         for patterns in [["foo.*.example"], ["*.example.com", "*.example.com"]] {
             let rules = ProtectedRules(
                 blockedDomains: [],
-                blockedApplications: [],
                 blockedAdultDomains: [],
                 adultRulesVersion: nil,
                 blockedURLPatterns: patterns
@@ -798,19 +770,10 @@ final class ProtectedBlockTests: XCTestCase {
         )
     }
 
-    private func makeApplication(_ identifier: String, name: String) -> ProtectedApplication {
-        ProtectedApplication(
-            bundleIdentifier: identifier,
-            displayName: name,
-            designatedRequirement: "identifier \"\(identifier)\" and anchor apple generic"
-        )
-    }
-
     private func makeDraft(
         name: String = "Focus",
         domains: [String] = ["example.com"],
         urlPatterns: [String] = [],
-        applications: [ProtectedApplication] = [],
         protectionMode: ProtectionMode = .softLock,
         breakDelay: TimeInterval = 60,
         fullUnlockDelay: TimeInterval = 180,
@@ -821,7 +784,6 @@ final class ProtectedBlockTests: XCTestCase {
             name: name,
             rules: ProtectedRules(
                 blockedDomains: domains,
-                blockedApplications: applications,
                 blocksStarterAdultSites: false,
                 blockedURLPatterns: urlPatterns
             ),

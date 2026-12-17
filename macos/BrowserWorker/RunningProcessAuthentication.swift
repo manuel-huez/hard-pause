@@ -15,7 +15,6 @@ protocol RunningProcessAuthenticating: AnyObject {
         effectiveUserIdentifier: uid_t,
         matchingSigningIdentifiers: Set<String>
     ) -> [AuditedRunningProcess]
-    func satisfies(_ process: AuditedRunningProcess, requirement: String) -> Bool
     func refresh(_ process: AuditedRunningProcess) -> AuditedRunningProcess?
     func terminate(_ process: AuditedRunningProcess) -> Bool
 }
@@ -79,15 +78,6 @@ final class SystemRunningProcessAuthenticator: RunningProcessAuthenticating {
             candidate.deleteLastPathComponent()
         }
         return nil
-    }
-
-    func satisfies(_ process: AuditedRunningProcess, requirement: String) -> Bool {
-        guard let code = code(for: process.auditTokenData) else { return false }
-        var parsed: SecRequirement?
-        guard SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess,
-            let parsed
-        else { return false }
-        return SecCodeCheckValidity(code, [], parsed) == errSecSuccess
     }
 
     func refresh(_ process: AuditedRunningProcess) -> AuditedRunningProcess? {
