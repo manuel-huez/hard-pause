@@ -69,14 +69,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Check Swift formatting
+        id: pre_push_swift_format
         run: xcrun swift-format lint --strict --recursive ios/App ios/Shared ios/Extensions ios/Tests ios/UITests macos/App macos/BrowserWorker macos/Core macos/Service macos/CLI macos/Tests macos/ServiceTests
       - name: Check portable core
+        id: pre_push_portable_core
         run: |
           cargo fmt --manifest-path core/rust/Cargo.toml --check
           cargo clippy --manifest-path core/rust/Cargo.toml --locked --all-targets -- -D warnings
           cargo test --manifest-path core/rust/Cargo.toml --locked
       - name: Install Apple Rust targets
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+        run: rustup target add aarch64-apple-darwin aarch64-apple-ios
       - name: Generate native projects
         run: |
           brew install xcodegen
@@ -85,22 +87,45 @@ jobs:
           python3 scripts/check-project-settings.py
           python3 scripts/test_project_settings.py
       - name: Test macOS
-        run: xcodebuild -project macos/HardPause.xcodeproj -scheme HardPause -destination 'platform=macOS' -derivedDataPath build/macos -resultBundlePath build/macos-tests.xcresult CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
+        run: scripts/check-native.sh macos -resultBundlePath build/macos-tests.xcresult
+      - name: Build iOS device app and extensions
+        run: scripts/check-native.sh ios-device
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-test-results
+          path: build/*.xcresult
+          retention-days: 7
+  ios-simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Ensure iOS simulator runtime
         run: |
           if ! xcrun simctl list runtimes available | rg -q 'iOS 26'; then
             xcodebuild -downloadPlatform iOS
           fi
-      - name: Test iOS
-        shell: bash
+      - name: Generate iOS project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec ios/project.yml
+      - name: Start simulator while building
         run: |
           device_id=$(python3 scripts/select-simulator.py)
-          xcodebuild -project ios/HardPause.xcodeproj -scheme HardPause -destination "platform=iOS Simulator,id=$device_id" -derivedDataPath build/ios -resultBundlePath build/ios-tests.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
-      - name: Build iOS device app and extensions
-        run: xcodebuild -project ios/HardPause.xcodeproj -scheme HardPause -destination 'generic/platform=iOS' -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+          xcrun simctl boot "$device_id"
+          echo "DEVICE_ID=$device_id" >> "$GITHUB_ENV"
+      - name: Install simulator Rust target
+        run: rustup target add aarch64-apple-ios-sim
+      - name: Test iOS
+        run: scripts/check-native.sh ios "$DEVICE_ID" -resultBundlePath build/ios-tests.xcresult
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: native-test-results
+          name: ios-test-results
           path: build/*.xcresult
           retention-days: 7
