@@ -47,6 +47,7 @@ final class AppleProtectionModel: ObservableObject {
     private func failAutomation(_ request: AutomationRequest, message: String) {
         automationRequest = request
         showsAutomationConfirmation = false
+        diagnosticURL = ScreenTimeDiagnostics().latest(since: automationStarted)
         automationResult = .failure(message)
     }
 
@@ -163,7 +164,13 @@ final class AppleProtectionModel: ObservableObject {
     @Published private(set) var codeCheck: Bool?
     @Published private(set) var setupNeedsCurrentCode = false
     private var checkedSetupOperationID: UUID?
-    @Published private(set) var activity: Activity?
+    private var automationStarted = Date()
+    private(set) var diagnosticURL: URL?
+    @Published private(set) var activity: Activity? {
+        didSet {
+            if oldValue == nil, activity != nil { automationStarted = Date() }
+        }
+    }
     @Published private(set) var message: String?
     @Published private(set) var hasError = false
     @Published private(set) var nativeWebsites: AppleScreenTimeWebsites?

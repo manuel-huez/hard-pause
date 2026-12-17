@@ -1,7 +1,108 @@
+import ApplicationServices
 import XCTest
 
 final class ScreenTimeUIStringsTests: XCTestCase {
-    func testInstalledURLFormLabelsAreLoadedForWebsiteSync() throws {
+    private typealias Node = [String: Any]
+
+    private func labels(_ node: Node) -> [String] {
+        ScreenTimeAX.labels(node, read: { $0[$1] })
+    }
+
+    func testPasscodeFieldAndHeadingAcrossSettingsVersions() {
+        let strings = ScreenTimeUIStrings(values: [
+            "Passcode": ["Passcode", "Code"], "Enter new Screen Time passcode": ["Enter new Screen Time passcode"],
+            "RecoveryAppleIDAlertTitle": ["Recovery"],
+        ])
+        func field(_ node: Node, focusable: Bool = false) -> Bool {
+            strings.passcodeField(
+                role: node[kAXRoleAttribute] as? String ?? "", subrole: node[kAXSubroleAttribute] as? String ?? "",
+                labels: labels(node), focusable: focusable || node[kAXFocusedAttribute] as? Bool == true)
+        }
+        XCTAssertTrue(field([kAXRoleAttribute: "AXSecureTextField"]))
+        XCTAssertTrue(field([kAXRoleAttribute: kAXTextFieldRole, kAXSubroleAttribute: "AXPasscodeBox"]))
+        XCTAssertTrue(field([kAXRoleAttribute: kAXTextFieldRole, kAXSubroleAttribute: kAXSecureTextFieldSubrole]))
+        let box: Node = [
+            kAXRoleAttribute: kAXUnknownRole, kAXDescriptionAttribute: "Passcode", kAXFocusedAttribute: true,
+        ]
+        XCTAssertTrue(field(box))
+        let linked: Node = [kAXRoleAttribute: "NewRole", kAXTitleUIElementAttribute: [kAXHelpAttribute: "Code"]]
+        XCTAssertTrue(field(linked, focusable: true))
+        XCTAssertFalse(field(linked))
+        XCTAssertFalse(field([kAXDescriptionAttribute: "Forgot Passcode?"], focusable: true))
+        let title = "Enter new Screen Time passcode"
+        for heading: Node in [
+            [kAXRoleAttribute: kAXStaticTextRole, kAXValueAttribute: title],
+            [kAXRoleAttribute: "AXHeading", kAXDescriptionAttribute: title],
+            [kAXRoleAttribute: "NewRole", kAXTitleUIElementAttribute: [kAXTitleAttribute: title]],
+        ] {
+            let text = [heading, box].flatMap(labels)
+            XCTAssertEqual(strings.passcodeStage(labels: text), .create)
+            XCTAssertNil(strings.passcodeStage(labels: text, expected: .confirm))
+            XCTAssertNil(strings.passcodeStage(labels: text + ["Recovery"], expected: .create))
+        }
+    }
+
+    func testLockControlPrefersIdentifierThenLocalizedLabelAndRejectsTies() {
+        let key = "Lock Screen Time Settings"
+        let strings = ScreenTimeUIStrings(values: [key: ["Verrouiller"]])
+        let checkbox: Node = [
+            kAXRoleAttribute: kAXCheckBoxRole, kAXTitleAttribute: "Verrouiller", kAXValueAttribute: 1,
+        ]
+        let button: Node = [kAXRoleAttribute: kAXButtonRole, kAXDescriptionAttribute: "Verrouiller"]
+        let changed: Node = [kAXRoleAttribute: "NewRole", kAXIdentifierAttribute: "add-screen-time-passcode"]
+        func hits(_ nodes: [Node]) -> [Node] {
+            strings.candidates(
+                in: nodes, ids: ["add-screen-time-passcode"], keys: [key], roles: [kAXCheckBoxRole, kAXButtonRole],
+                identifier: { $0[kAXIdentifierAttribute] as? String ?? "" },
+                role: { $0[kAXRoleAttribute] as? String ?? "" }, labels: labels, actionable: { _ in true })
+        }
+        XCTAssertEqual(labels(checkbox), ["Verrouiller"])
+        XCTAssertEqual(hits([checkbox]).count, 1)
+        XCTAssertEqual(hits([button]).count, 1)
+        XCTAssertEqual(hits([checkbox, button]).count, 2)
+        XCTAssertEqual(hits([checkbox, button, changed]).first?[kAXRoleAttribute] as? String, "NewRole")
+        let alternate: Node = [kAXRoleAttribute: "NewRole", kAXHelpAttribute: "Verrouiller"]
+        XCTAssertEqual(hits([alternate]).count, 1)
+        XCTAssertEqual(hits([alternate, button]).first?[kAXRoleAttribute] as? String, kAXButtonRole)
+    }
+
+    func testDiagnosticNeverReadsFieldValuesOrEmitsDigits() {
+        let strings = ScreenTimeUIStrings(values: ["Passcode": ["Passcode"]])
+        for role in ["AXSecureTextField", kAXUnknownRole, "NewRole"] {
+            let node: Node = [
+                kAXRoleAttribute: role, kAXValueAttribute: "private", kAXDescriptionAttribute: "Passcode",
+                kAXIdentifierAttribute: "field-١٢٣٤", kAXHelpAttribute: "1234", kAXFocusedAttribute: true,
+                kAXTitleUIElementAttribute: [kAXValueAttribute: "private"],
+            ]
+            let line = ScreenTimeAX.line(node, strings: strings) { element, key in
+                XCTAssertNotEqual(key, kAXValueAttribute)
+                return element[key]
+            }
+            XCTAssertTrue(line.contains(role))
+            XCTAssertTrue(line.contains("focused=yes"))
+            XCTAssertFalse(line.contains("private"))
+            XCTAssertFalse(line.contains(where: \.isNumber))
+        }
+    }
+
+    func testFailureReportsArePrivateAndKeepOnlyTheFiveNewest() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reports = ScreenTimeDiagnostics(directory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let start = Date()
+        for index in 1...7 { try reports.save("step-\(index)") }
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        XCTAssertEqual(
+            try files.map { try String(contentsOf: $0, encoding: .utf8) }.sorted(),
+            ["step-3", "step-4", "step-5", "step-6", "step-7"])
+        let latest = try XCTUnwrap(reports.latest(since: start))
+        XCTAssertEqual(try String(contentsOf: latest, encoding: .utf8), "step-7")
+        XCTAssertNil(reports.latest(since: .distantFuture))
+        let attributes = try FileManager.default.attributesOfItem(atPath: latest.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+    }
+
+    func testInstalledPasscodeAndWebsiteLabelsAreLoaded() throws {
         let bundle = try XCTUnwrap(
             Bundle(path: "/System/Library/ExtensionKit/Extensions/ScreenTimePreferencesExtension.appex"))
         let url = try XCTUnwrap(bundle.url(forResource: "Localizable", withExtension: "loctable"))
@@ -11,6 +112,9 @@ final class ScreenTimeUIStringsTests: XCTestCase {
         let labels = translations.values.compactMap { $0["URLHeaderAndLabel"] as? String }
         XCTAssertFalse(labels.isEmpty)
         let strings = ScreenTimeUIStrings()
+        if #available(macOS 27, *) {
+            XCTAssertTrue(strings.matches("Passcode", keys: ["Passcode"]))
+        }
         for label in labels {
             XCTAssertTrue(strings.matches(label, keys: ["URLHeaderAndLabel"]))
         }

@@ -187,3 +187,42 @@ enum ScreenTimeReply: Codable {
     case rating(AppleAppAgeRating)
     case failure(AppleScreenTimeAutomationError)
 }
+
+/// The app and its worker share the user's log directory and serialize Screen Time operations.
+struct ScreenTimeDiagnostics {
+    var directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Hard Pause")
+
+    private func reports() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.wholeMatch(of: #/screen-time-[0-9]{16}\.txt/#) != nil }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    func latest(since date: Date) -> URL? {
+        guard let report = try? reports().first,
+            let created = try? report.resourceValues(forKeys: [.creationDateKey]).creationDate, created >= date
+        else { return nil }
+        return report
+    }
+
+    func save(_ snapshot: String) throws {
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let timestamp = Int64(Date().timeIntervalSince1970 * 1_000_000)
+        let file = directory.appendingPathComponent("screen-time-\(timestamp).txt")
+        let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: Data(snapshot.utf8))
+            try handle.close()
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        for old in try reports().dropFirst(5) {
+            // Unlink only a file, never a directory with a matching name.
+            _ = unlink(old.path)
+        }
+    }
+}
