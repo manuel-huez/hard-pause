@@ -381,11 +381,13 @@ private actor ScreenTimeAccessibilityWorker {
         let page = try await managementControls()
         let lock = try passcodeState(in: page.controls)
         if lock.locked {
-            guard let turnOff = lock.action else {
-                throw AppleScreenTimeAutomationError.missingControl("Turn Off Screen Time Passcode")
+            if let turnOff = lock.action {
+                try press(turnOff)
+                try await settle()
+            } else {
+                try await openPasscodeAction(
+                    in: page.controls, ids: ["turn-off-screen-time-passcode"], keys: ["Turn Off Screen Time Passcode"])
             }
-            try press(turnOff)
-            try await settle()
             try await enterCode(passcode, from: .authenticate, expecting: .closed)
         }
         guard try !passcodeState(in: personalControls()).locked else {
@@ -730,11 +732,20 @@ private actor ScreenTimeAccessibilityWorker {
     }
 
     private func openChangePasscode(in controls: [AXUIElement]) async throws {
+        try await openPasscodeAction(in: controls, ids: [], keys: ["Change Screen Time Passcode"])
+    }
+
+    /// macOS 27 first asks whether to change or turn off the passcode. Pick the choice by its exact label.
+    private func openPasscodeAction(in controls: [AXUIElement], ids: [String], keys: [String]) async throws {
         let change = try control(
             in: controls, ids: ["change-screen-time-passcode"],
             keys: ["Change Screen Time Passcode", "Change Passcode…"])
         try press(change)
         try await settle()
+        if (try? codePrompt()) == nil, let chooser = try credentialPrompt() {
+            try press(try control(in: nodes(chooser), ids: ids, keys: keys))
+            try await settle()
+        }
         _ = try codePrompt()
     }
 
@@ -1106,8 +1117,8 @@ private actor ScreenTimeAccessibilityWorker {
         return (try personalControls(), true)
     }
 
-    /// The action adds the passcode when unlocked, or turns it off when locked. macOS 27 has no
-    /// turn-off control on this page, so a locked state can have no action.
+    /// The action adds the passcode when unlocked, or turns it off when locked. macOS 27 puts
+    /// turn-off behind Change Screen Time Passcode, so a locked state can have no action.
     private func passcodeState(in controls: [AXUIElement]) throws -> (locked: Bool, action: AXUIElement?) {
         let add = try lockControl(controls)
         let remove = try find(
