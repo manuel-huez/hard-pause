@@ -46,7 +46,7 @@ struct ContentView: View {
     var body: some View {
         Group {
             if model.setupState == .checking && !model.hasCompletedSetup
-                && !model.isRecoveringServiceConnection
+                && !model.isRecoveringServiceConnection && !model.needsAppUpdate && model.updateProgress == nil
             {
                 ProgressView("Checking protection…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,11 +158,8 @@ struct ContentView: View {
             if url.scheme == "hardpause", url.host == "check-for-updates" {
                 NSApp.activate()
                 NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
-                Task {
-                    await model.refresh()
-                    await model.probeBrowserWorkerReadiness()
-                    updater.checkForUpdates()
-                }
+                selection = .home
+                updater.checkForUpdates()
                 return
             }
             if model.showBrowserAccess(url) {

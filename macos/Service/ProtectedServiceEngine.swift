@@ -78,21 +78,33 @@ final class ProtectedServiceEngine: @unchecked Sendable {
 
     func list() -> ProtectedServiceSnapshot {
         withLock {
-            let reading = clock.read()
-            do {
-                if state.liveUpdateGate == nil && !readOnlyUntilFinalize {
-                    try resumePendingCommitLocked(at: reading)
-                    try reconcileLocked(at: reading, forceCheckpoint: false)
-                }
-            } catch {
-                recordRuntimeIssue(
-                    code: "state_checkpoint_failed",
-                    message: error.localizedDescription,
-                    blockIDs: currentRestrictions().contributingBlockIDs
-                )
-            }
+            let reading = refreshLocked()
             return snapshotLocked(at: reading.wallTime)
         }
+    }
+
+    func protectionStatus() -> ProtectionStatus {
+        withLock {
+            _ = refreshLocked()
+            return protectionStatusLocked()
+        }
+    }
+
+    private func refreshLocked() -> ClockReading {
+        let reading = clock.read()
+        do {
+            if state.liveUpdateGate == nil && !readOnlyUntilFinalize {
+                try resumePendingCommitLocked(at: reading)
+                try reconcileLocked(at: reading, forceCheckpoint: false)
+            }
+        } catch {
+            recordRuntimeIssue(
+                code: "state_checkpoint_failed",
+                message: error.localizedDescription,
+                blockIDs: currentRestrictions().contributingBlockIDs
+            )
+        }
+        return reading
     }
 
     func create(_ request: ProtectedCreateRequest) throws -> ProtectedServiceSnapshot {
@@ -362,19 +374,7 @@ final class ProtectedServiceEngine: @unchecked Sendable {
 
     private func tick() {
         withLock {
-            let reading = clock.read()
-            do {
-                if state.liveUpdateGate == nil && !readOnlyUntilFinalize {
-                    try resumePendingCommitLocked(at: reading)
-                    try reconcileLocked(at: reading, forceCheckpoint: false)
-                }
-            } catch {
-                recordRuntimeIssue(
-                    code: "state_checkpoint_failed",
-                    message: error.localizedDescription,
-                    blockIDs: currentRestrictions().contributingBlockIDs
-                )
-            }
+            let reading = refreshLocked()
             if needsEnforcementRetry,
                 reading.continuousTime - lastRetryContinuous >= enforcementRetryInterval
             {
@@ -595,8 +595,12 @@ final class ProtectedServiceEngine: @unchecked Sendable {
     }
 
     private func snapshotLocked(at date: Date) -> ProtectedServiceSnapshot {
+        state.snapshot(at: date, protection: protectionStatusLocked())
+    }
+
+    private func protectionStatusLocked() -> ProtectionStatus {
         let issues = Array((runtimeIssues + enforcementIssues).prefix(16))
-        let status = ProtectionStatus(
+        return ProtectionStatus(
             serviceVersion: ProtectedServiceContract.serviceVersion,
             isEnforcing: issues.isEmpty,
             lastAppliedAt: lastAppliedAt,
@@ -604,7 +608,6 @@ final class ProtectedServiceEngine: @unchecked Sendable {
             releaseVersion: ReleaseVersion.version,
             releaseBuild: ReleaseVersion.build
         )
-        return state.snapshot(at: date, protection: status)
     }
 
     private func phaseKinds(in state: ProtectedState) -> [UUID: Int] {

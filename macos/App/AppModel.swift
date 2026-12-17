@@ -41,12 +41,14 @@ final class AppModel: ObservableObject {
     }
     private var lastConfirmedBrowserChecks: ContinuousClock.Instant?
     private var missedBrowserProbe = false
-    @Published private(set) var installedAppBuild: UInt64?
+    @Published private var installationStatus: ProtectedServiceUpdateInstallationStatus?
+    var installedAppBuild: UInt64? { installationStatus?.installedAppBuild }
     private var replacementBuild: UInt64? {
-        guard let installedAppBuild, let build = UInt64(ReleaseVersion.build), installedAppBuild > build else {
-            return nil
-        }
-        return installedAppBuild
+        guard let build = UInt64(ReleaseVersion.build) else { return nil }
+        let latest = max(
+            installedAppBuild ?? 0, UInt64(installationStatus?.releaseBuild ?? "") ?? 0,
+            UInt64(snapshot?.protection.releaseBuild ?? "") ?? 0)
+        return latest > build ? latest : nil
     }
     @Published private var replacementReadiness: BrowserWorkerReadiness?
     private let replacementWorkerProbe: (@MainActor (String) async -> BrowserWorkerReadiness?)?
@@ -122,7 +124,8 @@ final class AppModel: ObservableObject {
     }
 
     var serviceVersion: ServiceVersion {
-        guard let installed = Int(snapshot?.protection.serviceVersion ?? ""),
+        let versions = [installationStatus?.serviceVersion, snapshot?.protection.serviceVersion]
+        guard let installed = versions.compactMap({ $0.flatMap(Int.init) }).max(),
             let bundled = Int(ProtectedServiceContract.serviceVersion)
         else { return .unknown }
         if installed == bundled { return .current }
@@ -149,6 +152,7 @@ final class AppModel: ObservableObject {
         case download = "Download"
         case protection = "Update protection"
         case access = "Allow access"
+        case install = "Install app"
         case restart = "Restart"
     }
 
@@ -192,9 +196,9 @@ final class AppModel: ObservableObject {
 
     var protectionStatus: ProtectionStatus {
         if let updateProgress { return .updating(updateProgress) }
+        if needsAppUpdate { return .needsAction([.finishUpdate]) }
         guard serviceAvailability == .ready, serviceVersion != .unknown else { return .unknown }
         guard serviceIsHealthy else { return .needsAction([.retryService]) }
-        if needsAppUpdate { return .needsAction([.finishUpdate]) }
         var actions: [ProtectionAction] = []
         if serviceVersion == .older { actions.append(.updateProtection) }
         if !browserChecksReady {
@@ -264,6 +268,19 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
     }
 
+    func requestServiceUpdate(from bundle: URL) async throws {
+        guard !needsAppUpdate else { throw ServiceFirstUpdate.Failure.appUnavailable }
+        _ = try await service.requestManagedUpdate(bundlePath: bundle.path)
+    }
+
+    func updateInstallationStatus() async throws -> ProtectedServiceUpdateInstallationStatus {
+        let status = try await service.updateInstallationStatus()
+        try Task.checkCancellation()
+        if installedAppBuild != status.installedAppBuild { replacementReadiness = nil }
+        installationStatus = status
+        return status
+    }
+
     func refresh() async {
         guard !isBusy, !isRefreshing, !hasPendingMutation, !isRecoveringAppAfterUpdate else { return }
         isRefreshing = true
@@ -271,17 +288,16 @@ final class AppModel: ObservableObject {
         let requestStartedAt = SystemClock.read().continuousTime
         do {
             let latest = try await service.list()
-            if (Int(latest.protection.serviceVersion) ?? 0) >= 8,
-                let status = try? await service.updateInstallationStatus()
-            {
-                if installedAppBuild != status.installedAppBuild { replacementReadiness = nil }
-                installedAppBuild = status.installedAppBuild
+            if (Int(latest.protection.serviceVersion) ?? 0) >= 8 {
+                _ = try? await updateInstallationStatus()
             }
             accept(latest)
             serviceAvailability = .ready
             secondsSinceIdleRefresh = 0
             updateSetupState()
         } catch {
+            // A newer service can still identify itself when its snapshot cannot be read.
+            _ = try? await updateInstallationStatus()
             markServiceUnavailable(
                 error.localizedDescription,
                 elapsed: SystemClock.read().continuousTime - requestStartedAt,
@@ -696,7 +712,7 @@ final class AppModel: ObservableObject {
         guard !needsAppUpdate else { return }
         do {
             if serviceCanUpdateWithoutApproval {
-                _ = try await service.requestManagedUpdate(bundlePath: Bundle.main.bundleURL.path)
+                try await requestServiceUpdate(from: Bundle.main.bundleURL)
                 lastServiceUpdateRequest = Date()
             } else {
                 try await serviceInstallAction(serviceVersion == .older, liveUpdate, activeLegacyUpdate)
@@ -789,7 +805,7 @@ final class AppModel: ObservableObject {
         }
         lastServiceUpdateRequest = Date()
         do {
-            _ = try await service.requestManagedUpdate(bundlePath: Bundle.main.bundleURL.path)
+            try await requestServiceUpdate(from: Bundle.main.bundleURL)
             serviceUpdateRetryInterval = 300
         } catch {
             serviceUpdateRetryInterval = 30

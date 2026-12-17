@@ -7,7 +7,9 @@ import Sparkle
 final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     private weak var model: AppModel?
     private var controller: SPUStandardUpdaterController?
-    private let service = ProtectedServiceClient()
+    nonisolated private static let updateTimeout: Duration = .seconds(300)
+    private var preparation: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
     private var approvedUpdate: ServiceFirstUpdate?
     private var installationCheck: Task<Void, Never>?
     private var installationApproval: (build: UInt64, checkedAt: ContinuousClock.Instant)?
@@ -28,9 +30,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     var isConfigured: Bool { controller != nil }
 
     var canCheckForUpdates: Bool {
-        controller?.updater.canCheckForUpdates == true && Self.canStartCheck(model)
+        controller?.updater.canCheckForUpdates == true && Self.canUpdate(model)
             && !installationIsStarting && !isPreparingUpdate
-            && model?.isRecoveringAppAfterUpdate != true
     }
 
     func checkForUpdates() {
@@ -44,30 +45,65 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
                     : "App updates are unavailable in this build.")
             return
         }
+        if let controller, controller.updater.sessionInProgress, approvedUpdate != nil {
+            if case .failed = model?.updateProgress {
+                model?.updateProgress = .running(.install)
+                startDeadline(Self.updateTimeout)
+            }
+            controller.checkForUpdates(nil)
+            return
+        }
+        beginUpdate(latest: ServiceFirstUpdate.latest) { [weak self] in
+            self?.controller?.checkForUpdates(nil)
+        }
+    }
+
+    func beginUpdate(
+        timeout: Duration = AppUpdater.updateTimeout,
+        latest: @escaping () async throws -> ServiceFirstUpdate,
+        install: @escaping () -> Void
+    ) {
         model?.updateProgress = .running(.download)
         isPreparingUpdate = true
         approvedUpdate = nil
         installationApproval = nil
-        Task { @MainActor in
+        startDeadline(timeout)
+        preparation = Task { @MainActor in
             defer {
-                isPreparingUpdate = false
-                recoverAfterUpdateIfNeeded()
+                if !Task.isCancelled {
+                    preparation = nil
+                    isPreparingUpdate = false
+                    recoverAfterUpdateIfNeeded()
+                }
             }
             do {
-                let update = try await ServiceFirstUpdate.latest()
+                let update = try await latest()
+                try Task.checkCancellation()
                 try await prepareService(for: update)
-                if update.build > UInt64(ReleaseVersion.build) ?? 0 {
-                    model?.updateProgress = .running(.restart)
-                }
-                controller?.checkForUpdates(nil)
+                try Task.checkCancellation()
+                approvedUpdate = update
+                model?.updateProgress = .running(.install)
+                install()
             } catch {
+                guard !Task.isCancelled else { return }
+                failUpdate(error)
                 if AppUpdateRecovery.currentImageWasRemoved() {
-                    model?.updateProgress = nil
                     recoveryMessage = "The running app copy was replaced. Select Retry to check the connection."
-                } else {
-                    failUpdate(error)
                 }
             }
+        }
+    }
+
+    private func startDeadline(_ timeout: Duration) {
+        deadline?.cancel()
+        deadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            guard let self else { return }
+            self.preparation?.cancel()
+            self.preparation = nil
+            self.isPreparingUpdate = false
+            self.cancelInstallationCheck()
+            self.failUpdate(ServiceFirstUpdate.Failure.timedOut)
         }
     }
 
@@ -84,35 +120,28 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             return installationIsStarting && approvedUpdate?.build == approval.build
                 && approval.checkedAt.duration(to: .now) < .seconds(5) && Self.canUpdate(model)
         }
-        guard installationIsStarting, installationCheck == nil else { return false }
+        guard installationIsStarting, installationCheck == nil, let approvedUpdate else { return false }
         installationCheck = Task { @MainActor [weak self] in
             guard let self else { return }
-            let safe = await self.checkInstallationSafety()
+            let safe = await self.checkInstallationSafety(build: approvedUpdate.build)
             guard !Task.isCancelled else { return }
             self.installationCheck = nil
-            guard safe, let update = self.approvedUpdate else {
+            guard safe, self.installationIsStarting, self.approvedUpdate?.build == approvedUpdate.build else {
                 self.failUpdate(ServiceFirstUpdate.Failure.restartNotSafe)
                 return
             }
-            self.installationApproval = (update.build, .now)
+            self.installationApproval = (approvedUpdate.build, .now)
             NSApplication.shared.terminate(nil)
         }
         return false
     }
 
-    private func checkInstallationSafety() async -> Bool {
-        guard
-            installationIsStarting,
-            let approvedUpdate,
-            Self.canUpdate(model),
-            let status = try? await service.updateInstallationStatus(),
-            status.installedAppBuild == approvedUpdate.build,
-            let latest = try? await service.list(),
-            latest.protection.releaseBuild == String(approvedUpdate.build),
-            Self.isSafeToUpdate(latest),
-            await hasBrowserCoverage(for: latest),
-            await model?.replacementWorkerReady(build: approvedUpdate.build) == true,
-            !Task.isCancelled, installationIsStarting, Self.canUpdate(model)
+    func checkInstallationSafety(build: UInt64) async -> Bool {
+        guard let model, Self.canUpdate(model),
+            let status = try? await model.updateInstallationStatus(),
+            status.readyForRestart(build: build),
+            await model.replacementWorkerReady(build: build),
+            !Task.isCancelled, Self.canUpdate(model)
         else { return false }
         return true
     }
@@ -301,6 +330,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         installationIsStarting = true
+        if case .failed = model?.updateProgress { return }
+        model?.updateProgress = .running(.restart)
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
@@ -313,49 +344,54 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
         error: Error?
     ) {
-        guard let error else {
-            if !installationIsStarting { model?.updateProgress = nil }
-            return
-        }
-        if (error as NSError).domain == SUSparkleErrorDomain, (error as NSError).code == SUError.noUpdateError.rawValue
-        {
-            model?.updateProgress = nil
-        } else if approvedUpdate != nil {
-            failUpdate(error)
-        }
+        guard let approvedUpdate else { return }
+        if error == nil && installationIsStarting { return }
+        deadline?.cancel()
+        self.approvedUpdate = nil
         installationIsStarting = false
         cancelInstallationCheck()
-    }
-
-    private static func canStartCheck(_ model: AppModel?) -> Bool {
-        guard let model else { return false }
-        return model.serviceIsHealthy && !model.isBusy && !model.appleProtection.isBusy
-            && !model.hasPendingMutation && !model.isInstallingService && !model.isRecoveringAppAfterUpdate
+        if case .failed = model?.updateProgress { return }
+        if let error {
+            let noUpdate =
+                (error as NSError).domain == SUSparkleErrorDomain
+                && (error as NSError).code == SUError.noUpdateError.rawValue
+            if !noUpdate {
+                failUpdate(error)
+                return
+            }
+            if approvedUpdate.build > UInt64(ReleaseVersion.build) ?? 0 {
+                failUpdate(ServiceFirstUpdate.Failure.appUnavailable)
+                return
+            }
+        }
+        model?.updateProgress = nil
     }
 
     private static func canUpdate(_ model: AppModel?) -> Bool {
-        guard canStartCheck(model), let model, let snapshot = model.snapshot else { return false }
-        return snapshot.blocks.allSatisfy { $0.phase == .inactive }
-            || model.browserWorkerReadyForHandoff
-    }
-
-    private static func isSafeToUpdate(_ snapshot: ProtectedServiceSnapshot) -> Bool {
-        snapshot.protection.isEnforcing && snapshot.protection.issues.isEmpty
+        guard let model else { return false }
+        return !model.isBusy && !model.appleProtection.isBusy && !model.hasPendingMutation
+            && !model.isInstallingService && !model.isRecoveringAppAfterUpdate
     }
 
     private func prepareService(for update: ServiceFirstUpdate) async throws {
         guard let currentBuild = UInt64(ReleaseVersion.build), let model else {
             throw ServiceFirstUpdate.Failure.invalidFeed
         }
+        let appOnly = model.needsAppUpdate
+        model.updateProgress = .running(appOnly ? .install : .protection)
+        let status = try await model.updateInstallationStatus()
         if update.build <= currentBuild {
-            guard !model.needsAppUpdate else { throw ServiceFirstUpdate.Failure.invalidFeed }
-            approvedUpdate = update
+            guard !appOnly && !model.needsAppUpdate else { throw ServiceFirstUpdate.Failure.appUnavailable }
             return
         }
-        let status = try await service.updateInstallationStatus()
-        if status.installedAppBuild < update.build {
+        if status.installedAppBuild != update.build {
+            guard !appOnly, !model.needsAppUpdate, status.installedAppBuild < update.build else {
+                throw ServiceFirstUpdate.Failure.appUnavailable
+            }
+            model.updateProgress = .running(.download)
             let staged = try await update.verifiedBundle()
             defer { try? FileManager.default.removeItem(at: staged.directory) }
+            try Task.checkCancellation()
             let workerURL = staged.bundle.appendingPathComponent("Contents/Resources/HardPauseBrowserWorker.app")
             guard let worker = Bundle(url: workerURL),
                 worker.bundleIdentifier == BrowserWorkerIdentity.bundleIdentifier,
@@ -364,40 +400,26 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             let permissions = try WorkerPermission.requirements(in: info)
             try await waitForWorker(build: status.installedAppBuild, permissions: permissions, replacing: false)
             model.updateProgress = .running(.protection)
-            // A permission prompt can stay open indefinitely. Recheck all safety gates after it.
-            guard let latest = try? await service.list(), Self.isSafeToUpdate(latest),
-                await hasBrowserCoverage(for: latest), Self.canStartCheck(model),
-                try await service.updateInstallationStatus() == status
+            // Recheck both the running service and browser coverage after a permission prompt.
+            guard await model.probeBrowserWorkerReadiness(),
+                try await model.updateInstallationStatus() == status,
+                status.safeToRestartApp == true, !model.needsAppUpdate, Self.canUpdate(model)
             else { throw ServiceFirstUpdate.Failure.serviceDidNotUpdate }
-            _ = try await service.requestManagedUpdate(bundlePath: staged.bundle.path)
+            try await model.requestServiceUpdate(from: staged.bundle)
             try await waitForService(build: update.build)
+        } else if !status.readyForRestart(build: update.build) {
+            throw ServiceFirstUpdate.Failure.serviceDidNotUpdate
         }
-        model.updateProgress = .running(.protection)
-        await model.refresh()
-        guard let installed = try? await service.updateInstallationStatus(),
-            installed.installedAppBuild == update.build,
-            let current = try? await service.list(),
-            installed.serviceVersion == current.protection.serviceVersion,
-            current.protection.releaseBuild == String(update.build),
-            Self.isSafeToUpdate(current)
-        else { throw ServiceFirstUpdate.Failure.serviceDidNotUpdate }
         try await waitForWorker(build: update.build, permissions: [.accessibility], replacing: true)
-        guard await hasBrowserCoverage(for: current), Self.canUpdate(model) else {
-            throw ServiceFirstUpdate.Failure.restartNotSafe
-        }
-        approvedUpdate = update
+        guard try await model.updateInstallationStatus().readyForRestart(build: update.build), Self.canUpdate(model)
+        else { throw ServiceFirstUpdate.Failure.restartNotSafe }
     }
 
     private func waitForService(build: UInt64) async throws {
         for _ in 0..<90 {
+            try Task.checkCancellation()
             if AppUpdateRecovery.currentImageWasRemoved() { throw RecoveryFailure.runningImageRemoved }
-            if let status = try? await service.updateInstallationStatus(),
-                status.installedAppBuild == build,
-                let snapshot = try? await service.list(),
-                status.serviceVersion == snapshot.protection.serviceVersion,
-                snapshot.protection.releaseBuild == String(build),
-                Self.isSafeToUpdate(snapshot)
-            {
+            if let status = try? await model?.updateInstallationStatus(), status.readyForRestart(build: build) {
                 return
             }
             try await Task.sleep(for: .seconds(2))
@@ -406,24 +428,24 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     }
 
     private func waitForWorker(build: UInt64, permissions: [WorkerPermission], replacing: Bool) async throws {
+        try Task.checkCancellation()
         if permissions.isEmpty && !replacing { return }
-        var deadline = ContinuousClock.now.advanced(by: .seconds(90))
-        if replacing { model?.updateProgress = .running(.access) }
-        while ContinuousClock.now < deadline {
+        model?.updateProgress = .running(.access)
+        let startupDeadline = ContinuousClock.now.advanced(by: .seconds(90))
+        while true {
             try Task.checkCancellation()
             if AppUpdateRecovery.currentImageWasRemoved() { throw RecoveryFailure.runningImageRemoved }
-            if let report = await model?.replacementWorkerReadiness(build: build), report.isFresh() {
-                if !permissions.allSatisfy({ $0.confirmed(by: report) }) {
-                    model?.updateProgress = .needsAccess
-                    // Time spent waiting for the person is not a startup failure.
-                    deadline = .now.advanced(by: .seconds(90))
-                } else if !replacing || AppModel.readyForReplacement(report) {
-                    return
-                } else {
-                    model?.updateProgress = .running(.access)
-                }
-            } else if !replacing {
+            let readiness = await model?.replacementWorkerReadiness(build: build)
+            try Task.checkCancellation()
+            if let report = readiness, report.isFresh(),
+                !permissions.allSatisfy({ $0.confirmed(by: report) })
+            {
                 model?.updateProgress = .needsAccess
+            } else if let report = readiness, report.isFresh(), !replacing || AppModel.readyForReplacement(report) {
+                return
+            } else {
+                if ContinuousClock.now >= startupDeadline { break }
+                model?.updateProgress = .running(.access)
             }
             try await Task.sleep(for: .seconds(2))
         }
@@ -435,22 +457,20 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     }
 
     private func failUpdate(_ error: Error) {
+        deadline?.cancel()
         guard let progress = model?.updateProgress else { return }
-        model?.updateProgress = .failed(progress.step, error.localizedDescription)
+        let reason = error is DecodingError ? "Protection sent an unreadable reply." : error.localizedDescription
+        model?.updateProgress = .failed(progress.step, reason)
     }
 
     func retryUpdate() {
         if installationIsStarting {
+            startDeadline(Self.updateTimeout)
             model?.updateProgress = .running(.restart)
             NSApplication.shared.terminate(nil)
         } else {
             checkForUpdates()
         }
-    }
-
-    private func hasBrowserCoverage(for snapshot: ProtectedServiceSnapshot) async -> Bool {
-        if snapshot.blocks.allSatisfy({ $0.phase == .inactive }) { return true }
-        return await model?.probeBrowserWorkerReadiness() == true
     }
 
     private static var hasReleaseConfiguration: Bool {

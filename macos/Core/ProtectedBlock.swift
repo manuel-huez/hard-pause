@@ -70,6 +70,7 @@ struct ProtectedRules: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case blockedDomains
+        case blockedApplications
         case allowedDomains
         case blockedAdultDomains
         case adultRulesVersion
@@ -84,10 +85,9 @@ struct ProtectedRules: Codable, Equatable, Sendable {
             allowedDomains: try container.decodeIfPresent([String].self, forKey: .allowedDomains) ?? [],
             blockedAdultDomains: try container.decode([String].self, forKey: .blockedAdultDomains),
             adultRulesVersion: try container.decodeIfPresent(Int.self, forKey: .adultRulesVersion),
-            blockedURLPatterns: try container.decodeIfPresent(
-                [String].self,
-                forKey: .blockedURLPatterns
-            ) ?? [],
+            blockedURLPatterns: decoder.userInfo[.serviceIPC] != nil
+                ? try container.decode([String].self, forKey: .blockedURLPatterns)
+                : try container.decodeIfPresent([String].self, forKey: .blockedURLPatterns) ?? [],
             blocksAdultWebsites: container.contains(.blocksAdultWebsites)
                 ? try container.decode(Bool.self, forKey: .blocksAdultWebsites) : false
         )
@@ -95,6 +95,10 @@ struct ProtectedRules: Codable, Equatable, Sendable {
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        // Removed in 0.2.27. The 0.2.26 app still requires this array during handoff.
+        if encoder.userInfo[.serviceIPC] != nil {
+            try container.encode([String](), forKey: .blockedApplications)
+        }
         try container.encode(blockedDomains, forKey: .blockedDomains)
         if !allowedDomains.isEmpty { try container.encode(allowedDomains, forKey: .allowedDomains) }
         try container.encode(blockedAdultDomains, forKey: .blockedAdultDomains)
@@ -149,7 +153,7 @@ struct ProtectedBlockDraft: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
         rules = try container.decode(ProtectedRules.self, forKey: .rules)
-        if container.contains(.protectionMode) {
+        if decoder.userInfo[.serviceIPC] != nil || container.contains(.protectionMode) {
             protectionMode = try container.decode(ProtectionMode.self, forKey: .protectionMode)
         } else {
             protectionMode = .softLock
@@ -826,6 +830,7 @@ struct EffectiveRestrictions: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case blockedDomains
+        case blockedApplications
         case contributingBlockIDs
         case blockedURLPatterns
     }
@@ -835,11 +840,21 @@ struct EffectiveRestrictions: Codable, Equatable, Sendable {
         self.init(
             blockedDomains: try container.decode([String].self, forKey: .blockedDomains),
             contributingBlockIDs: try container.decode([UUID].self, forKey: .contributingBlockIDs),
-            blockedURLPatterns: try container.decodeIfPresent(
-                [String].self,
-                forKey: .blockedURLPatterns
-            ) ?? []
+            blockedURLPatterns: decoder.userInfo[.serviceIPC] != nil
+                ? try container.decode([String].self, forKey: .blockedURLPatterns)
+                : try container.decodeIfPresent([String].self, forKey: .blockedURLPatterns) ?? []
         )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        // Removed in 0.2.27. The 0.2.26 app still requires this array during handoff.
+        if encoder.userInfo[.serviceIPC] != nil {
+            try container.encode([String](), forKey: .blockedApplications)
+        }
+        try container.encode(blockedDomains, forKey: .blockedDomains)
+        try container.encode(contributingBlockIDs, forKey: .contributingBlockIDs)
+        try container.encode(blockedURLPatterns, forKey: .blockedURLPatterns)
     }
 }
 
@@ -856,6 +871,15 @@ struct ProtectionIssue: Codable, Equatable, Identifiable, Sendable {
     let blockIDs: [UUID]
 
     var id: String { "\(code):\(blockIDs.map(\.uuidString).joined(separator: ","))" }
+}
+
+extension ProtectionIssue {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        code = try values.decodeIfPresent(String.self, forKey: .code) ?? "unknown"
+        message = try values.decodeIfPresent(String.self, forKey: .message) ?? "Protection needs attention."
+        blockIDs = try values.decodeIfPresent([UUID].self, forKey: .blockIDs) ?? []
+    }
 }
 
 struct ProtectionStatus: Codable, Equatable, Sendable {
@@ -910,7 +934,7 @@ extension String {
 }
 
 struct ProtectedServiceSnapshot: Codable, Equatable, Sendable {
-    let generatedAt: Date
+    let generatedAt: Date?
     let blocks: [ProtectedBlockSnapshot]
     let effectiveRestrictions: EffectiveRestrictions
     let protection: ProtectionStatus

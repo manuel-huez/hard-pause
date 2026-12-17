@@ -221,6 +221,9 @@ targets:
       - Core
       - BrowserWorker/RunningProcessAuthentication.swift
       - App/AppModel.swift
+      - App/AppUpdater.swift
+      - App/AppUpdateRecovery.swift
+      - App/ServiceFirstUpdate.swift
       - BrowserWorker/BrowserPermissionGuard.swift
       - BrowserWorker/AdultRating.swift
       - App/AppleProtectionModel.swift
@@ -245,6 +248,7 @@ targets:
       - target: HardPauseCore
       - sdk: libbsm.tbd
       - sdk: Security.framework
+      - package: Sparkle
   HardPauseServiceTests:
     type: bundle.unit-test
     platform: macOS
