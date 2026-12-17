@@ -258,8 +258,7 @@ struct ProtectedActivation: Codable, Equatable, Sendable {
                 try PauseCoreLifecycle.requestFullUnlock(
                     &lifecycle,
                     at: accumulatedElapsed,
-                    delay: frozenDraft.fullUnlockDelay,
-                    profile: .macOS
+                    delay: frozenDraft.fullUnlockDelay
                 )
             }
         } catch let error as PauseCoreLifecycleError {

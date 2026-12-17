@@ -343,14 +343,6 @@ test('native sleeping and awake first frames match their initial live renderer g
     ['first-frame-awake.svg', 'resting'],
   ]) {
     const svg = readFileSync(join(__dirname, `../mascot/${name}`), 'utf8');
-    const asset = mood === 'resting' ? 'LowLightCharacterAwake' : 'LowLightCharacter';
-    assert.equal(
-      readFileSync(
-        join(__dirname, `../../ios/App/Assets.xcassets/${asset}.imageset/low-light-character.svg`),
-        'utf8',
-      ),
-      svg,
-    );
     const frame = new Engine(mood).sample(0);
     for (const path of [frame.path, ...frame.eyes, frame.mouth])
       assert.ok(svg.includes(`d="${path}"`), `${name} is missing renderer path`);

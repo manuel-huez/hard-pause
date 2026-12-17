@@ -25,22 +25,17 @@ targets:
     sources:
       - App
       - Core
-      - ../ios/Shared/CoreBridge
       - path: ../data/adult-domains
         type: folder
         buildPhase: resources
-      - ../ios/App/Theme.swift
-      - ../ios/App/ScreenTimeCodeBackup.swift
-      - ../ios/App/PauseSeed.swift
-      - ../ios/App/CaretTrackingTextField.swift
       - path: ../web/mascot
         type: folder
         buildPhase: resources
       - path: ../web/mascot/first-frame.svg
         buildPhase: resources
-      - path: ../ios/App/Resources/Fonts/Recursive.ttf
+      - path: Resources/Fonts/Recursive.ttf
         buildPhase: resources
-      - path: ../ios/App/Resources/Fonts/Recursive-OFL.txt
+      - path: Resources/Fonts/Recursive-OFL.txt
         buildPhase: resources
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
@@ -130,7 +125,6 @@ targets:
       - BrowserWorker
       - Core
       - Shared/RunningProcessAuthentication.swift
-      - ../ios/Shared/CoreBridge
       - App/BrowserWorkerIPC.swift
       - App/BrowserWorkerClient.swift
       - App/BrowserProtection.swift
@@ -146,7 +140,7 @@ targets:
       - path: ../web/mascot
         type: folder
         buildPhase: resources
-      - path: ../ios/App/Resources/Fonts/Recursive.ttf
+      - path: Resources/Fonts/Recursive.ttf
         buildPhase: resources
       - path: Resources/BlockedPage
         type: folder
@@ -182,7 +176,6 @@ targets:
       - Service
       - Core
       - Shared/RunningProcessAuthentication.swift
-      - ../ios/Shared/CoreBridge
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Service/SystemKeychainBridge.h
@@ -202,7 +195,6 @@ targets:
     sources:
       - CLI
       - Core
-      - ../ios/Shared/CoreBridge
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../core/rust/include/hard_pause_core.h
@@ -220,12 +212,11 @@ targets:
       - Tests
       - Core
       - Shared/RunningProcessAuthentication.swift
-      - ../ios/Shared/CoreBridge
       - App/AppModel.swift
       - BrowserWorker/BrowserPermissionGuard.swift
       - App/AppleProtectionModel.swift
       - App/AppleScreenTimeAutomation.swift
-      - ../ios/App/ScreenTimeCodeBackup.swift
+      - App/ScreenTimeCodeBackup.swift
       - App/SetupReadiness.swift
       - App/ServiceInstaller.swift
       - App/AdultWebsiteDatabase.swift
@@ -253,7 +244,6 @@ targets:
           - main.swift
       - Core
       - Shared/RunningProcessAuthentication.swift
-      - ../ios/Shared/CoreBridge
       - ServiceTests
     settings:
       base:

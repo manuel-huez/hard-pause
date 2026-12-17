@@ -49,16 +49,12 @@ test('production landing is honest, local, and contains no simulated controls', 
   );
   await expect(page.getByRole('link', { name: 'Build checks' })).toHaveAttribute('href', checksURL);
 
-  const iphoneQuestion = page.locator('summary', { hasText: 'Can I use it on my iPhone?' });
-  await iphoneQuestion.focus();
+  const syncQuestion = page.locator('summary', { hasText: 'Can Screen Time settings sync' });
+  await syncQuestion.focus();
   await page.keyboard.press('Enter');
-  await expect(
-    page.getByText('The iPhone and iPad app is in development', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('turn on Share Across Devices', { exact: false })).toBeVisible();
   await page.keyboard.press('Enter');
-  await expect(
-    page.getByText('The iPhone and iPad app is in development', { exact: false }),
-  ).toBeHidden();
+  await expect(page.getByText('turn on Share Across Devices', { exact: false })).toBeHidden();
   await expect(page.locator('form, input, select')).toHaveCount(0);
   expect((await page.locator('body').innerText()).toLowerCase()).not.toContain('skip the wait');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
@@ -156,8 +152,7 @@ test('bundled native renderer remains local and morphs without body zoom', async
   }
   expect(paths.size).toBeGreaterThan(5);
 
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.clock.runFor(100);
+  await page.evaluate(() => globalThis.hardPauseMascot.setReducedMotion(true));
   const initialPath = await body.getAttribute('d');
   const initialBox = await body.boundingBox();
   await page.locator('#mascot').hover();

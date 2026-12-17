@@ -284,7 +284,7 @@ private struct HomePane: View {
                             ? "Last known plan state"
                             : model.activeBlocks.isEmpty ? "No plans are active." : "Your pause is active."
                     )
-                    .font(PauseFont.display(26, relativeTo: .title))
+                    .font(PauseFont.display(26))
                     if model.activeBlocks.isEmpty && model.serviceAvailability == .ready {
                         Text("Open Plans to create one or start a saved plan.")
                             .font(.body)
@@ -403,7 +403,7 @@ private struct BlocksPane: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 Text("Plans")
-                    .font(PauseFont.display(26, relativeTo: .title))
+                    .font(PauseFont.display(26))
                 if model.blocks.isEmpty && model.serviceAvailability == .ready {
                     Text("Create a plan, choose its boundaries, and start it when you are ready.")
                         .foregroundStyle(PauseTheme.muted)
@@ -438,7 +438,7 @@ private struct SetupIncompleteBanner: View {
                 .font(.title3)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Setup needs attention")
-                    .font(PauseFont.display(18, relativeTo: .headline))
+                    .font(PauseFont.display(18))
                 Text(
                     "Complete the missing setup step before starting a new plan. Existing rules and waiting periods stay in place."
                 )
@@ -549,7 +549,7 @@ private struct BlockStatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(block.draft.name)
-                .font(PauseFont.display(18, relativeTo: .headline))
+                .font(PauseFont.display(18))
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 Label(block.phase.statusText(elapsed: model.displayElapsed), systemImage: block.phase.symbol)
@@ -620,7 +620,7 @@ private struct UnlockGuidanceView: View {
                 }
 
                 Text(hasEnded ? "This pause has ended." : "Give your choice a little time.")
-                    .font(PauseFont.display(26, relativeTo: .title))
+                    .font(PauseFont.display(26))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
@@ -914,7 +914,7 @@ private struct BlockEditorView: View {
             HStack(alignment: .center, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(headerTitle)
-                        .font(PauseFont.display(26, relativeTo: .title))
+                        .font(PauseFont.display(26))
                     Text(headerDetail)
                         .foregroundStyle(PauseTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1092,7 +1092,7 @@ private struct BlockEditorView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("What would you like help with?")
-                    .font(PauseFont.display(20, relativeTo: .title2))
+                    .font(PauseFont.display(20))
                 Text("Each choice is only a starting point. You can adjust the settings before starting.")
                     .foregroundStyle(PauseTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1124,7 +1124,7 @@ private struct BlockEditorView: View {
                         .foregroundStyle(isSelected ? PauseTheme.coral : PauseTheme.muted)
                 }
                 Text(option.title)
-                    .font(PauseFont.display(17, relativeTo: .headline))
+                    .font(PauseFont.display(17))
                     .foregroundStyle(PauseTheme.ink)
                 Text(option.detail)
                     .font(.callout)
@@ -1166,7 +1166,7 @@ private struct BlockEditorView: View {
             editorSection("Plan name") {
                 CaretTrackingTextField(
                     "e.g. Focus time", text: $name, accessibilityLabel: "Plan name",
-                    inputMode: .name, onSubmit: {},
+                    onSubmit: {},
                     onCaretChange: {
                         mascotTracking.caret = $0
                         if $0 != nil { mascotTracking.hover = nil }
@@ -1660,7 +1660,7 @@ private struct BlockEditorView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(PauseFont.display(18, relativeTo: .headline))
+                .font(PauseFont.display(18))
                 .accessibilityAddTraits(.isHeader)
             content()
         }
@@ -2235,7 +2235,7 @@ private struct MandatorySetupView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Set up Hard Pause")
-                            .font(PauseFont.display(26, relativeTo: .title))
+                            .font(PauseFont.display(26))
                         Text("A few local steps before your first plan.")
                             .foregroundStyle(PauseTheme.muted)
                     }
@@ -2264,7 +2264,7 @@ private struct MandatorySetupView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Getting ready")
-                    .font(PauseFont.display(18, relativeTo: .headline))
+                    .font(PauseFont.display(18))
                 Spacer()
                 Text("\(completedCount) of 3")
                     .font(.caption)
@@ -2398,7 +2398,7 @@ private struct SetupActionCard: View {
                     .font(.caption)
                     .foregroundStyle(PauseTheme.muted)
                 Text(title)
-                    .font(PauseFont.display(20, relativeTo: .title2))
+                    .font(PauseFont.display(20))
                 Text(detail)
                     .foregroundStyle(PauseTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2458,7 +2458,7 @@ private struct SetupChecklistView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Protection service", systemImage: "lock.shield")
-                    .font(PauseFont.display(18, relativeTo: .headline))
+                    .font(PauseFont.display(18))
                 Spacer()
                 if model.setupServiceReady {
                     setupReadyLabel
@@ -2490,7 +2490,7 @@ private struct SetupChecklistView: View {
     private var browserSteps: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Browser access")
-                .font(PauseFont.display(18, relativeTo: .headline))
+                .font(PauseFont.display(18))
             if !model.browserAccessRequests.isEmpty {
                 Text("Allow browser access in macOS Settings, then open your browser again.")
                     .foregroundStyle(PauseTheme.muted)
@@ -2553,7 +2553,7 @@ private struct ProtectionSettingsPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Settings")
-                    .font(PauseFont.display(26, relativeTo: .title))
+                    .font(PauseFont.display(26))
                 Text(
                     model.setupServiceReady && !model.browserReadiness.isEmpty
                         && model.browserReadiness.allSatisfy(\.isReady)
@@ -2582,7 +2582,7 @@ private struct ProtectionSettingsPane: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Adult website database")
-                        .font(PauseFont.display(18, relativeTo: .headline))
+                        .font(PauseFont.display(18))
                     Text(model.adultDatabaseStatus)
                         .foregroundStyle(PauseTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2625,7 +2625,7 @@ private struct ProtectionSettingsPane: View {
                 model.serviceIsHealthy ? "Service connected" : "Service needs attention",
                 systemImage: model.serviceIsHealthy ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
             )
-            .font(PauseFont.display(18, relativeTo: .headline))
+            .font(PauseFont.display(18))
             .foregroundStyle(model.serviceIsHealthy ? PauseTheme.coral : .orange)
             if let protection = model.snapshot?.protection {
                 LabeledContent(
@@ -2648,7 +2648,7 @@ private struct ProtectionSettingsPane: View {
                 }
                 if !protection.recentApplicationClosures.isEmpty {
                     Divider()
-                    Text("Recent app closures").font(PauseFont.display(18, relativeTo: .headline))
+                    Text("Recent app closures").font(PauseFont.display(18))
                     ForEach(protection.recentApplicationClosures) { notice in
                         Label {
                             Text(

@@ -2,7 +2,6 @@ pub mod clock;
 mod domain_ffi;
 pub mod domains;
 pub mod encrypted_state;
-pub mod ios_policy;
 pub mod lifecycle;
 pub mod policy;
 pub mod protection;
@@ -48,7 +47,6 @@ struct RequestFullUnlock {
     state: lifecycle::LifecycleState,
     now: f64,
     delay: f64,
-    profile: lifecycle::LifecycleProfile,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +142,7 @@ fn dispatch_result(input: &[u8]) -> Result<Value, &'static str> {
         }
         "lifecycle.request_full_unlock" => {
             let mut input: RequestFullUnlock = args(request.args)?;
-            lifecycle::request_full_unlock(&mut input.state, input.now, input.delay, input.profile)
+            lifecycle::request_full_unlock(&mut input.state, input.now, input.delay)
                 .map_err(lifecycle::LifecycleError::code)?;
             Ok(json!({"state": input.state, "phase": lifecycle::phase(&input.state, input.now)}))
         }
@@ -190,25 +188,6 @@ fn dispatch_result(input: &[u8]) -> Result<Value, &'static str> {
         "protection.allows_breaks" => {
             let input: ModeArgs = args(request.args)?;
             Ok(json!({"allows_breaks": input.mode.allows_breaks()}))
-        }
-        "ios.validate_durations" => {
-            let input: ios_policy::PolicyValues = args(request.args)?;
-            ios_policy::validate_values(&input, false)?;
-            Ok(json!({}))
-        }
-        "ios.validate_stored_policy" => {
-            let input: ios_policy::PolicyValues = args(request.args)?;
-            ios_policy::validate_values(&input, true)?;
-            Ok(json!({}))
-        }
-        "ios.normalize_policy" => {
-            let input: ios_policy::PolicyValues = args(request.args)?;
-            Ok(json!(ios_policy::normalize_values(&input)?))
-        }
-        "ios.validate_targets" => {
-            let input: ios_policy::TargetCounts = args(request.args)?;
-            ios_policy::validate_targets(&input)?;
-            Ok(json!({}))
         }
         "restrictions.compose" => {
             let input: restrictions::Request = args(request.args)?;

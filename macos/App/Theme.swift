@@ -1,10 +1,6 @@
 import CoreText
 import SwiftUI
 
-#if os(iOS)
-    import UIKit
-#endif
-
 enum PauseTheme {
     static let background = Color(red: 28 / 255, green: 29 / 255, blue: 41 / 255)
     static let ink = Color(red: 236 / 255, green: 239 / 255, blue: 246 / 255)
@@ -15,31 +11,27 @@ enum PauseTheme {
 }
 
 /// Recursive's casual and slope axes are part of the selected Low Light design.
-/// Register locally on both platforms; iOS also declares the font in UIAppFonts.
 enum PauseFont {
     private static let registered: Void = {
-        #if os(macOS)
-            if let url = Bundle.main.url(forResource: "Recursive", withExtension: "ttf") {
-                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            }
-        #endif
+        if let url = Bundle.main.url(forResource: "Recursive", withExtension: "ttf") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }()
 
-    static func display(_ size: CGFloat, relativeTo style: Font.TextStyle = .title) -> Font {
-        make(size, weight: 350, slope: -7, relativeTo: style)
+    static func display(_ size: CGFloat) -> Font {
+        make(size, weight: 350, slope: -7)
     }
 
-    static func body(_ size: CGFloat = 16, relativeTo style: Font.TextStyle = .body) -> Font {
-        make(size, weight: 420, relativeTo: style)
+    static func body(_ size: CGFloat = 16) -> Font {
+        make(size, weight: 420)
     }
 
-    static func mono(_ size: CGFloat, relativeTo style: Font.TextStyle = .title) -> Font {
-        make(size, weight: 350, mono: 0.5, relativeTo: style)
+    static func mono(_ size: CGFloat) -> Font {
+        make(size, weight: 350, mono: 0.5)
     }
 
     private static func make(
-        _ size: CGFloat, weight: Double, slope: Double = 0, mono: Double = 0,
-        relativeTo style: Font.TextStyle
+        _ size: CGFloat, weight: Double, slope: Double = 0, mono: Double = 0
     ) -> Font {
         _ = registered
         let axes: [NSNumber: NSNumber] = [
@@ -54,24 +46,7 @@ enum PauseFont {
                 kCTFontVariationAttribute: axes,
             ] as CFDictionary)
         let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
-        #if os(iOS)
-            let textStyle: UIFont.TextStyle
-            switch style {
-            case .largeTitle: textStyle = .largeTitle
-            case .title: textStyle = .title1
-            case .title2: textStyle = .title2
-            case .title3: textStyle = .title3
-            case .headline: textStyle = .headline
-            case .subheadline: textStyle = .subheadline
-            case .footnote: textStyle = .footnote
-            case .caption: textStyle = .caption1
-            case .caption2: textStyle = .caption2
-            default: textStyle = .body
-            }
-            return Font(UIFontMetrics(forTextStyle: textStyle).scaledFont(for: font as UIFont))
-        #else
-            return Font(font)
-        #endif
+        return Font(font)
     }
 }
 

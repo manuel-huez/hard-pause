@@ -19,9 +19,6 @@ target_for() {
     case "$platform:$1" in
         macosx:arm64) echo aarch64-apple-darwin ;;
         macosx:x86_64) echo x86_64-apple-darwin ;;
-        iphoneos:arm64) echo aarch64-apple-ios ;;
-        iphonesimulator:arm64) echo aarch64-apple-ios-sim ;;
-        iphonesimulator:x86_64) echo x86_64-apple-ios ;;
         *) echo "Unsupported Rust core target: $platform:$1" >&2; return 1 ;;
     esac
 }

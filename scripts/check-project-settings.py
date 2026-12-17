@@ -7,19 +7,10 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Both apps share the iCloud Keychain backup of the Mac's Screen Time code.
 BACKUP_KEYCHAIN_GROUP = "$(AppIdentifierPrefix)org.hardpause.screen-time-backup"
 ENTITLED_TARGETS = {
-    "ios": {
-        "HardPause": "App/HardPause.entitlements",
-        "HardPauseMonitor": "Extensions/Monitor/Monitor.entitlements",
-        "HardPauseShieldConfiguration": "Extensions/ShieldConfiguration/ShieldConfiguration.entitlements",
-        "HardPauseShieldAction": "Extensions/ShieldAction/ShieldAction.entitlements",
-    },
-    "macos": {
-        "HardPause": "App/HardPauseApp.entitlements",
-        "HardPauseBrowserWorker": "App/HardPause.entitlements",
-    },
+    "HardPause": "App/HardPauseApp.entitlements",
+    "HardPauseBrowserWorker": "App/HardPause.entitlements",
 }
 MACOS_PRODUCTS = {
     "HardPause": ("com.apple.product-type.application", "HardPause.app"),
@@ -86,14 +77,13 @@ def resource_paths(objects, target_name="HardPause"):
     }
 
 
-def validate_mascot_resources(objects, require_root_first_frame=False):
+def validate_mascot_resources(objects):
     paths = resource_paths(objects)
     require("../web/mascot" in paths, "HardPause: shared mascot folder is not a resource")
-    if require_root_first_frame:
-        require(
-            bool({"../web/mascot/first-frame.svg", "first-frame.svg"} & paths),
-            "HardPause: first-frame SVG is not a root bundle resource",
-        )
+    require(
+        bool({"../web/mascot/first-frame.svg", "first-frame.svg"} & paths),
+        "HardPause: first-frame SVG is not a root bundle resource",
+    )
 
 
 def validate_macos_products(objects):
@@ -123,10 +113,10 @@ def validate_macos_service_packaging(objects):
     )
 
 
-def validate_deployment(objects, platform, minimum):
+def validate_deployment(objects, minimum):
     targets = native_targets(objects)
-    key = "MACOSX_DEPLOYMENT_TARGET" if platform == "macos" else "IPHONEOS_DEPLOYMENT_TARGET"
-    expected_sdk = "macosx" if platform == "macos" else "iphoneos"
+    key = "MACOSX_DEPLOYMENT_TARGET"
+    expected_sdk = "macosx"
     project = next(item for item in objects.values() if item.get("isa") == "PBXProject")
     project_configs = {
         objects[config_id]["name"]: objects[config_id]["buildSettings"]
@@ -172,42 +162,25 @@ def validate_macos_entitlements(settings):
     )
 
 
-def load_objects(platform):
-    project = ROOT / platform / "HardPause.xcodeproj/project.pbxproj"
-    data = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(project)])
-    return json.loads(data)["objects"]
-
-
 def main():
-    checks = 0
-    for platform, entitled_targets in ENTITLED_TARGETS.items():
-        objects = load_objects(platform)
-        validate_target_mappings(objects, entitled_targets)
-        validate_mascot_resources(objects, require_root_first_frame=platform == "macos")
-        validate_deployment(objects, platform, "26.0")
-        if platform == "macos":
-            validate_macos_products(objects)
-            validate_macos_service_packaging(objects)
-        for relative in entitled_targets.values():
-            path = ROOT / platform / relative
-            settings = plistlib.loads(path.read_bytes())
-            if platform == "ios":
-                require(
-                    settings.get("com.apple.security.application-groups")
-                    == ["group.com.hardpause.shared"],
-                    path,
-                )
-                require(settings.get("com.apple.developer.family-controls") is True, path)
-            else:
-                validate_macos_entitlements(settings)
-            if relative in {"App/HardPause.entitlements", "App/HardPauseApp.entitlements"} and (
-                platform == "ios" or relative == "App/HardPauseApp.entitlements"
-            ):
-                require(settings.get("keychain-access-groups") == [BACKUP_KEYCHAIN_GROUP], path)
-            else:
-                require("keychain-access-groups" not in settings, path)
-            checks += 1
-    print(f"Validated {checks} capability files and generated production target settings.")
+    root = ROOT / "macos"
+    project = root / "HardPause.xcodeproj/project.pbxproj"
+    data = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(project)])
+    objects = json.loads(data)["objects"]
+    validate_target_mappings(objects, ENTITLED_TARGETS)
+    validate_mascot_resources(objects)
+    validate_deployment(objects, "26.0")
+    validate_macos_products(objects)
+    validate_macos_service_packaging(objects)
+    for target, relative in ENTITLED_TARGETS.items():
+        path = root / relative
+        settings = plistlib.loads(path.read_bytes())
+        validate_macos_entitlements(settings)
+        if target == "HardPause":
+            require(settings.get("keychain-access-groups") == [BACKUP_KEYCHAIN_GROUP], path)
+        else:
+            require("keychain-access-groups" not in settings, path)
+    print("Validated Mac capabilities and generated target settings.")
 
 
 if __name__ == "__main__":

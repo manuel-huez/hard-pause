@@ -53,6 +53,8 @@ jobs:
           if len(key) != 32:
               raise SystemExit('Sparkle public key must decode to 32 bytes')
           PY
+      - name: Install XcodeGen
+        run: scripts/install-xcodegen.sh
       - name: Import Developer ID certificate
         shell: bash
         env:
@@ -74,7 +76,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
           [[ "$APPLE_DEVELOPER_ID_IDENTITY" == "Developer ID Application: "*"($APPLE_TEAM_ID)" ]] || { echo 'Expected Developer ID Application identity for this team' >&2; exit 1; }
-          security find-identity -v -p codesigning "$keychain" | grep -Fq "$APPLE_DEVELOPER_ID_IDENTITY" || { echo 'Developer ID identity is unavailable' >&2; exit 1; }
+          security find-identity -v -p codesigning "$keychain" | grep -F "$APPLE_DEVELOPER_ID_IDENTITY" > /dev/null || { echo 'Developer ID identity is unavailable' >&2; exit 1; }
       - name: Install Developer ID provisioning profile
         shell: bash
         env:
@@ -103,7 +105,6 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          brew install xcodegen
           xcodegen generate --spec macos/project.yml
           xcodebuild -quiet archive \
             -project macos/HardPause.xcodeproj -scheme HardPause \
@@ -123,10 +124,10 @@ jobs:
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUAllowsAutomaticUpdates' "$app/Contents/Info.plist")" == true ]] || { echo 'Automatic installation must be allowed' >&2; exit 1; }
           for code in "$app" "$app/Contents/Resources/hard-pause-service" "$app/Contents/Resources/hard-pause" "$app/Contents/Resources/HardPauseBrowserWorker.app"; do
             codesign --verify --deep --strict --verbose=2 "$code"
-            codesign -dv --verbose=4 "$code" 2>&1 | grep -Fq "Authority=$APPLE_DEVELOPER_ID_IDENTITY" || { echo 'Code lacks the expected Developer ID signature' >&2; exit 1; }
+            codesign -dv --verbose=4 "$code" 2>&1 | grep -F "Authority=$APPLE_DEVELOPER_ID_IDENTITY" > /dev/null || { echo 'Code lacks the expected Developer ID signature' >&2; exit 1; }
           done
           [[ -f "$app/Contents/embedded.provisionprofile" ]] || { echo 'App lacks its provisioning profile' >&2; exit 1; }
-          codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -Fq "$APPLE_TEAM_ID.org.hardpause.screen-time-backup" || { echo 'App lacks the Screen Time backup keychain group' >&2; exit 1; }
+          codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -F "$APPLE_TEAM_ID.org.hardpause.screen-time-backup" > /dev/null || { echo 'App lacks the Screen Time backup keychain group' >&2; exit 1; }
       - name: Notarize and package app
         shell: bash
         env:

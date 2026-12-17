@@ -35,7 +35,7 @@ struct AppleProtectionCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Screen Time protection")
-                    .font(PauseFont.display(18, relativeTo: .headline))
+                    .font(PauseFont.display(18))
                 ProBadge()
                 Spacer()
                 Text(stateLabel)
@@ -141,11 +141,8 @@ struct AppleProtectionCard: View {
             Button("Restore protection on this Mac") { Task { await model.restoreFromBackup() } }
                 .buttonStyle(PauseButtonStyle())
                 .disabled(model.isBusy)
-        case .waitingForOtherDevice:
-            Text("Open Hard Pause on your iPhone or iPad to confirm the iCloud Keychain backup of the code.")
-                .font(.caption).foregroundStyle(PauseTheme.muted)
-        case .confirmed:
-            Text("The code backup reached another device through iCloud Keychain.")
+        case .saved:
+            Text("The Screen Time code is saved in iCloud Keychain.")
                 .font(.caption).foregroundStyle(PauseTheme.muted)
         case .unavailable(let reason):
             Text("The code is not backed up. \(reason)").font(.caption).foregroundStyle(.orange)
@@ -224,7 +221,7 @@ struct ScreenTimeWebsiteOverwriteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Replace Apple website entries?")
-                .font(PauseFont.display(24, relativeTo: .title))
+                .font(PauseFont.display(24))
             Text(
                 "These entries are in Screen Time but not in your current plans. Sync will remove them from Apple’s lists."
             )
@@ -274,7 +271,7 @@ struct AppleProtectionSetupView: View {
             if !model.hasProAccess && !isPending {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Available with Pro")
-                        .font(PauseFont.display(24, relativeTo: .title))
+                        .font(PauseFont.display(24))
                     Text("Automatic Screen Time setup requires a Pro license.")
                     HStack {
                         Spacer()
@@ -301,7 +298,7 @@ struct AppleProtectionSetupView: View {
     private var accessibilityStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Allow access to System Settings")
-                .font(PauseFont.display(24, relativeTo: .title))
+                .font(PauseFont.display(24))
             Text("Hard Pause needs Accessibility access to enter the private code and manage Screen Time for you.")
             Text("Turn on Hard Pause in Accessibility settings, then return here. Setup will continue automatically.")
                 .foregroundStyle(PauseTheme.muted)
@@ -327,7 +324,7 @@ struct AppleProtectionSetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text(setupTitle)
-                    .font(PauseFont.display(24, relativeTo: .title))
+                    .font(PauseFont.display(24))
                 ProBadge()
             }
             if isPending {

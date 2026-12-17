@@ -22,14 +22,6 @@ pub struct LifecycleState {
     pub break_ends_at: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub enum LifecycleProfile {
-    #[serde(rename = "macOS")]
-    MacOS,
-    #[serde(rename = "iOS")]
-    IOS,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LifecycleError {
     Inactive,
@@ -119,7 +111,6 @@ pub fn request_full_unlock(
     state: &mut LifecycleState,
     now: f64,
     delay: f64,
-    profile: LifecycleProfile,
 ) -> Result<(), LifecycleError> {
     if !state.is_active {
         return Err(LifecycleError::Inactive);
@@ -136,9 +127,6 @@ pub fn request_full_unlock(
         ready_at,
         break_ends_at: None,
     });
-    if profile == LifecycleProfile::IOS {
-        state.break_ends_at = None;
-    }
     Ok(())
 }
 

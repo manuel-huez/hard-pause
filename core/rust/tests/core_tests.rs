@@ -4,8 +4,7 @@ use hard_pause_core::clock::{project, ClockCheckpoint, ClockReading};
 use hard_pause_core::domains::{DomainListFormat, PortableDomainList};
 use hard_pause_core::encrypted_state::{open, seal};
 use hard_pause_core::lifecycle::{
-    cancel_break, phase, reconcile, request_break, request_full_unlock, LifecycleProfile,
-    LifecycleState,
+    cancel_break, phase, reconcile, request_break, request_full_unlock, LifecycleState,
 };
 use hard_pause_core::protection::ProtectionMode;
 use hard_pause_core::transaction::{IntentFailurePolicy, TransactionPlan, TransactionStage};
@@ -20,7 +19,6 @@ use serde_json::json;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Trace {
-    profile: String,
     natural_end_at: Option<f64>,
     commands: Vec<TraceCommand>,
 }
@@ -54,17 +52,10 @@ fn apple_lifecycle_fixtures() {
                     command.duration.unwrap_or(0.0),
                 )
                 .unwrap(),
-                "unlock" => request_full_unlock(
-                    &mut state,
-                    command.at,
-                    command.delay.unwrap_or(0.0),
-                    if trace.profile == "macOS" {
-                        LifecycleProfile::MacOS
-                    } else {
-                        LifecycleProfile::IOS
-                    },
-                )
-                .unwrap(),
+                "unlock" => {
+                    request_full_unlock(&mut state, command.at, command.delay.unwrap_or(0.0))
+                        .unwrap()
+                }
                 "cancelBreak" => cancel_break(&mut state).unwrap(),
                 "reconcile" => {
                     reconcile(&mut state, command.at);

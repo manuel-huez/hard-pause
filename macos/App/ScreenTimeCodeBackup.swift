@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-/// The Mac's private Screen Time code, synced with iCloud Keychain to Hard Pause apps from the same team.
-/// Apps never show an active code; a restore only adds protection with the saved wait.
+/// The Mac's private Screen Time code, saved in iCloud Keychain.
+/// A restore adds protection with the saved wait.
 struct ScreenTimeCodeBackup: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     let backupID: UUID
     let passcode: String
@@ -20,10 +20,6 @@ protocol ScreenTimeCodeBackupStoring: Sendable {
     func read() throws -> ScreenTimeCodeBackup?
     /// Replaces the synced backup. The backup is never deleted.
     func save(_ backup: ScreenTimeCodeBackup) throws
-    /// The backup another device confirmed it received.
-    func confirmedBackupID() throws -> UUID?
-    /// Confirms that this device received the current backup.
-    func confirmReceipt() throws
     /// The backup whose code this device set or restored. It is kept on this device only.
     var ownedBackupID: UUID? { get }
     func setOwnedBackupID(_ id: UUID)
@@ -50,11 +46,10 @@ enum ScreenTimeCodeBackupError: LocalizedError, Equatable {
 struct KeychainScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring {
     private static let service = "org.hardpause.screen-time-code-backup"
     private static let backupAccount = "backup"
-    private static let receiptAccount = "receipt"
     private static let ownedBackupKey = "ScreenTimeCodeBackup.ownedBackupID"
 
     func read() throws -> ScreenTimeCodeBackup? {
-        guard let data = try readData(account: Self.backupAccount) else { return nil }
+        guard let data = try readData() else { return nil }
         guard let backup = try? JSONDecoder().decode(ScreenTimeCodeBackup.self, from: data),
             backup.passcode.utf8.count == 4, backup.passcode.utf8.allSatisfy({ (48...57).contains($0) }),
             backup.restoreDelay.isFinite, backup.restoreDelay >= 0
@@ -63,20 +58,7 @@ struct KeychainScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring {
     }
 
     func save(_ backup: ScreenTimeCodeBackup) throws {
-        try write(JSONEncoder().encode(backup), account: Self.backupAccount)
-    }
-
-    func confirmedBackupID() throws -> UUID? {
-        guard let data = try readData(account: Self.receiptAccount) else { return nil }
-        guard let text = String(data: data, encoding: .utf8), let id = UUID(uuidString: text) else {
-            throw ScreenTimeCodeBackupError.invalid
-        }
-        return id
-    }
-
-    func confirmReceipt() throws {
-        guard let backup = try read(), try confirmedBackupID() != backup.backupID else { return }
-        try write(Data(backup.backupID.uuidString.utf8), account: Self.receiptAccount)
+        try write(JSONEncoder().encode(backup))
     }
 
     var ownedBackupID: UUID? {
@@ -87,18 +69,18 @@ struct KeychainScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring {
         UserDefaults.standard.set(id.uuidString, forKey: Self.ownedBackupKey)
     }
 
-    private func query(account: String) -> [String: Any] {
+    private func query() -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: Self.backupAccount,
             kSecAttrSynchronizable as String: true,
             kSecUseDataProtectionKeychain as String: true,
         ]
     }
 
-    private func readData(account: String) throws -> Data? {
-        var query = query(account: account)
+    private func readData() throws -> Data? {
+        var query = query()
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -110,8 +92,8 @@ struct KeychainScreenTimeCodeBackupStore: ScreenTimeCodeBackupStoring {
         return data
     }
 
-    private func write(_ data: Data, account: String) throws {
-        let match = query(account: account)
+    private func write(_ data: Data) throws {
+        let match = query()
         var status = SecItemUpdate(match as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var item = match

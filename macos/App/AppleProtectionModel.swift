@@ -135,7 +135,7 @@ final class AppleProtectionModel: ObservableObject {
 
     enum BackupStatus: Equatable {
         case unavailable(String)
-        case waitingForOtherDevice, confirmed, restorable
+        case saved, restorable
     }
 
     @Published private(set) var backupStatus: BackupStatus?
@@ -430,8 +430,7 @@ final class AppleProtectionModel: ObservableObject {
                     backup.restoreDelay = delay
                     try backupStore.save(backup)
                 }
-                backupStatus =
-                    try backupStore.confirmedBackupID() == backup.backupID ? .confirmed : .waitingForOtherDevice
+                backupStatus = .saved
             default:
                 backupStatus = nil
             }
@@ -450,7 +449,7 @@ final class AppleProtectionModel: ObservableObject {
                 filterWasAlreadyEnabled: snapshot.filterWasAlreadyEnabled, released: false)
             try backupStore.save(backup)
             backupStore.setOwnedBackupID(backup.backupID)
-            backupStatus = .waitingForOtherDevice
+            backupStatus = .saved
         } catch {
             backupStatus = .unavailable(error.localizedDescription)
         }
