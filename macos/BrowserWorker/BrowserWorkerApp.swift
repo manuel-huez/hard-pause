@@ -79,7 +79,9 @@ private final class BrowserWorkerRuntime {
             if let drainingUntil, Date() < drainingUntil { return }
             drainingUntil = nil
             let snapshot = await latestSnapshot()
-            await protection.check(snapshot: snapshot) { [self] in await latestSnapshot() }
+            await protection.check(
+                snapshot: snapshot, onPositiveRating: { [weak self] in self?.scheduleCheck() },
+                currentSnapshot: { [self] in await latestSnapshot() })
             if snapshot != nil { lastSuccessfulCheck = Date() }
         } while tabsChangedDuringCheck
     }
