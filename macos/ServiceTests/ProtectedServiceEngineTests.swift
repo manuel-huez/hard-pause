@@ -277,9 +277,12 @@ final class ProtectedServiceEngineTests: XCTestCase {
         let store = FakeAppleLockdownStateStore(state)
         let pendingApple = try AppleLockdownEngine(
             stateStore: store, credentialVault: FakeAppleLockdownVault(), websiteSyncWriterIsRunning: { _ in true })
-        XCTAssertThrowsError(try pendingApple.freezeForLiveUpdate()) {
-            XCTAssertEqual($0 as? AppleLockdownError, .websiteSyncPending)
-        }
+        // An unfinished sync must not block the update that can fix it. The permit is handed off.
+        let handoffStore = FakeAppleLockdownStateStore(state)
+        XCTAssertNoThrow(
+            try AppleLockdownEngine(stateStore: handoffStore, credentialVault: FakeAppleLockdownVault())
+                .freezeForLiveUpdate())
+        XCTAssertNotNil(handoffStore.persisted.pendingWebsiteSync)
         let frozenApple = try AppleLockdownEngine(
             stateStore: FakeAppleLockdownStateStore(), credentialVault: FakeAppleLockdownVault())
         _ = try frozenApple.freezeForLiveUpdate()

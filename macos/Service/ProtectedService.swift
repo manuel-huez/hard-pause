@@ -747,7 +747,6 @@ final class ProtectedServiceUpdateEndpoint: NSObject, ProtectedServiceUpdateXPC 
     func requestUpdate(_ request: NSData, withReply reply: @escaping (NSData) -> Void) {
         do {
             let decoded = try ProtectedServiceCodec.decode(ProtectedServiceUpdateRequest.self, from: request)
-            try coordinator.perform { try appleLockdown.requireNoWebsiteSync() }
             trigger.request(decoded) { result in
                 reply((try? ProtectedServiceCodec.encode(result)) ?? NSData())
             }

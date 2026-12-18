@@ -476,9 +476,6 @@ final class AppleProtectionEngineTests: XCTestCase {
             updateReply = try? ProtectedServiceCodec.decode(ProtectedServiceReply.self, from: $0)
         }
         XCTAssertEqual(updateReply?.error?.code, "website_sync_pending")
-        XCTAssertThrowsError(try apple.freezeForLiveUpdate()) {
-            XCTAssertEqual($0 as? AppleLockdownError, .websiteSyncPending)
-        }
         XCTAssertThrowsError(try apple.beginRelease(normalProtectionIsInactiveAndHealthy: true)) {
             XCTAssertEqual($0 as? AppleLockdownError, .websiteSyncPending)
         }

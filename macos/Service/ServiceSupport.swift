@@ -433,7 +433,6 @@ final class PrivilegedServiceUpdateTrigger: @unchecked Sendable {
     }
 
     func updateMode() throws -> ServiceUpdateMode {
-        try appleLockdown.requireNoWebsiteSync()
         let snapshot = engine.list()
         guard snapshot.protection.isEnforcing,
             snapshot.protection.issues.isEmpty,

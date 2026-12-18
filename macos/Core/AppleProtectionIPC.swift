@@ -345,7 +345,7 @@ enum AppleLockdownError: LocalizedError, Equatable {
             return "Finish or retry the Screen Time app age setting update before changing protection."
         case .websiteSyncPending:
             return
-                "Finish or retry Screen Time website sync before changing a plan, removing the code, or updating protection."
+                "Finish or retry Screen Time website sync before changing a plan or removing the code."
         case .websiteSyncTargetsChanged:
             return "Plans changed while Screen Time websites were being checked. Retry website sync."
         case .websiteSyncWriterUnavailable:

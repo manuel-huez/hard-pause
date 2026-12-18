@@ -433,9 +433,11 @@ final class AppleLockdownEngine: @unchecked Sendable {
         }
     }
 
+    /// An unfinished website sync stays in the handed-off state and resumes after the update.
+    /// Refusing here would block the update that fixes a failing sync.
     func freezeForLiveUpdate() throws -> String {
         try withLock {
-            try requireNoWebsiteSyncLocked()
+            guard state.pendingAppAgeRestoration == nil else { throw AppleLockdownError.appAgeRestorationPending }
             if !frozenForLiveUpdate {
                 switch state.phase {
                 case .inactive, .active, .waitingForFullUnlock: break
