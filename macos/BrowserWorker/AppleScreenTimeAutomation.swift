@@ -502,14 +502,33 @@ private actor ScreenTimeAccessibilityWorker {
             }
             phase = "saving the website"
             try press(form.done)
+            // macOS 27 asks to confirm after Done. Wait until the form closes, then answer only that question.
+            let confirmKey = kind == .allowed ? "Allow Website" : "Block Website"
+            let confirm = try await waitFor { () -> AXUIElement?? in
+                guard let sheet = try self.credentialPrompt() else { return .some(nil) }
+                if (try? self.codePrompt()) != nil { return .some(nil) }
+                if (try? self.websiteEntryForm()) != nil { return nil }
+                return try self.find(in: self.nodes(sheet), keys: [confirmKey]).map { .some($0) }
+            }
+            if case .some(.some(let button)) = confirm {
+                phase = "confirming the website"
+                guard enabled(button) else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
+                // This press can report an AX error even when it works. The checks below prove the result.
+                _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            }
             try await settle()
             if (try? codePrompt(expecting: .authenticate)) != nil {
                 phase = "authorizing the website change"
                 try await authorizeWebsiteChange(passcode: passcode)
             }
             phase = "verifying the website list"
-            guard try await websiteList(kind).rows.contains(where: { $0.domain == domain }) else {
-                throw AppleScreenTimeAutomationError.websiteSyncUnavailable
+            // The list can update a moment after the sheet closes.
+            let listDeadline = ContinuousClock.now + .seconds(3)
+            while try await !websiteList(kind).rows.contains(where: { $0.domain == domain }) {
+                guard ContinuousClock.now < listDeadline else {
+                    throw AppleScreenTimeAutomationError.websiteSyncUnavailable
+                }
+                try await Task.sleep(for: .milliseconds(200))
             }
         } catch {
             recordFailure(error, step: phase)
