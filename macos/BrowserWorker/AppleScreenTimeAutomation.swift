@@ -141,7 +141,7 @@ private actor ScreenTimeAccessibilityWorker {
         let deadline = ContinuousClock.now + .seconds(8)
         readDeadline = deadline
         defer { readDeadline = nil }
-        var returnedFromSubpage = false
+        var backSteps = 0
         var timeoutError = AppleScreenTimeAutomationError.missingControl(
             "Passcode & Management or Lock Screen Time Settings")
         while ContinuousClock.now < deadline {
@@ -157,10 +157,9 @@ private actor ScreenTimeAccessibilityWorker {
             } catch {
                 // The pane URL can retain this subpage from a previous attempt.
                 do {
-                    if !returnedFromSubpage, try onSettingsSubpage(),
-                        try credentialPrompt() == nil
-                    {
-                        returnedFromSubpage = true
+                    // Nested subpages can need more than one step back.
+                    if backSteps < 3, try onSettingsSubpage(), try credentialPrompt() == nil {
+                        backSteps += 1
                         try await goBack()
                     }
                 } catch AppleScreenTimeAutomationError.settingsNotResponding {
@@ -1165,7 +1164,8 @@ private actor ScreenTimeAccessibilityWorker {
 
     private func homeControls() throws -> [AXUIElement] {
         let controls = try personalControls()
-        guard
+        // A subpage can contain labels that look like home rows. Never treat it as home.
+        guard try !isSubpage(controls),
             try managementRow(controls) != nil || appsRow(controls) != nil
                 || lockControl(controls).map({ attribute($0, kAXValueAttribute) is NSNumber }) == true
         else {
@@ -1174,9 +1174,11 @@ private actor ScreenTimeAccessibilityWorker {
         return controls
     }
 
-    private func onSettingsSubpage() throws -> Bool {
-        let controls = try personalControls()
-        return try find(in: controls, ids: ["app-restrictions-row"], keys: ["Restrictions"]) != nil
+    private func onSettingsSubpage() throws -> Bool { try isSubpage(personalControls()) }
+
+    private func isSubpage(_ controls: [AXUIElement]) throws -> Bool {
+        try find(in: controls, ids: ["app-restrictions-row"], keys: ["Restrictions"]) != nil
+            || controls.contains { text($0, kAXIdentifierAttribute) == "allow-block-picker" }
             || find(
                 in: controls, roles: [kAXCheckBoxRole],
                 ids: ["share-across-devices-toggle", "all-restrictions-toggle"],
