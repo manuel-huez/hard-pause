@@ -143,20 +143,10 @@ struct ProtectionStatusCard: View {
             Text(updateTitle(progress)).font(PauseFont.display(24))
             Text(updateDetail(progress)).font(PauseFont.body(14)).foregroundStyle(PauseTheme.muted)
         }
-        HStack(spacing: 5) {
-            ForEach(Array(steps.enumerated()), id: \.element) { index, step in
-                if index > 0 {
-                    Capsule()
-                        .fill(index <= current ? PauseTheme.coral : PauseTheme.stroke)
-                        .frame(width: 12, height: 2)
-                }
-                HStack(spacing: 6) {
-                    stepMarker(index: index, current: current, progress: progress)
-                    Text(step.rawValue)
-                        .font(PauseFont.body(13))
-                        .foregroundStyle(index <= current ? PauseTheme.ink : PauseTheme.muted)
-                }
-            }
+        // Narrow windows keep every marker but label only the current step. Labels never wrap.
+        ViewThatFits(in: .horizontal) {
+            stepper(steps, current: current, progress: progress, labelAll: true)
+            stepper(steps, current: current, progress: progress, labelAll: false)
         }
         .padding(.top, 4)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: progress)
@@ -170,6 +160,30 @@ struct ProtectionStatusCard: View {
         case .failed:
             if model.needsAppUpdate { Text("Finish the app update") }
             Button("Retry update") { updater.retryUpdate() }
+        }
+    }
+
+    private func stepper(
+        _ steps: [AppModel.UpdateStep], current: Int, progress: AppModel.UpdateProgress, labelAll: Bool
+    ) -> some View {
+        HStack(spacing: 5) {
+            ForEach(Array(steps.enumerated()), id: \.element) { index, step in
+                if index > 0 {
+                    Capsule()
+                        .fill(index <= current ? PauseTheme.coral : PauseTheme.stroke)
+                        .frame(width: 12, height: 2)
+                }
+                HStack(spacing: 6) {
+                    stepMarker(index: index, current: current, progress: progress)
+                    if labelAll || index == current {
+                        Text(step.rawValue)
+                            .font(PauseFont.body(13))
+                            .foregroundStyle(index <= current ? PauseTheme.ink : PauseTheme.muted)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
         }
     }
 
