@@ -923,7 +923,10 @@ private actor ScreenTimeAccessibilityWorker {
             try press(cancel)
             return
         }
-        if let cancel = try find(in: nodes(prompt), keys: ["Cancel", "CancelButton"]) {
+        // macOS 27 passcode prompts have only an unidentified Close button.
+        if let cancel = try find(
+            in: nodes(prompt), ids: ["change-pin-dismiss-button"], keys: ["Cancel", "CancelButton", "Close"])
+        {
             try press(cancel)
             return
         }

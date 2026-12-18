@@ -102,7 +102,10 @@ struct ScreenTimeUIStrings {
 
     private static let stageKeys: [ScreenTimePasscodeStage: [String]] = [
         .authenticateChange: ["AuthenticateToUpdatePasscodeHelpText", "Enter old Screen Time passcode"],
-        .authenticate: ["AuthenticateToSetOrRemovePasscodeHelpText", "Enter Screen Time Passcode"],
+        .authenticate: [
+            "AuthenticateToSetOrRemovePasscodeHelpText", "Enter Screen Time Passcode",
+            "Enter passcode to change this setting.",
+        ],
         .create: [
             "SetPasscodeHelpText", "UpdatePasscodeHelpText", "Set a Screen Time Passcode",
             "Enter new Screen Time passcode",
