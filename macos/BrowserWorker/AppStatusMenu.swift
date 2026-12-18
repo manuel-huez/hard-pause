@@ -7,7 +7,7 @@ final class AppStatusMenu: NSObject {
     private let protectionItem = NSMenuItem(title: "Checking protection…", action: nil, keyEquivalent: "")
     private let plansItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
-    func update(snapshot: ProtectedServiceSnapshot?, ownsMenu: Bool, drift: Bool) {
+    func update(snapshot: ProtectedServiceSnapshot?, ownsMenu: Bool, drift: Bool, browserWarning: String?) {
         guard ownsMenu else {
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
@@ -32,32 +32,33 @@ final class AppStatusMenu: NSObject {
             self.item = item
         }
         let activeCount = snapshot?.blocks.filter { $0.phase != .inactive }.count ?? 0
+        let warning: String?
+        if drift {
+            warning = "Screen Time needs attention — Open Hard Pause"
+            protectionItem.action = #selector(openApp)
+        } else if !AXIsProcessTrusted() {
+            warning = "Browser checks need access — Allow…"
+            protectionItem.action = #selector(allowAccess)
+        } else {
+            warning = browserWarning
+            protectionItem.action = browserWarning == nil ? nil : #selector(openApp)
+        }
+        protectionItem.title =
+            warning
+            ?? (snapshot?.protection.isEnforcing == true && snapshot?.protection.issues.isEmpty == true
+                ? "Protection service running" : "Protection needs attention")
         let image =
-            drift
-            ? NSImage(
-                systemSymbolName: "exclamationmark.triangle.fill",
-                accessibilityDescription: "Screen Time needs attention")
+            warning != nil
+            ? NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: warning)
             : NSImage(named: activeCount == 0 ? "MenuBarInactive" : "MenuBarActive")
         image?.size = NSSize(width: 18, height: 18)
         image?.isTemplate = true
         item?.button?.image = image
-        item?.button?.toolTip = "Hard Pause Browser Protection"
+        item?.button?.toolTip = warning ?? "Hard Pause Browser Protection"
         item?.button?.setAccessibilityLabel(
-            activeCount == 0
-                ? "Hard Pause Browser Protection: no active plans" : "Hard Pause Browser Protection: plan active")
-        let needsAccess = !AXIsProcessTrusted()
-        protectionItem.action = needsAccess ? #selector(allowAccess) : nil
-        protectionItem.title =
-            needsAccess
-            ? "Browser checks need access — Allow…"
-            : snapshot?.protection.isEnforcing == true && snapshot?.protection.issues.isEmpty == true
-                ? "Protection service running" : "Protection needs attention"
-        if drift {
-            protectionItem.title = "Screen Time needs attention — Open Hard Pause"
-            protectionItem.action = #selector(openApp)
-            item?.button?.toolTip = protectionItem.title
-            item?.button?.setAccessibilityLabel(protectionItem.title)
-        }
+            warning
+                ?? (activeCount == 0
+                    ? "Hard Pause Browser Protection: no active plans" : "Hard Pause Browser Protection: plan active"))
         plansItem.title =
             snapshot == nil
             ? "Plan status unavailable"

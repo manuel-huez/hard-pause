@@ -10,6 +10,7 @@ final class BrowserProtection: ObservableObject {
     private let pageServer = LocalPausePageServer()
     private let accessibility = AccessibilityBrowserProtection()
     private let adultDatabase = AdultWebsiteDatabase()
+    var browserReadWarning: String? { accessibility.recovery.warning }
     var isPausePageReady: Bool { pageServer.pageURL != nil }
     var pausePageURL: URL? { pageServer.pageURL }
     private var possiblePauseTabs = 0
@@ -64,25 +65,26 @@ final class BrowserProtection: ObservableObject {
         snapshot: ProtectedServiceSnapshot?,
         onPositiveRating: @escaping @MainActor () -> Void,
         currentSnapshot: @escaping @MainActor @Sendable () async -> ProtectedServiceSnapshot?
-    ) async {
-        guard !isChecking, !isMigratingLocalPauseTabs else { return }
+    ) async -> ContinuousClock.Instant? {
+        guard !isChecking, !isMigratingLocalPauseTabs else { return nil }
         isChecking = true
         defer { isChecking = false }
         await adultDatabase.refreshIfNeeded()
         guard snapshot != nil else {
             statuses[BrowserWorkerIdentity.accessEntry] = "Waiting for the protection service."
-            return
+            return nil
         }
         let database = await adultDatabase.current()
         pageServer.start()
         guard let page = pageServer.pageURL else {
             statuses[BrowserWorkerIdentity.accessEntry] = pageServer.failure ?? "Preparing the local pause page…"
-            return
+            return nil
         }
         let rules = await currentSnapshot().map(BrowserURLMatcher.rules) ?? []
         let outcome = await accessibility.check(
             rules: rules, page: page, adultDomains: database, onPositiveRating: onPositiveRating)
         if outcome.mayHaveRedirected { possiblePauseTabs += 1 }
-        statuses[BrowserWorkerIdentity.accessEntry] = outcome.status
+        statuses[BrowserWorkerIdentity.accessEntry] = browserReadWarning ?? outcome.status
+        return accessibility.recovery.retryAt
     }
 }

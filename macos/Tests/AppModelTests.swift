@@ -78,6 +78,18 @@ final class AppModelTests: XCTestCase {
         await model.probeBrowserWorkerReadiness()
         XCTAssertTrue(required.allSatisfy { $0.confirmed(by: worker) })
         XCTAssertEqual(model.protectionStatus, .protected)
+        let warning = "Cannot check pages in Helium"
+        worker?.browserReadWarning = warning
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertFalse(model.browserChecksReady)
+        XCTAssertFalse(AppModel.readyForReplacement(try XCTUnwrap(worker)))
+        XCTAssertEqual(model.protectionStatus, .needsAction([.unreadableBrowser(warning)]))
+        worker = nil
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertFalse(model.browserChecksReady)
+        worker = report("granted")
+        await model.probeBrowserWorkerReadiness()
+        XCTAssertEqual(model.protectionStatus, .protected)
         worker = nil
         await model.probeBrowserWorkerReadiness()
         XCTAssertFalse(model.browserWorkerReadyForHandoff)

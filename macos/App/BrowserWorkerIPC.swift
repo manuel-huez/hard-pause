@@ -68,6 +68,7 @@ struct BrowserWorkerReadiness: Codable, Equatable {
     var cachedServiceReachability: Bool? = nil
     var checksPermissionsOnLaunch: Bool? = nil
     var browsersClosedForMissingAccess: [String]? = nil
+    var browserReadWarning: String? = nil
 
     var readyForHandoff: Bool {
         serviceReady && pausePageReady && adultDatabaseReady && pausePageURL != nil
@@ -78,7 +79,7 @@ struct BrowserWorkerReadiness: Codable, Equatable {
     }
 
     var readyForRetirement: Bool {
-        readyForHandoff
+        readyForHandoff && browserReadWarning == nil
             && browserAccess.allSatisfy {
                 !$0.installed || $0.permission == "granted"
                     || (checksPermissionsOnLaunch == true && $0.accessCanBeCheckedOnOpen)

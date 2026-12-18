@@ -19,12 +19,12 @@ private final class BrowserWorkerRuntime {
 
     init(machServiceName: String) { self.machServiceName = machServiceName }
     private var cachedSnapshot: ProtectedServiceSnapshot?
-    private var lastSuccessfulCheck: Date?
+    private var lastServiceCheck: Date?
     private var retryServiceAfter = Date.distantPast
     private var lastServiceSuccess: ContinuousClock.Instant?
     private var drainingUntil: Date?
     private var monitor: BrowserActivityMonitor?
-    private var checkScheduled = false
+    private var scheduledCheck: (deadline: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var isCheckingTabs = false
     private var tabsChangedDuringCheck = false
 
@@ -79,15 +79,17 @@ private final class BrowserWorkerRuntime {
         }
     }
 
-    private func scheduleCheck() {
-        guard !checkScheduled else { return }
-        checkScheduled = true
-        Task { [self] in
-            // Join bursts of events, such as a page that changes its title many times.
-            try? await Task.sleep(for: .seconds(1))
-            checkScheduled = false
-            await checkTabs()
+    /// Coalesce bursts without postponing a pending retry or delaying an earlier navigation.
+    private func scheduleCheck(at deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(1))) {
+        if let scheduledCheck, scheduledCheck.deadline <= deadline { return }
+        scheduledCheck?.task.cancel()
+        let task = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.scheduledCheck = nil
+            await self.checkTabs()
         }
+        scheduledCheck = (deadline, task)
     }
 
     private func checkTabs() async {
@@ -102,10 +104,13 @@ private final class BrowserWorkerRuntime {
             if let drainingUntil, Date() < drainingUntil { return }
             drainingUntil = nil
             let snapshot = await latestSnapshot()
-            await protection.check(
+            let previousWarning = protection.browserReadWarning
+            let retryAt = await protection.check(
                 snapshot: snapshot, onPositiveRating: { [weak self] in self?.scheduleCheck() },
                 currentSnapshot: { [self] in await latestSnapshot() })
-            if snapshot != nil { lastSuccessfulCheck = Date() }
+            if snapshot != nil { lastServiceCheck = Date() }
+            if let retryAt { scheduleCheck(at: retryAt) }
+            if previousWarning != protection.browserReadWarning { updateMenu(snapshot: cachedSnapshot) }
         } while tabsChangedDuringCheck
     }
 
@@ -127,7 +132,7 @@ private final class BrowserWorkerRuntime {
         }
         let serviceReady =
             (live != nil || standby != nil || cachedActive)
-            && lastSuccessfulCheck.map { Date().timeIntervalSince($0) < Self.safetyInterval + 15 } == true
+            && lastServiceCheck.map { Date().timeIntervalSince($0) < Self.safetyInterval + 15 } == true
         let browsers = await protection.readiness()
         let browserIDs = protection.browserIdentifiers()
         let browserRunning = NSWorkspace.shared.runningApplications.contains {
@@ -154,7 +159,14 @@ private final class BrowserWorkerRuntime {
             cachedServiceReachability: recentlyReachable,
             checksPermissionsOnLaunch: serviceReady && live?.protection.isEnforcing == true
                 && live?.protection.issues.isEmpty == true,
-            browsersClosedForMissingAccess: Array(permissionGuard.blockedBrowsers).sorted())
+            browsersClosedForMissingAccess: Array(permissionGuard.blockedBrowsers).sorted(),
+            browserReadWarning: protection.browserReadWarning)
+    }
+
+    private func updateMenu(snapshot: ProtectedServiceSnapshot?) {
+        menu.update(
+            snapshot: snapshot, ownsMenu: ownsMenu, drift: screenTimeDrift,
+            browserWarning: protection.browserReadWarning)
     }
 
     private func checkScreenTime() async {
@@ -167,7 +179,7 @@ private final class BrowserWorkerRuntime {
         if status.expectsScreenTime, status.enablesAdultFilter, status.screenTimeDrift == nil { return }
         screenTimeDrift = status.screenTimeDrift == true
         reminder.update(needed: screenTimeDrift)
-        menu.update(snapshot: cachedSnapshot, ownsMenu: ownsMenu, drift: screenTimeDrift)
+        updateMenu(snapshot: cachedSnapshot)
     }
 
     private func checkBrowserAccess() async {
@@ -180,7 +192,7 @@ private final class BrowserWorkerRuntime {
             self.ownsMenu = ownsMenu
             if ownsMenu { await checkScreenTime() } else { reminder.update(needed: false) }
         }
-        menu.update(snapshot: current, ownsMenu: ownsMenu, drift: screenTimeDrift)
+        updateMenu(snapshot: current)
         let closed = await permissionGuard.check(
             active: current.map(Self.hasActiveBrowserRestrictions) == true,
             permission: { [self] _ in protection.permissionStatus() },

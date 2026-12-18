@@ -26,7 +26,9 @@ final class AppModel: ObservableObject {
     private var browserWorker = BrowserWorkerClient()
     @Published private(set) var browserWorkerReadiness: BrowserWorkerReadiness? {
         didSet {
-            if let report = browserWorkerReadiness, Self.readyForReplacement(report) {
+            if browserWorkerReadiness?.browserReadWarning != nil {
+                lastConfirmedBrowserChecks = nil
+            } else if let report = browserWorkerReadiness, Self.readyForReplacement(report) {
                 lastConfirmedBrowserChecks = .now
                 missedBrowserProbe = false
             } else if browserWorkerReadiness?.cachedServiceReachability == true && !needsBrowserAccess {
@@ -146,6 +148,7 @@ final class AppModel: ObservableObject {
 
     enum ProtectionAction: Hashable {
         case retryService, finishUpdate, updateProtection, allowAccess, retryBrowsers, enableLogin, screenTime
+        case unreadableBrowser(String)
     }
 
     enum UpdateStep: String, CaseIterable {
@@ -214,7 +217,13 @@ final class AppModel: ObservableObject {
         var actions: [ProtectionAction] = []
         if serviceVersion == .older { actions.append(.updateProtection) }
         if !browserChecksReady {
-            actions.append(needsBrowserAccess ? .allowAccess : .retryBrowsers)
+            if needsBrowserAccess {
+                actions.append(.allowAccess)
+            } else if let warning = displayedWorker?.browserReadWarning {
+                actions.append(.unreadableBrowser(warning))
+            } else {
+                actions.append(.retryBrowsers)
+            }
         }
         if appleProtection.needsRestore {
             actions.insert(.screenTime, at: 0)

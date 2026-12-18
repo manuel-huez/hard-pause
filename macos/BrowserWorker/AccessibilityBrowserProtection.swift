@@ -2,6 +2,51 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+/// Only a second failure in the same foreground window confirms a gap. Keep confirmed
+/// warnings when the user switches to Hard Pause to inspect them.
+@MainActor
+struct BrowserReadRecovery {
+    private var requested: Set<NSRunningApplication> = []
+    private var unreadable: Set<NSRunningApplication> = []
+    private var pending: (browser: NSRunningApplication, window: AXUIElement, deadline: ContinuousClock.Instant)?
+
+    var retryAt: ContinuousClock.Instant? { pending?.deadline }
+
+    var warning: String? {
+        guard !unreadable.isEmpty else { return nil }
+        let names = Set(unreadable.map { $0.localizedName ?? "this browser" }).sorted()
+        return "Cannot check pages in " + ListFormatter.localizedString(byJoining: names)
+    }
+
+    mutating func beginCheck(browser: NSRunningApplication?, rulesApply: Bool) {
+        requested = requested.filter { !$0.isTerminated }
+        unreadable = unreadable.filter { rulesApply && !$0.isTerminated }
+        if !rulesApply || pending?.browser != browser { pending = nil }
+    }
+
+    mutating func resolved(_ browser: NSRunningApplication) {
+        pending = nil
+        unreadable.remove(browser)
+    }
+
+    mutating func failed(
+        in browser: NSRunningApplication, window: AXUIElement, now: () -> ContinuousClock.Instant = { .now },
+        requestEnhancedAccess: () -> Void
+    ) {
+        guard !unreadable.contains(browser) else { return }
+        if let pending, pending.browser == browser, pending.window == window {
+            if now() >= pending.deadline {
+                unreadable.insert(browser)
+                self.pending = nil
+            }
+            return
+        }
+        // Chromium counts requests and restarts its two-second delay on each write.
+        if requested.insert(browser).inserted { requestEnhancedAccess() }
+        pending = (browser, window, now().advanced(by: .seconds(2)))
+    }
+}
+
 /// Reads the front tab's document URL through Accessibility, never text typed in the address field.
 @MainActor
 final class AccessibilityBrowserProtection {
@@ -10,6 +55,7 @@ final class AccessibilityBrowserProtection {
     private static let webAreaRole = "AXWebArea"
     private static let discoveryInterval: TimeInterval = 30
     private let ratings = AdultRatingStore()
+    private(set) var recovery = BrowserReadRecovery()
     private var discovered: Set<String> = []
     private var discoveredAt: Date?
     private var lastNewTab: (pid: pid_t, url: URL, at: Date)?
@@ -68,15 +114,16 @@ final class AccessibilityBrowserProtection {
             }
         }
         func done(_ status: String) -> Outcome { Outcome(status: status, mayHaveRedirected: false) }
-        guard AXIsProcessTrusted() else { return done("Allow Hard Pause Browser Protection in Accessibility.") }
-        guard let browser = NSWorkspace.shared.frontmostApplication,
-            let identifier = browser.bundleIdentifier, browserIdentifiers().contains(identifier)
-        else { return done("Connected · open a browser to check its current tab.") }
-        guard
-            rules.contains(where: {
-                !$0.allBlockedDomains.isEmpty || !$0.blockedURLPatterns.isEmpty || $0.blocksAdultWebsites
-            })
-        else { return done("Connected · no website rules apply.") }
+        let trusted = AXIsProcessTrusted()
+        let rulesApply = rules.contains {
+            !$0.allBlockedDomains.isEmpty || !$0.blockedURLPatterns.isEmpty || $0.blocksAdultWebsites
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        let browser = front?.bundleIdentifier.map(browserIdentifiers().contains) == true ? front : nil
+        recovery.beginCheck(browser: browser, rulesApply: trusted && rulesApply)
+        guard trusted else { return done("Allow Hard Pause Browser Protection in Accessibility.") }
+        guard rulesApply else { return done("Connected · no website rules apply.") }
+        guard let browser else { return done("Connected · open a browser to check its current tab.") }
 
         let pid = browser.processIdentifier
         let application = AXUIElementCreateApplication(pid)
@@ -84,9 +131,20 @@ final class AccessibilityBrowserProtection {
         AXUIElementSetMessagingTimeout(application, 1)
         // Some browsers build a web area only after a client asks for it.
         AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
-            let target = Self.scan(window: window, pid: pid)
-        else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
+        var focused: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused)
+        if result == .noValue {
+            recovery.resolved(browser)
+            return done("Connected · open a browser window to check its current tab.")
+        }
+        let window = Self.element(focused)
+        guard let window, let target = Self.scan(window: window, pid: pid) else {
+            recovery.failed(in: browser, window: window ?? application) {
+                Self.requestEnhancedAccess(application)
+            }
+            return done(recovery.warning ?? "Trying to read the current tab…")
+        }
+        recovery.resolved(browser)
         guard target.url != page, matches(target.url) else {
             if adultDomains == nil && rules.contains(where: \.blocksAdultWebsites) {
                 return done("Adult website list unavailable · check Settings")
@@ -131,6 +189,12 @@ final class AccessibilityBrowserProtection {
         } catch {
             return done("Cannot open the local pause page.")
         }
+    }
+
+    static func requestEnhancedAccess(_ application: AXUIElement) {
+        let enhanced = "AXEnhancedUserInterface"
+        guard attribute(application, enhanced) as? Bool != true else { return }
+        AXUIElementSetAttributeValue(application, enhanced as CFString, kCFBooleanTrue)
     }
 
     /// Only the foreground tab is available through Accessibility. Other tabs keep handoff closed.
@@ -369,7 +433,10 @@ final class BrowserActivityMonitor {
         self.isBrowser = isBrowser
         self.onChange = onChange
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification] {
+        for name in [
+            NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ] {
             tokens.append(
                 center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.frontmostChanged() }

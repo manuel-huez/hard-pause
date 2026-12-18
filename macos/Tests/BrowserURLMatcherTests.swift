@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 import XCTest
@@ -8,6 +9,51 @@ final class BrowserURLMatcherTests: XCTestCase {
             blockedDomains: ["example.com"],
             blocksStarterAdultSites: true, blockedURLPatterns: ["reddit.com/r/example", "*.xxx"]
         )
+    }
+
+    @MainActor
+    func testUnreadableTabRetriesOnceAndKeepsWarningUntilRecovery() throws {
+        // Register the standalone test process with AppKit before using it as a running browser.
+        _ = NSApplication.shared
+        let browser = NSRunningApplication.current
+        let window = AXUIElementCreateApplication(getpid())
+        var recovery = BrowserReadRecovery()
+        var requests = 0
+        var now = ContinuousClock.now
+        func fail(_ target: AXUIElement) {
+            recovery.beginCheck(browser: browser, rulesApply: true)
+            recovery.failed(in: browser, window: target, now: { now }, requestEnhancedAccess: { requests += 1 })
+        }
+
+        fail(window)
+        let deadline = try XCTUnwrap(recovery.retryAt)
+        XCTAssertEqual(deadline, now.advanced(by: .seconds(2)))
+        now = now.advanced(by: .seconds(1))
+        fail(window)
+        XCTAssertEqual(recovery.retryAt, deadline)
+        XCTAssertNil(recovery.warning)
+
+        now = deadline
+        fail(window)
+        XCTAssertNil(recovery.retryAt)
+        let warning = try XCTUnwrap(recovery.warning)
+        recovery.beginCheck(browser: nil, rulesApply: true)
+        XCTAssertEqual(recovery.warning, warning)
+        recovery.resolved(browser)
+        XCTAssertNil(recovery.warning)
+
+        fail(window)
+        now = try XCTUnwrap(recovery.retryAt)
+        let otherWindow = AXUIElementCreateSystemWide()
+        fail(otherWindow)
+        XCTAssertNil(recovery.warning)
+        now = try XCTUnwrap(recovery.retryAt)
+        fail(otherWindow)
+        XCTAssertNotNil(recovery.warning)
+        recovery.beginCheck(browser: browser, rulesApply: false)
+        XCTAssertNil(recovery.warning)
+        XCTAssertNil(recovery.retryAt)
+        XCTAssertEqual(requests, 1)
     }
 
     @MainActor

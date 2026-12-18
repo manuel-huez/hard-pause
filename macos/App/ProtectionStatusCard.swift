@@ -57,7 +57,7 @@ struct ProtectionStatusCard: View {
     private var stillOn: String? {
         guard model.serviceIsHealthy, !model.activeBlocks.isEmpty else { return nil }
         var parts: [String] = []
-        if model.snapshot?.effectiveRestrictions.blockedDomains.isEmpty == false { parts.append("website blocks") }
+        if model.snapshot?.effectiveRestrictions.blockedDomains.isEmpty == false { parts.append("domain blocks") }
         if model.browserChecksReady { parts.append("browser checks") }
         guard !parts.isEmpty else { return nil }
         return "Still on: " + parts.joined(separator: " and ") + "."
@@ -70,6 +70,7 @@ struct ProtectionStatusCard: View {
         case .updateProtection: "Protection needs an update"
         case .allowAccess: "Browser checks are off"
         case .retryBrowsers: "Browser checks could not be confirmed"
+        case .unreadableBrowser(let warning): warning
         case .screenTime:
             model.appleProtection.needsRestore ? "Screen Time protection is off" : "Screen Time needs an update"
         case .enableLogin: "Hard Pause does not start at login"
@@ -84,6 +85,8 @@ struct ProtectionStatusCard: View {
         case .updateProtection: "This app has a newer protection service. One administrator approval is needed."
         case .allowAccess: "Allow Hard Pause Browser Protection in Accessibility to turn them back on."
         case .retryBrowsers: "Hard Pause Browser Protection did not answer."
+        case .unreadableBrowser:
+            "Some website rules may not apply. Return to the browser and open a webpage. Hard Pause will check again."
         case .screenTime:
             model.appleProtection.needsRestore
                 ? "It was removed outside Hard Pause. Restore it to keep your plan working."
@@ -106,6 +109,8 @@ struct ProtectionStatusCard: View {
             }
         case .allowAccess:
             accessButton
+        case .unreadableBrowser:
+            EmptyView()
         case .retryBrowsers:
             Button("Retry browser checks") {
                 Task {
