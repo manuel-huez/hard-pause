@@ -324,8 +324,9 @@ private actor ScreenTimeAccessibilityWorker {
         }
         // Authentication succeeded. Never enter another code during verification.
         try cancelCodePrompt()
-        try await settle()
-        guard try credentialPrompt() == nil else { throw AppleScreenTimeAutomationError.verificationRequired }
+        guard try await waitFor({ try self.credentialPrompt() == nil ? true : nil }) != nil else {
+            throw AppleScreenTimeAutomationError.verificationRequired
+        }
         guard try passcodeState(in: personalControls()).locked else {
             throw AppleScreenTimeAutomationError.verificationRequired
         }
@@ -741,12 +742,31 @@ private actor ScreenTimeAccessibilityWorker {
             in: controls, ids: ["change-screen-time-passcode"],
             keys: ["Change Screen Time Passcode", "Change Passcode…"])
         try press(change)
-        try await settle()
-        if (try? codePrompt()) == nil, let chooser = try credentialPrompt() {
-            try press(try control(in: nodes(chooser), ids: ids, keys: keys))
-            try await settle()
+        // The chooser or prompt appears about 400 ms later. Wait for it instead of a fixed delay.
+        let choice = try await waitFor { () -> AXUIElement?? in
+            if (try? self.codePrompt()) != nil { return .some(nil) }
+            guard let chooser = try self.credentialPrompt() else { return nil }
+            return try self.find(in: self.nodes(chooser), ids: ids, keys: keys).map { .some($0) }
         }
-        _ = try codePrompt()
+        guard let choice else { throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow }
+        if let choice {
+            // macOS 27 reports an AX error for this press even when it works. The code prompt proves it.
+            guard enabled(choice) else { throw AppleScreenTimeAutomationError.unsupportedScreen }
+            _ = AXUIElementPerformAction(choice, kAXPressAction as CFString)
+            guard try await waitFor({ try self.codePrompt() }) != nil else {
+                throw AppleScreenTimeAutomationError.unsupportedPasscodeFlow
+            }
+        }
+    }
+
+    /// Poll until the probe returns a value. Errors during a sheet transition count as "not yet".
+    private func waitFor<T>(seconds: Int = 3, _ probe: () throws -> T?) async throws -> T? {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while true {
+            if let value = (try? probe()) ?? nil { return value }
+            guard ContinuousClock.now < deadline else { return nil }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func credentialPrompt() throws -> AXUIElement? {
