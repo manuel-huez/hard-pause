@@ -2,9 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// Checks the current tab of the front browser through Accessibility. It reads the page address
-/// from the web area, so it works for Safari, Chromium, and Firefox browsers. It does not use
-/// Apple events, the clipboard, or global input.
+/// Reads the front tab's document URL through Accessibility, never text typed in the address field.
 @MainActor
 final class AccessibilityBrowserProtection {
     private static let scanLimit = 400
@@ -84,16 +82,12 @@ final class AccessibilityBrowserProtection {
         let application = AXUIElementCreateApplication(pid)
         // A browser that stops responding must not block every other check.
         AXUIElementSetMessagingTimeout(application, 1)
-        // Chromium and Electron build their page tree only after a client asks for it.
+        // Some browsers build a web area only after a client asks for it.
         AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
-            Self.belongsToProcess(window, pid: pid),
-            let target = Self.scan(window: window, pid: pid),
-            let observedURL = Self.url(from: Self.attribute(target.document, kAXURLAttribute))
+            let target = Self.scan(window: window, pid: pid)
         else { return done("Cannot read the current tab of \(browser.localizedName ?? "this browser").") }
-        guard observedURL != page,
-            matches(observedURL)
-        else {
+        guard target.url != page, matches(target.url) else {
             if adultDomains == nil && rules.contains(where: \.blocksAdultWebsites) {
                 return done("Adult website list unavailable · check Settings")
             }
@@ -107,10 +101,9 @@ final class AccessibilityBrowserProtection {
             let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             CFEqual(currentWindow, window),
             let currentTarget = Self.scan(window: currentWindow, pid: pid),
-            CFEqual(currentTarget.document, target.document),
-            let currentURL = Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)),
-            currentURL.absoluteString == observedURL.absoluteString,
-            matches(currentURL)
+            currentTarget.tab == target.tab,
+            currentTarget.url.absoluteString == target.url.absoluteString,
+            matches(currentTarget.url)
         else { return done("The browser changed before the blocked page could be redirected.") }
 
         if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),
@@ -122,13 +115,13 @@ final class AccessibilityBrowserProtection {
                 mayHaveRedirected: true)
         }
         // Without a usable address field, open the pause page in a new tab in front of the blocked page.
-        if let lastNewTab, lastNewTab.pid == pid, lastNewTab.url == currentURL,
+        if let lastNewTab, lastNewTab.pid == pid, lastNewTab.url == currentTarget.url,
             Date().timeIntervalSince(lastNewTab.at) < 5
         {
             return Outcome(status: "Redirected blocked page.", mayHaveRedirected: true)
         }
         guard let applicationURL = browser.bundleURL else { return done("Cannot open the local pause page.") }
-        lastNewTab = (pid, currentURL, Date())
+        lastNewTab = (pid, currentTarget.url, Date())
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         do {
@@ -151,18 +144,17 @@ final class AccessibilityBrowserProtection {
         // A browser that stops responding must not block every other check.
         AXUIElementSetMessagingTimeout(application, 1)
         guard let window = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
-            Self.belongsToProcess(window, pid: pid),
-            let target = Self.scan(window: window, pid: pid), let address = target.address,
-            Self.url(from: Self.attribute(target.document, kAXURLAttribute)) == oldPage,
+            let target = Self.scan(window: window, pid: pid), let tab = target.tab, let address = target.address,
+            target.url == oldPage,
             !Self.isBeingEdited(address, application: application),
             let current = NSWorkspace.shared.frontmostApplication,
             current.processIdentifier == pid,
             let currentWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
             CFEqual(currentWindow, window),
             let currentTarget = Self.scan(window: currentWindow, pid: pid),
-            CFEqual(currentTarget.document, target.document),
+            currentTarget.tab == tab,
             let currentAddress = currentTarget.address, CFEqual(currentAddress, address),
-            Self.url(from: Self.attribute(currentTarget.document, kAXURLAttribute)) == oldPage,
+            currentTarget.url == oldPage,
             !Self.isBeingEdited(currentAddress, application: application),
             Self.focusAndSet(currentAddress, value: newPage.absoluteString)
         else { return false }
@@ -175,7 +167,7 @@ final class AccessibilityBrowserProtection {
                 let focusedWindow = Self.element(Self.attribute(application, kAXFocusedWindowAttribute)),
                 CFEqual(focusedWindow, window)
             else { return false }
-            if Self.url(from: Self.attribute(target.document, kAXURLAttribute)) == newPage {
+            if let loaded = Self.scan(window: focusedWindow, pid: pid), loaded.tab == tab, loaded.url == newPage {
                 return true
             }
             try? await Task.sleep(for: .milliseconds(100))
@@ -183,57 +175,64 @@ final class AccessibilityBrowserProtection {
         return false
     }
 
-    private struct Target {
-        let document: AXUIElement
+    struct Target {
+        let url: URL
+        // A window can outlive a tab switch. Handoff needs an identity that belongs to the tab.
+        let tab: AXUIElement?
         let address: AXUIElement?
     }
 
-    private static func scan(window: AXUIElement, pid: pid_t) -> Target? {
+    static func scan(
+        window: AXUIElement, pid: pid_t, read: (AXUIElement, String) -> CFTypeRef? = attribute
+    ) -> Target? {
+        guard belongsToProcess(window, pid: pid) else { return nil }
         var queue = [window]
         var next = 0
-        var scanned = 0
-        var visited = Set<CFHashCode>()
-        var document: AXUIElement?
+        var visited = Set<AXUIElement>()
+        var webArea: AXUIElement?
+        var selectedTab: AXUIElement?
         var address: AXUIElement?
 
-        while next < queue.count, scanned < scanLimit {
+        while next < queue.count, next < scanLimit, webArea == nil || address == nil {
             let element = queue[next]
             next += 1
-            scanned += 1
-            let hash = CFHash(element)
-            guard visited.insert(hash).inserted, belongsToProcess(element, pid: pid) else { continue }
+            guard visited.insert(element).inserted, belongsToProcess(element, pid: pid) else { continue }
 
-            let role = string(attribute(element, kAXRoleAttribute))
+            let role = string(read(element, kAXRoleAttribute))
             if role == webAreaRole {
-                if document == nil, url(from: attribute(element, kAXURLAttribute)) != nil {
-                    document = element
+                if webArea == nil, url(from: read(element, kAXURLAttribute)) != nil {
+                    webArea = element
                 }
                 // Page content is large and cannot contain the browser toolbar address field.
                 continue
             }
-            if address == nil, role == kAXComboBoxRole || role == kAXTextFieldRole, isAddressField(element) {
+            if role == kAXRadioButtonRole, read(element, kAXSelectedAttribute) as? Bool == true,
+                string(read(element, kAXSubroleAttribute)) == NSAccessibility.Subrole.tabButtonSubrole.rawValue
+            {
+                selectedTab = element
+            }
+            if address == nil, role == kAXComboBoxRole || role == kAXTextFieldRole,
+                isAddressField(element, read: read)
+            {
                 address = element
             }
-            if let document, let address { return Target(document: document, address: address) }
-
-            if let children = elements(attribute(element, kAXChildrenAttribute)) {
+            if let children = elements(read(element, kAXChildrenAttribute)) {
                 queue.append(contentsOf: children)
             }
         }
-        guard let document else { return nil }
-        return Target(document: document, address: address)
+        if let webArea, let url = url(from: read(webArea, kAXURLAttribute)) {
+            return Target(url: url, tab: webArea, address: address)
+        }
+        // Chromium browsers can expose the current URL on the window without building a web area.
+        guard let url = url(from: read(window, kAXDocumentAttribute)) else { return nil }
+        return Target(url: url, tab: selectedTab, address: address)
     }
 
-    private static func isAddressField(_ element: AXUIElement) -> Bool {
-        let text = [
-            string(attribute(element, kAXIdentifierAttribute)),
-            string(attribute(element, kAXTitleAttribute)),
-            string(attribute(element, kAXDescriptionAttribute)),
-            string(attribute(element, kAXHelpAttribute)),
-        ]
-        .compactMap { $0 }
-        .joined(separator: " ")
-        .lowercased()
+    private static func isAddressField(_ element: AXUIElement, read: (AXUIElement, String) -> CFTypeRef?) -> Bool {
+        let text = [kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+            .compactMap { string(read(element, $0)) }
+            .joined(separator: " ")
+            .lowercased()
         return ["address", "location", "urlbar", "url bar", "enter url", "search or enter", "smart search"].contains {
             text.contains($0)
         }
@@ -317,7 +316,7 @@ final class AccessibilityBrowserProtection {
         return true
     }
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private nonisolated static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
             return nil
@@ -342,9 +341,8 @@ final class AccessibilityBrowserProtection {
     }
 
     private static func url(from value: CFTypeRef?) -> URL? {
-        if let value = value as? URL { return value }
-        guard let value = value as? String else { return nil }
-        return URL(string: value)
+        guard let text = string(value), let url = URL(string: text), url.scheme != nil else { return nil }
+        return url
     }
 
     private static func belongsToProcess(_ element: AXUIElement, pid: pid_t) -> Bool {

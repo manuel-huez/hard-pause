@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import XCTest
 
@@ -7,6 +8,33 @@ final class BrowserURLMatcherTests: XCTestCase {
             blockedDomains: ["example.com"],
             blocksStarterAdultSites: true, blockedURLPatterns: ["reddit.com/r/example", "*.xxx"]
         )
+    }
+
+    @MainActor
+    func testAdultRuleUsesWindowDocumentWhenBrowserExposesNoWebArea() throws {
+        let window = AXUIElementCreateApplication(getpid())
+        var attributes: [String: CFTypeRef] = [
+            kAXRoleAttribute: kAXWindowRole as CFString,
+            kAXDocumentAttribute: "https://video.adult.example/watch?id=2" as CFString,
+        ]
+        func scan(pid: pid_t = getpid()) -> AccessibilityBrowserProtection.Target? {
+            AccessibilityBrowserProtection.scan(window: window, pid: pid) { _, key in
+                XCTAssertNotEqual(key, kAXValueAttribute)
+                return attributes[key]
+            }
+        }
+        XCTAssertNil(scan(pid: getppid()))
+        let target = try XCTUnwrap(scan())
+        XCTAssertEqual(target.url.absoluteString, "https://video.adult.example/watch?id=2")
+        XCTAssertNil(target.tab, "The window alone cannot identify a tab during an update.")
+        let database = try AdultDomainDatabase(data: Data("# Entries: 1\nadult.example\n".utf8), minimumCount: 1)
+        let adultRule = ProtectedRules(blockedDomains: [], blocksStarterAdultSites: false, blocksAdultWebsites: true)
+        XCTAssertTrue(BrowserURLMatcher.matches(target.url, rules: [adultRule], adultDomains: database))
+
+        attributes[kAXDocumentAttribute] = nil
+        XCTAssertNil(scan())
+        attributes[kAXDocumentAttribute] = "relative/path" as CFString
+        XCTAssertNil(scan())
     }
 
     func testExactRulesAndPatternsShareRedirectButNeverLocalPage() throws {
