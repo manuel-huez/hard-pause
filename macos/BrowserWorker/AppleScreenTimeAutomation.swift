@@ -483,18 +483,30 @@ private actor ScreenTimeAccessibilityWorker {
             guard AXUIElementSetAttributeValue(form.field, kAXValueAttribute as CFString, url as CFString) == .success
             else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
             phase = "checking the entered URL and Done button"
-            let valueDeadline = ContinuousClock.now + .seconds(3)
+            let valueDeadline = ContinuousClock.now + .seconds(5)
             while try readAttribute(form.field, kAXValueAttribute) as? String != url
                 || (try readAttribute(form.done, kAXEnabledAttribute) as? NSNumber)?.boolValue != true
             {
                 guard ContinuousClock.now < valueDeadline else {
                     throw AppleScreenTimeAutomationError.websiteSyncUnavailable
                 }
+                // macOS 27 enables Done only after the URL's suggestion is picked. Pick only this exact URL.
+                if let sheet = try credentialPrompt(),
+                    let suggestion = try nodes(sheet).first(where: {
+                        role($0) == kAXButtonRole && text($0, kAXIdentifierAttribute) == "website-suggestion-\(url)"
+                    })
+                {
+                    try press(suggestion)
+                }
                 try await Task.sleep(for: .milliseconds(100))
             }
             phase = "saving the website"
             try press(form.done)
             try await settle()
+            if (try? codePrompt(expecting: .authenticate)) != nil {
+                phase = "authorizing the website change"
+                try await authorizeWebsiteChange(passcode: passcode)
+            }
             phase = "verifying the website list"
             guard try await websiteList(kind).rows.contains(where: { $0.domain == domain }) else {
                 throw AppleScreenTimeAutomationError.websiteSyncUnavailable
@@ -588,13 +600,16 @@ private actor ScreenTimeAccessibilityWorker {
         let fields = controls.filter {
             [kAXTextFieldRole, kAXTextAreaRole].contains(role($0))
                 && !ScreenTimeAX.secure(role: role($0), subrole: text($0, kAXSubroleAttribute))
-                && matches($0, keys: ["URLHeaderAndLabel", "Enter website URLs"])
+                && (text($0, kAXIdentifierAttribute) == "search-for-website-textfield"
+                    || matches($0, keys: ["URLHeaderAndLabel", "Enter website URLs"]))
         }
         guard fields.count == 1 else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
         return try WebsiteEntryForm(
             field: fields[0],
-            done: control(in: controls, keys: ["DoneButton", "Done", "Add", "Allow Website", "Block Website"]),
-            cancel: control(in: controls, keys: ["CancelButton", "Cancel"]))
+            done: control(
+                in: controls, ids: ["confirm-button"],
+                keys: ["DoneButton", "Done", "Add", "Allow Website", "Block Website"]),
+            cancel: control(in: controls, ids: ["dismiss-button"], keys: ["CancelButton", "Cancel"]))
     }
 
     private func openWebsiteList(passcode: String) async throws {
@@ -656,13 +671,21 @@ private actor ScreenTimeAccessibilityWorker {
             let children = try readAttribute(section, kAXChildrenAttribute) as? [AXUIElement]
         else { throw AppleScreenTimeAutomationError.missingControl("Allowed or Blocked websites") }
         let areas = children.filter { role($0) == kAXScrollAreaRole }
+        let add = try control(in: children, ids: ["add-website-button"], keys: ["Add…"])
+        // macOS 27 replaces an empty Blocked list with a message instead of an empty list.
+        if areas.isEmpty,
+            children.contains(where: {
+                role($0) == kAXStaticTextRole
+                    && matches($0, keys: ["You have no blocked apps or websites.", "There are no apps or websites."])
+            })
+        {
+            return WebsiteList(rows: [], add: add, remove: nil)
+        }
         guard areas.count == 1, let scroll = areas.first else {
             throw AppleScreenTimeAutomationError.missingControl("Website list")
         }
         return WebsiteList(
-            rows: try websiteRows(in: scroll),
-            add: try control(in: children, ids: ["add-website-button"], keys: ["Add…"]),
-            remove: try find(in: children, keys: ["Remove", "Delete"]))
+            rows: try websiteRows(in: scroll), add: add, remove: try find(in: children, keys: ["Remove", "Delete"]))
     }
 
     private func websiteSection(_ kind: WebsiteKind, in sheet: AXUIElement) throws -> AXUIElement {
@@ -705,16 +728,25 @@ private actor ScreenTimeAccessibilityWorker {
                 return nil
             }
             // Only row content can name a website. Help text and identifiers are not domains.
-            var value = try ScreenTimeAX.labels(row, read: readAttribute, for: .websiteRow).first
-            if value == nil {
-                value = try nodes(row).filter {
+            // macOS 27 rows show a page title and the address. Use the one text that is an address.
+            let texts =
+                try ScreenTimeAX.labels(row, read: readAttribute, for: .websiteRow)
+                + nodes(row).filter {
                     guard let role = try readAttribute($0, kAXRoleAttribute) as? String else {
                         throw AppleScreenTimeAutomationError.websiteSyncUnavailable
                     }
                     return role == kAXStaticTextRole
-                }.compactMap { try readAttribute($0, kAXValueAttribute) as? String }.first { !$0.isEmpty }
+                }.compactMap { try readAttribute($0, kAXValueAttribute) as? String }
+            // The same site can appear as a URL and as a bare domain. Group by the domain it names.
+            let addresses = texts.flatMap { [$0] + strings.rowParts($0) }.map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { $0.contains(".") }.compactMap { text -> (raw: String, domain: String)? in
+                guard let domain = DomainRule.normalize(URLComponents(string: text)?.host ?? text) else { return nil }
+                return (text, domain)
             }
-            guard let value else { throw AppleScreenTimeAutomationError.websiteSyncUnavailable }
+            guard Set(addresses.map(\.domain)).count == 1, let value = addresses.first?.raw else {
+                throw AppleScreenTimeAutomationError.websiteSyncUnavailable
+            }
             if let components = URLComponents(string: value),
                 ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
                 let host = components.host, let domain = DomainRule.normalize(host)
