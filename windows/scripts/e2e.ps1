@@ -147,7 +147,10 @@ function Write-Diagnostics {
     Write-Host '--- hosts'
     Get-Content -LiteralPath $HostsPath -ErrorAction SilentlyContinue
     Write-Host '--- Hard Pause service log'
-    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'HardPause'; StartTime = (Get-Date).AddMinutes(-20) } -ErrorAction SilentlyContinue |
+    # The "HardPause" source is not registered, so filter by name after reading.
+    Get-WinEvent -LogName Application -MaxEvents 500 -ErrorAction SilentlyContinue |
+        Where-Object ProviderName -EQ 'HardPause' |
+        Sort-Object TimeCreated |
         Select-Object -First 40 TimeCreated, @{ Name = 'Text'; Expression = { $_.Properties.Value -join ' ' } } | Format-List
     Write-Host '--- Service Control Manager events'
     Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-20) } -ErrorAction SilentlyContinue |
