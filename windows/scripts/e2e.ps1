@@ -146,6 +146,9 @@ function Write-Diagnostics {
     & sc.exe qc $ServiceName
     Write-Host '--- hosts'
     Get-Content -LiteralPath $HostsPath -ErrorAction SilentlyContinue
+    Write-Host '--- Hard Pause service log'
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'HardPause'; StartTime = (Get-Date).AddMinutes(-20) } -ErrorAction SilentlyContinue |
+        Select-Object -First 40 TimeCreated, @{ Name = 'Text'; Expression = { $_.Properties.Value -join ' ' } } | Format-List
     Write-Host '--- Service Control Manager events'
     Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-20) } -ErrorAction SilentlyContinue |
         Where-Object { $_.Message -match 'Hard Pause' } |

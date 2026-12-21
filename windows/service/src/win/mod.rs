@@ -17,14 +17,35 @@ pub mod wfp;
 
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::System::EventLog::{
+    DeregisterEventSource, RegisterEventSourceW, ReportEventW, EVENTLOG_INFORMATION_TYPE,
+};
 
-/// Writes a line to the debugger output (DebugView). Never include URLs or secrets.
+/// Writes a line to the Application event log (source "HardPause") and the debugger
+/// output. Never include URLs or secrets.
 pub fn log(message: &str) {
-    // SAFETY: plain Win32 call with a valid string.
-    unsafe { OutputDebugStringW(&HSTRING::from(format!("HardPause: {message}\n"))) };
+    let text = HSTRING::from(format!("HardPause: {message}"));
+    // SAFETY: plain Win32 calls with valid strings; the event source is closed below.
+    unsafe {
+        OutputDebugStringW(&text);
+        if let Ok(source) = RegisterEventSourceW(None, &HSTRING::from("HardPause")) {
+            let strings = [PCWSTR(text.as_ptr())];
+            let _ = ReportEventW(
+                source,
+                EVENTLOG_INFORMATION_TYPE,
+                0,
+                1,
+                None,
+                0,
+                Some(&strings),
+                None,
+            );
+            let _ = DeregisterEventSource(source);
+        }
+    }
 }
 
 /// Takes ownership of a handle returned by a Win32 call.
