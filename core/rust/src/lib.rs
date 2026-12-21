@@ -5,7 +5,7 @@ pub mod encrypted_state;
 pub mod lifecycle;
 pub mod policy;
 pub mod protection;
-mod rating;
+pub mod rating;
 pub mod restrictions;
 pub mod transaction;
 
