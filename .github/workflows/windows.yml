@@ -1,0 +1,68 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # core/engine is checked on Windows by the rust-core job in checks.yml.
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: windows
+          cache-bin: false
+      - name: Check Rust formatting
+        id: pre_push_windows_fmt
+        run: cargo fmt --all --check
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/app/ui/package-lock.json
+      # The Tauri app crate embeds the built UI.
+      - name: Build the UI
+        working-directory: windows/app/ui
+        run: |
+          npm ci
+          npm run build
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked --release -p hard-pause-service -p hard-pause-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-binaries
+          path: |
+            windows/target/release/hard-pause-service.exe
+            windows/target/release/hard-pause.exe
+          if-no-files-found: error
+          retention-days: 7
+  e2e:
+    needs: build
+    # Hosted runners are disposable and run steps as an elevated administrator.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-binaries
+          path: ${{ runner.temp }}/windows-binaries
+      - name: Test the installed service
+        shell: pwsh
+        run: windows/scripts/e2e.ps1 -BinDir "$env:RUNNER_TEMP/windows-binaries"

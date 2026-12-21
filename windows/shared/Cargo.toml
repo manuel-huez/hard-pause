@@ -1,0 +1,19 @@
+[package]
+name = "hard-pause-windows"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Names, paths and the pipe client shared by the Hard Pause Windows service, CLI and app."
+
+[dependencies]
+hard-pause-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+] }

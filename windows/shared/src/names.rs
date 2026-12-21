@@ -1,0 +1,73 @@
+//! Fixed names and paths. The service, the CLI and the app must agree on all of them.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const SERVICE_NAME: &str = "HardPause";
+pub const SERVICE_DISPLAY_NAME: &str = "Hard Pause Protection";
+pub const SERVICE_DESCRIPTION: &str =
+    "Keeps Hard Pause blocks in force and owns their saved state.";
+
+/// Main pipe: blocks, browser protection and the browser close request.
+pub const PIPE_NAME: &str = r"\\.\pipe\HardPause.Service";
+/// Update pipe: accepts only the app.
+pub const UPDATES_PIPE_NAME: &str = r"\\.\pipe\HardPause.Service.Updates";
+/// Manual-reset event pulsed after a block starts, ends or changes. No data; fetch again.
+/// Clients must check that SYSTEM owns it, because any user can create this name first.
+pub const RULES_CHANGED_EVENT: &str = r"Global\HardPause.RulesChanged";
+/// Held by the one process that may write protected state. It lives in a private
+/// namespace that only SYSTEM can create or open, so no user can take the name first.
+pub const STATE_WRITER_NAMESPACE: &str = "HardPause";
+pub const STATE_WRITER_MUTEX: &str = r"HardPause\StateWriter";
+/// `HKEY_LOCAL_MACHINE` key with the DPAPI-protected secrets. SYSTEM only.
+pub const SECRETS_KEY: &str = r"SOFTWARE\HardPause\Secrets";
+
+pub const ENROLLMENT_FILE: &str = "enrollment-v1.json";
+pub const AGENT_GUIDANCE_FILE: &str = "AGENTS.md";
+pub const SERVICE_EXECUTABLE: &str = "hard-pause-service.exe";
+pub const CLI_EXECUTABLE: &str = "hard-pause.exe";
+
+/// Each main-pipe call, like the Mac CLI.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// Update-pipe calls, like the Mac app.
+pub const UPDATE_CALL_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Service control codes (128 to 255) that administrators may send.
+pub mod control {
+    /// Remove Hard Pause when every block and browser protection are inactive.
+    pub const UNINSTALL: u32 = 200;
+    /// Explicit recovery when the protected state cannot be read.
+    pub const RECOVER_UNREADABLE_STATE: u32 = 201;
+
+    /// Results of those controls. Bit 29 marks application-defined Win32 error codes.
+    pub const BLOCKED_BY_ACTIVE_PROTECTION: u32 = 0x2000_0001;
+    pub const STATE_UNREADABLE: u32 = 0x2000_0002;
+    pub const STATE_READABLE: u32 = 0x2000_0003;
+    pub const CLEANUP_FAILED: u32 = 0x2000_0004;
+    /// A file or registry value could not be read, so damage is not proven.
+    pub const STATE_ACCESS_FAILED: u32 = 0x2000_0005;
+}
+
+/// `%ProgramData%\HardPause`.
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
+    PathBuf::from(base).join("HardPause")
+}
+
+/// `%SystemRoot%\System32\drivers\etc\hosts`.
+pub fn hosts_path() -> PathBuf {
+    let base = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(base)
+        .join("System32")
+        .join("drivers")
+        .join("etc")
+        .join("hosts")
+}
+
+/// The folder of the running executable: the install folder for installed binaries.
+pub fn install_dir() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    exe.parent()
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("the executable has no folder"))
+}

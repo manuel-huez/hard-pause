@@ -1,0 +1,15 @@
+[package]
+name = "hard-pause-agent"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-registry.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

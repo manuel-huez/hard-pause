@@ -8,7 +8,7 @@
 Named plans let you keep separate commitments, each with its own rules
 and waiting periods.
 
-**In development.** Requires macOS 26 or later.
+**In development.** Requires macOS 26 or later. A Windows version is in development: see the [Windows guide](windows/README.md).
 
 ## Two ways to pause
 
@@ -26,6 +26,7 @@ and waiting periods.
 | I want to…                       | Guide                                       |
 | -------------------------------- | ------------------------------------------- |
 | Download or build the Mac app    | [macOS guide](macos/README.md)              |
+| Build the Windows app            | [Windows guide](windows/README.md)          |
 | Understand the protection limits | [Design and security boundaries](DESIGN.md) |
 | Work on the shared lifecycle     | [Portable core](core/README.md)             |
 
@@ -41,8 +42,9 @@ For browser checks, run `npx playwright install chromium` then
 `npm run test:browser`. Run `scripts/check-native.sh` for the full native checks.
 These checks do not install the Mac service or enable real blocks.
 
-| Folder          | Contents                                             |
-| --------------- | ---------------------------------------------------- |
-| [macos](macos/) | Mac app, root service, command-line client           |
-| [core](core/)   | Shared lifecycle, elapsed clock, and storage helpers |
-| [web](web/)     | Product website and shared mascot renderer           |
+| Folder              | Contents                                             |
+| ------------------- | ---------------------------------------------------- |
+| [macos](macos/)     | Mac app, root service, command-line client           |
+| [windows](windows/) | Windows app, service, command-line client            |
+| [core](core/)       | Shared lifecycle, elapsed clock, and storage helpers |
+| [web](web/)         | Product website and shared mascot renderer           |
