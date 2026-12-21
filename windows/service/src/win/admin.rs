@@ -1,14 +1,15 @@
 //! Administrator modes: install, stop for update, uninstall and recovery. The service
-//! object's ACL lets Administrators query, start and send the uninstall and recovery
-//! controls, but not stop, change or delete the service.
+//! object's ACL lets Administrators query and start the service, but not stop, change or
+//! delete it. Uninstall and recovery are requests on the admin pipe.
 
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use hard_pause_windows::names::{
-    control, data_dir, install_dir, ENROLLMENT_FILE, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME,
-    SERVICE_NAME,
+    control, data_dir, install_dir, ADMIN_PIPE_NAME, ENROLLMENT_FILE, SERVICE_DESCRIPTION,
+    SERVICE_DISPLAY_NAME, SERVICE_NAME,
 };
+use hard_pause_windows::pipe;
 use hard_pause_windows::security::SecurityDescriptor;
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SERVICE_DOES_NOT_EXIST};
 use windows::Win32::Security::DACL_SECURITY_INFORMATION;
@@ -16,7 +17,7 @@ use windows::Win32::System::Services::{SetServiceObjectSecurity, SC_HANDLE};
 use windows_service::service::{
     Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceErrorControl,
     ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState,
-    ServiceType, UserEventCode,
+    ServiceType,
 };
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
@@ -27,7 +28,7 @@ use crate::Failure;
 
 /// SYSTEM: everything. Administrators: query, start, interrogate, read and the
 /// user-defined controls. Signed-in users and services: query only.
-const SERVICE_SDDL: &str = "D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRC;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)";
+const SERVICE_SDDL: &str = "D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLORC;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)";
 const WAIT: Duration = Duration::from_secs(60);
 /// Restart delay after a failure.
 const RESTART_DELAY: Duration = Duration::from_secs(5);
@@ -202,7 +203,11 @@ pub fn reset_restart_actions() -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(|error| error.to_string())?;
     let service = manager
-        .open_service(SERVICE_NAME, ServiceAccess::CHANGE_CONFIG)
+        // Restart actions need START access as well.
+        .open_service(
+            SERVICE_NAME,
+            ServiceAccess::CHANGE_CONFIG | ServiceAccess::START,
+        )
         .map_err(|error| error.to_string())?;
     set_restart_actions(&service, RESTART_DELAY).map_err(|error| error.to_string())
 }
@@ -224,7 +229,10 @@ pub fn stop_for_update() -> Result<(), Failure> {
     let manager = manager(ServiceManagerAccess::CONNECT)?;
     let service = match manager.open_service(
         SERVICE_NAME,
-        ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::CHANGE_CONFIG,
+        ServiceAccess::QUERY_STATUS
+            | ServiceAccess::STOP
+            | ServiceAccess::CHANGE_CONFIG
+            | ServiceAccess::START,
     ) {
         Ok(service) => service,
         Err(error) if is_missing(&error) => return Ok(()),
@@ -245,11 +253,10 @@ pub fn stop_for_update() -> Result<(), Failure> {
     wait_for(&service, ServiceState::Stopped)
 }
 
-/// Opens the running service for a control; starts it first if it is stopped.
+/// Opens the running service; starts it first if it is stopped.
 fn running_service() -> Result<Option<Service>, Failure> {
     let manager = manager(ServiceManagerAccess::CONNECT)?;
-    let access =
-        ServiceAccess::QUERY_STATUS | ServiceAccess::START | ServiceAccess::USER_DEFINED_CONTROL;
+    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::START;
     let service = match manager.open_service(SERVICE_NAME, access) {
         Ok(service) => service,
         Err(error) if is_missing(&error) => return Ok(None),
@@ -271,13 +278,18 @@ fn running_service() -> Result<Option<Service>, Failure> {
     Ok(Some(service))
 }
 
-fn send(service: &Service, code: u32) -> Result<(), Failure> {
-    let Ok(event) = UserEventCode::from_raw(code) else {
-        return Err(Failure::Unavailable("invalid control".to_owned()));
+/// Sends one request on the admin pipe and maps the service's result code.
+fn send(code: u32) -> Result<(), Failure> {
+    let reply = pipe::call(ADMIN_PIPE_NAME, &code.to_le_bytes(), WAIT)
+        .map_err(|error| Failure::Unavailable(error.to_string()))?;
+    let Ok(result) = <[u8; 4]>::try_from(reply.as_slice()).map(u32::from_le_bytes) else {
+        return Err(Failure::Unavailable(
+            "The Hard Pause service returned an invalid response.".to_owned(),
+        ));
     };
-    match service.notify(event) {
-        Ok(_) => Ok(()),
-        Err(error) => Err(match os_error(&error).map(|code| code as u32) {
+    match result {
+        0 => Ok(()),
+        result => Err(match Some(result) {
             Some(control::BLOCKED_BY_ACTIVE_PROTECTION) => Failure::Blocked(
                 "Protection is still active. Run `hard-pause can-uninstall` as the enrolled user for details."
                     .to_owned(),
@@ -300,7 +312,7 @@ fn send(service: &Service, code: u32) -> Result<(), Failure> {
             Some(control::CLEANUP_FAILED) => Failure::Unavailable(
                 "Hard Pause could not remove its rules. Nothing was deleted; try again.".to_owned(),
             ),
-            _ => Failure::Unavailable(format!("The Hard Pause service refused: {error}")),
+            _ => Failure::Unavailable(format!("The Hard Pause service refused: {result:#x}")),
         }),
     }
 }
@@ -312,7 +324,7 @@ pub fn uninstall() -> Result<(), Failure> {
         println!("Hard Pause is not installed.");
         return Ok(());
     };
-    send(&service, control::UNINSTALL)?;
+    send(control::UNINSTALL)?;
     wait_for(&service, ServiceState::Stopped)?;
     println!("Hard Pause protection was removed.");
     Ok(())
@@ -320,12 +332,12 @@ pub fn uninstall() -> Result<(), Failure> {
 
 /// Explicit recovery when the protected state cannot be read.
 pub fn recover() -> Result<(), Failure> {
-    let Some(service) = running_service()? else {
+    if running_service()?.is_none() {
         return Err(Failure::Unavailable(
             "Hard Pause is not installed.".to_owned(),
         ));
-    };
-    send(&service, control::RECOVER_UNREADABLE_STATE)?;
+    }
+    send(control::RECOVER_UNREADABLE_STATE)?;
     println!(
         "The unreadable state was moved to the backups folder and Hard Pause started with no blocks."
     );

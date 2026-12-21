@@ -243,6 +243,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), Error> {
     let temporary = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut file = OpenOptions::new()
+            .write(true)
             .access_mode(FILE_GENERIC_WRITE | WRITE_OWNER)
             .create_new(true)
             .open(&temporary)?;

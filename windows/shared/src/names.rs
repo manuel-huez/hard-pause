@@ -12,6 +12,8 @@ pub const SERVICE_DESCRIPTION: &str =
 pub const PIPE_NAME: &str = r"\\.\pipe\HardPause.Service";
 /// Update pipe: accepts only the app.
 pub const UPDATES_PIPE_NAME: &str = r"\\.\pipe\HardPause.Service.Updates";
+/// Administrator requests from the service program itself (`uninstall`, `recover`).
+pub const ADMIN_PIPE_NAME: &str = r"\\.\pipe\HardPause.Service.Admin";
 /// Manual-reset event pulsed after a block starts, ends or changes. No data; fetch again.
 /// Clients must check that SYSTEM owns it, because any user can create this name first.
 pub const RULES_CHANGED_EVENT: &str = r"Global\HardPause.RulesChanged";
@@ -32,20 +34,22 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Update-pipe calls, like the Mac app.
 pub const UPDATE_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// Service control codes (128 to 255) that administrators may send.
+/// Requests on the admin pipe. A request is one `u32` (little endian); the reply is one
+/// `u32`: 0 when done, else one of the result codes below.
 pub mod control {
     /// Remove Hard Pause when every block and browser protection are inactive.
     pub const UNINSTALL: u32 = 200;
     /// Explicit recovery when the protected state cannot be read.
     pub const RECOVER_UNREADABLE_STATE: u32 = 201;
 
-    /// Results of those controls. Bit 29 marks application-defined Win32 error codes.
+    /// Results of those requests.
     pub const BLOCKED_BY_ACTIVE_PROTECTION: u32 = 0x2000_0001;
     pub const STATE_UNREADABLE: u32 = 0x2000_0002;
     pub const STATE_READABLE: u32 = 0x2000_0003;
     pub const CLEANUP_FAILED: u32 = 0x2000_0004;
     /// A file or registry value could not be read, so damage is not proven.
     pub const STATE_ACCESS_FAILED: u32 = 0x2000_0005;
+    pub const INVALID_REQUEST: u32 = 0x2000_0006;
 }
 
 /// `%ProgramData%\HardPause`.

@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use hard_pause_windows::names::{data_dir, hosts_path, install_dir, ENROLLMENT_FILE, SERVICE_NAME};
@@ -12,8 +12,6 @@ use windows_service::service::{
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
-
-use hard_pause_windows::names::control;
 
 use super::files;
 use super::runtime::{self, Runtime};
@@ -67,10 +65,9 @@ fn status(
 
 fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
     let (stop, stopped) = mpsc::channel::<StopReason>();
-    let runtime: Arc<OnceLock<Arc<Runtime>>> = Arc::new(OnceLock::new());
     let wake = Arc::new(Wake::default());
     let handler = {
-        let (runtime, wake, stop) = (runtime.clone(), wake.clone(), stop.clone());
+        let (wake, stop) = (wake.clone(), stop.clone());
         move |event| match event {
             ServiceControl::Stop => {
                 let _ = stop.send(StopReason::Requested);
@@ -85,22 +82,6 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
                 wake.notify();
                 ServiceControlHandlerResult::NoError
             }
-            ServiceControl::UserEvent(code) => {
-                let Some(runtime) = runtime.get() else {
-                    return ServiceControlHandlerResult::Other(control::STATE_UNREADABLE);
-                };
-                let result = match code.to_raw() {
-                    control::UNINSTALL => runtime.uninstall().map(|()| {
-                        let _ = stop.send(StopReason::Final);
-                    }),
-                    control::RECOVER_UNREADABLE_STATE => runtime.recover(),
-                    _ => return ServiceControlHandlerResult::NotImplemented,
-                };
-                match result {
-                    Ok(()) => ServiceControlHandlerResult::NoError,
-                    Err(code) => ServiceControlHandlerResult::Other(code),
-                }
-            }
             _ => ServiceControlHandlerResult::NotImplemented,
         }
     };
@@ -112,7 +93,7 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
         none,
         ServiceExitCode::Win32(0),
     ));
-    let started = start(&arguments, wake);
+    let started = start(&arguments, wake, stop.clone());
     let started = match started {
         Ok(started) => started,
         Err(error) => {
@@ -126,8 +107,7 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
             return Err(error);
         }
     };
-    let _fence = started.1;
-    let _ = runtime.set(started.0);
+    let (_runtime, _fence) = started;
     status_handle
         .set_service_status(status(
             ServiceState::Running,
@@ -152,7 +132,11 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn start(arguments: &[OsString], wake: Arc<Wake>) -> Result<(Arc<Runtime>, WriterFence), String> {
+fn start(
+    arguments: &[OsString],
+    wake: Arc<Wake>,
+    stop: mpsc::Sender<StopReason>,
+) -> Result<(Arc<Runtime>, WriterFence), String> {
     let fence = WriterFence::acquire()?;
     // `stop-for-update` lengthens the restart delay for one restart; set it back.
     if let Err(error) = admin::reset_restart_actions() {
@@ -192,6 +176,10 @@ fn start(arguments: &[OsString], wake: Arc<Wake>) -> Result<(Arc<Runtime>, Write
 
     let repair = runtime.clone();
     super::hosts::watch(hosts_path(), move || repair.repair_hosts());
+    // Started without an enrollment as well, so recovery stays possible.
+    server::serve_admin(runtime.clone(), move || {
+        let _ = stop.send(StopReason::Final);
+    })?;
     let ticker = runtime.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(TICK);

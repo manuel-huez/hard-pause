@@ -1,9 +1,13 @@
-//! The two named pipes. Each connection carries one request and one reply.
+//! The named pipes. Each connection carries one request and one reply.
 //!
-//! The pipe ACL admits SYSTEM and the enrolled user only (read and write data, never
-//! "create instance"). Each client process must be an approved program, and when this
-//! service is signed, it must have a trusted Authenticode signature with the same signer
-//! subject.
+//! The main and update pipe ACLs admit SYSTEM and the enrolled user only (read and write
+//! data, never "create instance"). Each client process must be an approved program, and
+//! when this service is signed, it must have a trusted Authenticode signature with the
+//! same signer subject.
+//!
+//! The admin pipe admits SYSTEM and elevated administrators, and ONLY this service
+//! program as the client. Custom service controls cannot carry a refusal back to the
+//! caller, so `uninstall` and `recover` use this pipe.
 
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
@@ -14,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use hard_pause_engine::ipc::{Reply, Request};
 use hard_pause_engine::Error;
-use hard_pause_windows::names::{CALL_TIMEOUT, PIPE_NAME, UPDATES_PIPE_NAME};
+use hard_pause_windows::names::{
+    control, ADMIN_PIPE_NAME, CALL_TIMEOUT, PIPE_NAME, UPDATES_PIPE_NAME,
+};
 use hard_pause_windows::pipe::{PipeConnection, PipeError, CLIENT_ACCESS};
 use hard_pause_windows::security::SecurityDescriptor;
 use windows::core::HSTRING;
@@ -33,18 +39,39 @@ use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use super::process::Process;
 use super::runtime::Runtime;
 use super::{authenticode, log, owned, updater};
-use crate::enrollment::Enrollment;
+use crate::enrollment::{same_path, Enrollment};
 
 const MAXIMUM_CONNECTIONS: usize = 16;
 const BUFFER_BYTES: u32 = 64 * 1024;
 const RETRY: Duration = Duration::from_secs(5);
 const CONNECT_RETRY: Duration = Duration::from_millis(100);
 
-/// Which approved clients a pipe accepts.
-#[derive(Clone, Copy)]
-enum Audience {
-    AnyClient,
-    AppOnly,
+/// Accepts or refuses the process on the other end of a pipe.
+type Admit = Arc<dyn Fn(HANDLE) -> Result<(), String> + Send + Sync>;
+
+/// A reply, and an action to run after the client has read it.
+struct Response {
+    reply: Vec<u8>,
+    then: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl From<Vec<u8>> for Response {
+    fn from(reply: Vec<u8>) -> Self {
+        Self { reply, then: None }
+    }
+}
+
+type Handler = Arc<dyn Fn(&[u8]) -> Response + Send + Sync>;
+
+/// The image path of the pipe's client process.
+fn client_image(pipe: HANDLE) -> Result<String, String> {
+    let mut pid = 0u32;
+    // SAFETY: valid pipe handle and out pointer.
+    unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) }
+        .map_err(|error| format!("client process unknown: {error}"))?;
+    Process::open(pid, Default::default())
+        .and_then(|process| process.image_path())
+        .ok_or_else(|| "client image path unknown".to_owned())
 }
 
 /// A signer check for one file size and modification time.
@@ -76,13 +103,7 @@ impl ClientCheck {
 
     /// The approved client index (0 is the app) of the pipe's client process.
     fn check(&self, pipe: HANDLE) -> Result<usize, String> {
-        let mut pid = 0u32;
-        // SAFETY: valid pipe handle and out pointer.
-        unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) }
-            .map_err(|error| format!("client process unknown: {error}"))?;
-        let path = Process::open(pid, Default::default())
-            .and_then(|process| process.image_path())
-            .ok_or("client image path unknown")?;
+        let path = client_image(pipe)?;
         let index = self
             .enrollment
             .client_index(&path)
@@ -124,26 +145,65 @@ impl ClientCheck {
     }
 }
 
-/// Starts both pipe servers on their own threads.
+/// Starts the main and update pipe servers on their own threads.
 pub fn serve(runtime: Arc<Runtime>, check: Arc<ClientCheck>) {
     let sid = check.enrollment.enrolled_sid.clone();
     // Never `FILE_CREATE_PIPE_INSTANCE` for the user, so the user cannot serve this name.
     let sddl = format!("O:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x{CLIENT_ACCESS:x};;;{sid})");
     let main = runtime.clone();
+    let any_client = check.clone();
     spawn_listener(
         PIPE_NAME,
         sddl.clone(),
-        Audience::AnyClient,
-        check.clone(),
-        Arc::new(move |request: &[u8]| handle_main(&main, request)),
+        Arc::new(move |pipe| any_client.check(pipe).map(drop)),
+        Arc::new(move |request: &[u8]| handle_main(&main, request).into()),
     );
     spawn_listener(
         UPDATES_PIPE_NAME,
         sddl,
-        Audience::AppOnly,
-        check,
-        Arc::new(move |request: &[u8]| updater::handle(&runtime, request)),
+        Arc::new(move |pipe| match check.check(pipe)? {
+            0 => Ok(()),
+            _ => Err("update pipe: only the app may connect".to_owned()),
+        }),
+        Arc::new(move |request: &[u8]| updater::handle(&runtime, request).into()),
     );
+}
+
+/// Starts the admin pipe server. `removed` runs after an uninstall reply is read.
+pub fn serve_admin(
+    runtime: Arc<Runtime>,
+    removed: impl Fn() + Clone + Send + Sync + 'static,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let exe = exe.to_string_lossy().into_owned();
+    let sddl = format!("O:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x{CLIENT_ACCESS:x};;;BA)");
+    spawn_listener(
+        ADMIN_PIPE_NAME,
+        sddl,
+        Arc::new(move |pipe| {
+            if same_path(&client_image(pipe)?, &exe) {
+                Ok(())
+            } else {
+                Err("admin pipe: the client is not the service program".to_owned())
+            }
+        }),
+        Arc::new(move |request: &[u8]| {
+            let code = <[u8; 4]>::try_from(request).map(u32::from_le_bytes);
+            let (result, then): (_, Option<Box<dyn FnOnce() + Send>>) = match code {
+                Ok(control::UNINSTALL) => match runtime.uninstall() {
+                    Ok(()) => (Ok(()), Some(Box::new(removed.clone()))),
+                    Err(code) => (Err(code), None),
+                },
+                Ok(control::RECOVER_UNREADABLE_STATE) => (runtime.recover(), None),
+                _ => (Err(control::INVALID_REQUEST), None),
+            };
+            Response {
+                reply: result.err().unwrap_or(0).to_le_bytes().to_vec(),
+                then,
+            }
+        }),
+    );
+    Ok(())
 }
 
 fn handle_main(runtime: &Runtime, request: &[u8]) -> Vec<u8> {
@@ -157,15 +217,7 @@ fn handle_main(runtime: &Runtime, request: &[u8]) -> Vec<u8> {
     }
 }
 
-type Handler = Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
-
-fn spawn_listener(
-    name: &'static str,
-    sddl: String,
-    audience: Audience,
-    check: Arc<ClientCheck>,
-    handler: Handler,
-) {
+fn spawn_listener(name: &'static str, sddl: String, admit: Admit, handler: Handler) {
     std::thread::spawn(move || {
         let active = Arc::new(AtomicUsize::new(0));
         let mut first = true;
@@ -200,9 +252,9 @@ fn spawn_listener(
                 active.fetch_sub(1, Ordering::AcqRel);
                 continue;
             }
-            let (active, check, handler) = (active.clone(), check.clone(), handler.clone());
+            let (active, admit, handler) = (active.clone(), admit.clone(), handler.clone());
             std::thread::spawn(move || {
-                serve_connection(pipe, audience, &check, handler.as_ref());
+                serve_connection(pipe, admit.as_ref(), handler.as_ref());
                 active.fetch_sub(1, Ordering::AcqRel);
             });
         }
@@ -263,31 +315,32 @@ fn connect(pipe: &OwnedHandle) -> windows::core::Result<()> {
 
 fn serve_connection(
     pipe: OwnedHandle,
-    audience: Audience,
-    check: &ClientCheck,
-    handler: &dyn Fn(&[u8]) -> Vec<u8>,
+    admit: &dyn Fn(HANDLE) -> Result<(), String>,
+    handler: &dyn Fn(&[u8]) -> Response,
 ) {
     let connection = match PipeConnection::new(pipe) {
         Ok(connection) => connection,
         Err(error) => return log(&format!("pipe: {error}")),
     };
-    match check.check(connection.handle()) {
-        Ok(0) => {}
-        Ok(_) if matches!(audience, Audience::AnyClient) => {}
-        Ok(_) => return log("update pipe: only the app may connect"),
-        Err(error) => return log(&format!("rejected client: {error}")),
+    if let Err(error) = admit(connection.handle()) {
+        return log(&format!("rejected client: {error}"));
     }
     let deadline = Instant::now() + CALL_TIMEOUT;
-    let reply = match connection.read_frame(deadline, CALL_TIMEOUT) {
+    let response = match connection.read_frame(deadline, CALL_TIMEOUT) {
         Ok(request) => handler(&request),
-        Err(PipeError::TooLarge) => Reply::failure(&Error::RequestTooLarge).encode_for_wire(),
+        Err(PipeError::TooLarge) => Reply::failure(&Error::RequestTooLarge)
+            .encode_for_wire()
+            .into(),
         Err(_) => return,
     };
     let deadline = Instant::now() + CALL_TIMEOUT;
     if connection
-        .write_frame(&reply, deadline, CALL_TIMEOUT)
+        .write_frame(&response.reply, deadline, CALL_TIMEOUT)
         .is_ok()
     {
         connection.wait_for_close(deadline);
+    }
+    if let Some(then) = response.then {
+        then();
     }
 }

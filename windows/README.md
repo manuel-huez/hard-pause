@@ -93,6 +93,10 @@ The service accepts only the enrolled user and approved programs in the install
 folder. When the service is signed, clients need a trusted Authenticode signature
 with the same signer subject, so a renewed certificate keeps working.
 
+`uninstall` and `recover --corrupt-state` use `\\.\pipe\HardPause.Service.Admin`. ONLY
+SYSTEM and elevated administrators can open it, and the client must be the service
+program. A custom service control cannot return a refusal, so these use a pipe.
+
 The `Global\HardPause.RulesChanged` event signals rule changes. Clients open it with
 `SYNCHRONIZE | READ_CONTROL` and use it only if SYSTEM owns it, because any user can
 create that name first. The state writer mutex is in a private namespace that only
@@ -126,7 +130,13 @@ runner: it installs the service with the CLI as the only client, activates a 60 
 plan, checks the hosts section, DNS and WFP filter, hosts repair, that
 administrators cannot stop or delete the service, that uninstall is refused while
 active, then the full unlock and uninstall. Never run it on a machine with real
-blocks. CI binaries are unsigned, so the service checks clients by path only.
+blocks. CI binaries are unsigned, so the service checks clients by path only. The
+pipes refuse network logons, so over SSH start the script from a scheduled task.
+
+`.cargo/config.toml` links the C runtime statically, so the programs run without the
+Visual C++ Redistributable. On macOS, `cargo xwin build --release --target
+x86_64-pc-windows-msvc -p hard-pause-service -p hard-pause-cli` builds the same
+programs for a local Windows test machine.
 
 `.github/workflows/release-windows.yml` builds the NSIS installer for an existing
 tag and uploads `HardPause_<version>_x64-setup.exe`, its `.sig` and `latest.json`

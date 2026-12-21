@@ -106,7 +106,9 @@ function Get-WfpFilterCount {
     Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
     $null = & netsh.exe wfp show filters "file=$file"
     if ($LASTEXITCODE -ne 0) { throw "netsh wfp show filters exited $LASTEXITCODE" }
-    ([regex]::Matches((Get-Content -Raw -LiteralPath $file), [regex]::Escape($WfpProvider), 'IgnoreCase')).Count
+    # Count filters only: the output also lists the provider itself.
+    $filters = ([xml](Get-Content -Raw -LiteralPath $file)).SelectNodes('//filters/item')
+    @($filters | Where-Object { "$($_.providerKey)" -eq "{$WfpProvider}" }).Count
 }
 
 function Test-DomainSinks {
