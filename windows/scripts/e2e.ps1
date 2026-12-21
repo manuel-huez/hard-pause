@@ -170,6 +170,11 @@ try {
         Assert ((Get-AuthenticodeSignature -LiteralPath (Join-Path $InstallDir $name)).Status -eq 'NotSigned') "$name is unsigned, so clients are checked by path only"
     }
     Copy-Item -LiteralPath $GuidanceFile -Destination (Join-Path $InstallDir 'AGENTS.md') -Force
+    # Same hardening as the installer's post-install hook: Administrators own the folder,
+    # and only SYSTEM and Administrators can change it.
+    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
+    Assert ($LASTEXITCODE -eq 0) 'the install folder is limited to administrators'
 
     Step 'Install the service'
     $install = Invoke-Program $Service @('install', '--enroll-sid', $sid, '--client', $Cli)

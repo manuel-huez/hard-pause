@@ -41,6 +41,14 @@
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
   Push $1
+  ; The service refuses a folder that non-administrators can change. Set the owner and
+  ; access explicitly: inherited rights can name the installing user (for example with UAC off).
+  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *S-1-5-32-544 /T /C /Q'
+  Pop $0
+  Pop $1
+  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "$INSTDIR" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /T /C /Q'
+  Pop $0
+  Pop $1
   !insertmacro HP_SERVICE_EXISTS
   ${If} $0 == 0
     nsExec::ExecToStack '"${HP_SERVICE}" install --client "${HP_APP}" --client "${HP_CLI}"'
