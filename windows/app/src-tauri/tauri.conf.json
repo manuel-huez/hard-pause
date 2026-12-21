@@ -1,11 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HardPause",
+  "mainBinaryName": "HardPause",
   "version": "0.2.41",
   "identifier": "org.hardpause.app",
   "build": {
     "frontendDist": "../ui/dist",
-    "beforeBuildCommand": "npm --prefix ui run build"
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [

@@ -12,7 +12,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
     UIA_MenuBarControlTypeId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
     UIA_ScrollBarControlTypeId, UIA_TabControlTypeId, UIA_TitleBarControlTypeId,
-    UIA_ValuePatternId,
+    UIA_ValuePatternId, UIA_ValueValuePropertyId,
 };
 
 use crate::address::{is_address_field, normalize};
@@ -88,6 +88,8 @@ impl Uia {
                 UIA_ClassNamePropertyId,
                 UIA_HasKeyboardFocusPropertyId,
                 UIA_ProcessIdPropertyId,
+                // A cached Value pattern reads its value from this cached property.
+                UIA_ValueValuePropertyId,
             ] {
                 cache.AddProperty(property)?;
             }

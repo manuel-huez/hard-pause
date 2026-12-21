@@ -135,11 +135,11 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
           }).pipe(
             Effect.matchEffect({
               onSuccess: (snapshot) => mutated(snapshot, true),
-              onFailure: () =>
+              onFailure: (error) =>
                 mutated(
                   created,
                   true,
-                  'Your plan was saved, but its start could not be confirmed. Check Plans before trying again.',
+                  `Your plan was saved, but its start could not be confirmed. Check Plans before trying again. ${messageOf(error)}`,
                 ),
             }),
           );

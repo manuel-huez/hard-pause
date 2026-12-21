@@ -121,12 +121,23 @@ fn update_tray(app: &AppHandle) {
             live.snapshot.as_ref(),
             &readiness,
             state.policy.browser_rules() == BrowserRules::Apply,
+            light_taskbar(),
         )
     };
     let mut tray = state.tray.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(tray) = tray.as_mut() {
         tray.show(view);
     }
+}
+
+#[cfg(windows)]
+fn light_taskbar() -> bool {
+    win::light_taskbar()
+}
+
+#[cfg(not(windows))]
+fn light_taskbar() -> bool {
+    false
 }
 
 /// Uses a service reply: a snapshot updates the cached rules. Returns true if the rules

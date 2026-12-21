@@ -166,6 +166,13 @@ Release build, from `app/`:
 3. Run `npm ci` in `ui/`, then `ui/node_modules/.bin/tauri build` (the CLI version in
    `ui/package-lock.json`). It builds the UI first.
 
+On macOS, step 3 can cross-build the installer for a local test machine (Homebrew
+`nsis`, `llvm` and `lld`, and `cargo-xwin`):
+`ui/node_modules/.bin/tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
+--bundles nsis`. Set `RUSTFLAGS="-C target-feature=+crt-static -C link-arg=ucrt.lib"`
+for it: Tauri links the Windows UCRT dynamically, which `lld-link` drops without the
+explicit library. The Microsoft linker on Windows needs no flag.
+
 Debug builds (`cargo check`, `cargo test`) create empty placeholders for the sidecars
 and the UI. Release builds refuse empty sidecars. Checking the Windows target from
 macOS needs `llvm-rc` on `PATH` (Homebrew `llvm`).

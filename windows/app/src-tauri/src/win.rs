@@ -1,5 +1,5 @@
 //! Windows-only pieces: the service install with one administrator approval, the service
-//! presence check and the rules-changed event.
+//! presence check, the rules-changed event and the taskbar theme.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use hard_pause_windows::names::{RULES_CHANGED_EVENT, SERVICE_NAME};
 use hard_pause_windows::security::is_owned_by_system;
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     LocalFree, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, SE_KERNEL_OBJECT};
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
 };
@@ -26,6 +27,26 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use crate::service::HostError;
+
+/// True when the taskbar uses the light theme. A missing value means a dark taskbar, as on
+/// Windows 10 before the light theme.
+pub fn light_taskbar() -> bool {
+    let mut value = 0u32;
+    let mut size = u32::try_from(std::mem::size_of::<u32>()).unwrap_or(4);
+    // SAFETY: the output buffer is a u32 and `size` gives its length.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&raw mut size),
+        )
+    };
+    result.is_ok() && value == 1
+}
 
 /// False only when the service manager says the service does not exist.
 pub fn service_installed() -> bool {

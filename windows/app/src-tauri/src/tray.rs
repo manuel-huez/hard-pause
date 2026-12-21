@@ -27,11 +27,18 @@ pub struct View {
     pub status: String,
     pub plans: String,
     pub icon: Icon,
+    /// Black icons for a light taskbar, white icons for a dark one.
+    pub light_taskbar: bool,
     pub tooltip: String,
 }
 
 /// `live` is the snapshot from the last `list` call, or `None` when it failed.
-pub fn view(live: Option<&Snapshot>, readiness: &Readiness, browser_rules: bool) -> View {
+pub fn view(
+    live: Option<&Snapshot>,
+    readiness: &Readiness,
+    browser_rules: bool,
+    light_taskbar: bool,
+) -> View {
     let warning = readiness.browser_read_warning.clone().or_else(|| {
         (browser_rules && !(readiness.running && readiness.pause_page_url.is_some()))
             .then(|| "Browser checks need attention — Open Hard Pause".to_owned())
@@ -60,6 +67,7 @@ pub fn view(live: Option<&Snapshot>, readiness: &Readiness, browser_rules: bool)
             (None, Some(1..)) => Icon::Active,
             _ => Icon::Inactive,
         },
+        light_taskbar,
         tooltip: warning.unwrap_or_else(|| match active {
             Some(1..) => "Hard Pause: plan active".to_owned(),
             _ => "Hard Pause: no active plans".to_owned(),
@@ -67,11 +75,14 @@ pub fn view(live: Option<&Snapshot>, readiness: &Readiness, browser_rules: bool)
     }
 }
 
-fn image(icon: Icon) -> Image<'static> {
-    let bytes: &[u8] = match icon {
-        Icon::Inactive => include_bytes!("../icons/tray-inactive.png"),
-        Icon::Active => include_bytes!("../icons/tray-active.png"),
-        Icon::Warning => include_bytes!("../icons/tray-warning.png"),
+fn image(icon: Icon, light_taskbar: bool) -> Image<'static> {
+    let bytes: &[u8] = match (icon, light_taskbar) {
+        (Icon::Inactive, false) => include_bytes!("../icons/tray-inactive-white.png"),
+        (Icon::Active, false) => include_bytes!("../icons/tray-active-white.png"),
+        (Icon::Warning, false) => include_bytes!("../icons/tray-warning-white.png"),
+        (Icon::Inactive, true) => include_bytes!("../icons/tray-inactive-black.png"),
+        (Icon::Active, true) => include_bytes!("../icons/tray-active-black.png"),
+        (Icon::Warning, true) => include_bytes!("../icons/tray-warning-black.png"),
     };
     Image::from_bytes(bytes).expect("the bundled tray icons are valid PNG files")
 }
@@ -108,7 +119,7 @@ impl Tray {
             ],
         )?;
         let icon = TrayIconBuilder::with_id("main")
-            .icon(image(Icon::Inactive))
+            .icon(image(Icon::Inactive, true))
             .tooltip("Hard Pause")
             .menu(&menu)
             .show_menu_on_left_click(false)
@@ -138,7 +149,9 @@ impl Tray {
         }
         let _ = self.status.set_text(&view.status);
         let _ = self.plans.set_text(&view.plans);
-        let _ = self.icon.set_icon(Some(image(view.icon)));
+        let _ = self
+            .icon
+            .set_icon(Some(image(view.icon, view.light_taskbar)));
         let _ = self.icon.set_tooltip(Some(&view.tooltip));
         self.shown = Some(view);
     }
@@ -167,16 +180,17 @@ mod tests {
             None,
             &readiness(true, Some("Cannot check pages in Edge.")),
             true,
+            false,
         );
         assert_eq!(view.status, "Cannot check pages in Edge.");
         assert_eq!(view.icon, Icon::Warning);
         assert_eq!(view.plans, "Plan status unavailable");
-        let stopped = super::view(None, &readiness(false, None), true);
+        let stopped = super::view(None, &readiness(false, None), true, false);
         assert_eq!(
             stopped.status,
             "Browser checks need attention — Open Hard Pause"
         );
-        let idle = super::view(None, &readiness(false, None), false);
+        let idle = super::view(None, &readiness(false, None), false, false);
         assert_eq!(idle.status, "Protection needs attention");
         assert_eq!(idle.icon, Icon::Inactive);
         assert_eq!(idle.tooltip, "Hard Pause: no active plans");

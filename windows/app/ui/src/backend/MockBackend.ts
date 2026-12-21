@@ -15,6 +15,8 @@ export interface MockOptions {
   /** Delay for slow host actions such as installing the service. */
   readonly latencyMs?: number;
   readonly updateAvailable?: boolean;
+  /** Overrides `ready` for the service only, for example after a reinstall. */
+  readonly serviceInstalled?: boolean;
 }
 
 interface WireDraft {
@@ -89,7 +91,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
     const scale = options.timeScale ?? 1;
     const latency = options.latencyMs ?? 0;
     const records: Array<Record_> = [];
-    let serviceInstalled = options.ready ?? false;
+    let serviceInstalled = options.serviceInstalled ?? options.ready ?? false;
     let autostart = options.ready ?? false;
     let setupCompleted = options.ready ?? false;
     let nextId = 1;

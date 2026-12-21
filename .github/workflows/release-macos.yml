@@ -172,9 +172,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" --draft --verify-tag --title "Hard Pause ${RELEASE_TAG#v}" --generate-notes
-          gh release upload "$RELEASE_TAG" build/release/HardPause-macOS.zip build/release/appcast.xml
-          gh release edit "$RELEASE_TAG" --draft=false
+          assets=(build/release/HardPause-macOS.zip build/release/appcast.xml)
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            # The release exists, for example from the Windows workflow. Never overwrite assets.
+            gh release upload "$RELEASE_TAG" "${assets[@]}"
+          else
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "Hard Pause ${RELEASE_TAG#v}" --generate-notes
+            gh release upload "$RELEASE_TAG" "${assets[@]}"
+            gh release edit "$RELEASE_TAG" --draft=false
+          fi
       - name: Remove temporary signing keychain
         if: always()
         shell: bash

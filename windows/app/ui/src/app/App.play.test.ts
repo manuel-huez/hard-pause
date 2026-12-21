@@ -65,3 +65,15 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
     }),
   );
 });
+
+it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, serviceInstalled: false })), {
+  buildPerTest: true,
+})('App after a reinstall', (it) => {
+  it.effect('offers setup again when the service is missing', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.click(HtmlLocator.role('button', { name: 'Install protection' }));
+      yield* play.expect(Locator.text('Protection is ready.')).toExist();
+    }),
+  );
+});

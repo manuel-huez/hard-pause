@@ -60,8 +60,9 @@ export const setupReady = (model: Model): boolean =>
 /** No refresh has finished yet. */
 export const checking = (model: Model): boolean => model.appInfo === undefined;
 
+/** Also after a completed setup when the service is gone, for example after a reinstall. */
 export const showsSetup = (model: Model): boolean =>
-  !model.setupCompleted &&
+  (!model.setupCompleted || model.service === 'notInstalled') &&
   !checking(model) &&
   !needsAppUpdate(model) &&
   model.update === undefined &&

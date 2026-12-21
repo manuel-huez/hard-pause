@@ -53,11 +53,10 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Build the UI
+      # Installs the pinned Tauri CLI. `tauri build` builds the UI (beforeBuildCommand).
+      - name: Install the UI dependencies
         working-directory: windows/app/ui
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
       - name: Import the Authenticode certificate
         if: env.AUTHENTICODE == 'true'
         shell: pwsh
