@@ -4,6 +4,7 @@ final class ProtectedServiceEndpoint: NSObject, ProtectedServiceXPC {
     private let engine: ProtectedServiceEngine
     private let appleLockdown: AppleLockdownEngine
     private let coordinator: ProtectedServiceCoordinator
+    private let deviceSync: DeviceSync?
     private let runningDigest: String
     private let inactiveMigrationToken: UUID?
     private let allowsActiveLegacyMigration: Bool
@@ -12,6 +13,7 @@ final class ProtectedServiceEndpoint: NSObject, ProtectedServiceXPC {
         engine: ProtectedServiceEngine,
         appleLockdown: AppleLockdownEngine,
         coordinator: ProtectedServiceCoordinator,
+        deviceSync: DeviceSync? = nil,
         runningDigest: String = "",
         inactiveMigrationToken: UUID? = nil,
         allowsActiveLegacyMigration: Bool = false
@@ -19,6 +21,7 @@ final class ProtectedServiceEndpoint: NSObject, ProtectedServiceXPC {
         self.engine = engine
         self.appleLockdown = appleLockdown
         self.coordinator = coordinator
+        self.deviceSync = deviceSync
         self.runningDigest = runningDigest
         self.inactiveMigrationToken = inactiveMigrationToken
         self.allowsActiveLegacyMigration = allowsActiveLegacyMigration
@@ -357,6 +360,11 @@ final class ProtectedServiceEndpoint: NSObject, ProtectedServiceXPC {
         }
     }
 
+    /// The sync code reads the request and writes the reply, as on Windows.
+    func sync(_ request: NSData, withReply reply: @escaping (NSData) -> Void) {
+        reply((deviceSync?.reply(to: request as Data) ?? DeviceSync.unavailableReply) as NSData)
+    }
+
     private func handle<Request: Decodable>(
         _ payload: NSData,
         as type: Request.Type,
@@ -535,6 +543,7 @@ final class ProtectedServiceListenerDelegate: NSObject, NSXPCListenerDelegate {
     private let engine: ProtectedServiceEngine
     private let appleLockdown: AppleLockdownEngine
     let coordinator: ProtectedServiceCoordinator
+    private let deviceSync: DeviceSync?
     private let authorizer: ClientAuthorizer
     private let runningDigest: String
     private let inactiveMigrationToken: UUID?
@@ -543,6 +552,8 @@ final class ProtectedServiceListenerDelegate: NSObject, NSXPCListenerDelegate {
     init(
         engine: ProtectedServiceEngine,
         appleLockdown: AppleLockdownEngine,
+        coordinator: ProtectedServiceCoordinator = ProtectedServiceCoordinator(),
+        deviceSync: DeviceSync? = nil,
         authorizer: ClientAuthorizer,
         runningDigest: String = "",
         inactiveMigrationToken: UUID? = nil,
@@ -550,7 +561,8 @@ final class ProtectedServiceListenerDelegate: NSObject, NSXPCListenerDelegate {
     ) {
         self.engine = engine
         self.appleLockdown = appleLockdown
-        coordinator = ProtectedServiceCoordinator()
+        self.coordinator = coordinator
+        self.deviceSync = deviceSync
         self.authorizer = authorizer
         self.runningDigest = runningDigest
         self.inactiveMigrationToken = inactiveMigrationToken
@@ -567,6 +579,7 @@ final class ProtectedServiceListenerDelegate: NSObject, NSXPCListenerDelegate {
             engine: engine,
             appleLockdown: appleLockdown,
             coordinator: coordinator,
+            deviceSync: deviceSync,
             runningDigest: runningDigest,
             inactiveMigrationToken: inactiveMigrationToken,
             allowsActiveLegacyMigration: allowsActiveLegacyMigration

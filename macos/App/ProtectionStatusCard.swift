@@ -15,6 +15,7 @@ struct ProtectionStatusCard: View {
                 if model.activeBlocks.isEmpty {
                     Text("No plans are active.").foregroundStyle(PauseTheme.muted)
                 }
+                DeviceSyncLine()
             case .unknown:
                 ServiceConnectionBanner()
             case .needsAction(let actions):

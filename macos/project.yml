@@ -188,6 +188,8 @@ targets:
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Service/SystemKeychainBridge.h
+        # Contains the portable core too.
+        OTHER_LDFLAGS: -lhard_pause_sync
         PRODUCT_NAME: hard-pause-service
         PRODUCT_BUNDLE_IDENTIFIER: hard-pause-service
         GENERATE_INFOPLIST_FILE: YES
@@ -263,6 +265,8 @@ targets:
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Service/SystemKeychainBridge.h
+        # Contains the portable core too.
+        OTHER_LDFLAGS: -lhard_pause_sync
         PRODUCT_BUNDLE_IDENTIFIER: org.hardpause.service-tests
         GENERATE_INFOPLIST_FILE: YES
     dependencies:

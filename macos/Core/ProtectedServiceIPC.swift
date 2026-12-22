@@ -2,11 +2,11 @@ import Foundation
 
 enum ProtectedServiceContract {
     static let machServiceName = "org.hardpause.service"
-    static let serviceVersion = "18"
+    static let serviceVersion = "19"
     // Enable only after a native launchd/PF/hosts handoff and rollback proof.
     static let liveServiceHandoffEnabled = true
     static let safeUpdateSourceVersions: Set<String> = [
-        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+        "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18",
     ]
     /// A Darwin notification with no data. It only tells the browser worker to check now.
     static let screenTimeChangedNotification = "org.hardpause.service.screen-time-changed"
@@ -18,6 +18,8 @@ enum ProtectedServiceContract {
     static let enrollmentPath = "\(supportDirectory)/enrollment-v1.json"
     static let statePath = "\(supportDirectory)/state-v2.json"
     static let appleLockdownStatePath = "\(supportDirectory)/apple-lockdown-state-v1.json"
+    /// The key of this Mac and its paired devices.
+    static let syncPath = "\(supportDirectory)/devices-v1.json"
     static let backupDirectory = "\(supportDirectory)/backups"
 
     static func supportsSafeUpdate(from installedVersion: String) -> Bool {
@@ -108,6 +110,7 @@ struct ProtectedServiceUpdateReply: Codable, Equatable, Sendable {
     )
     func restoreAppleLockdown(_ request: NSData, withReply reply: @escaping (NSData) -> Void)
     func lastAppleLockdownCode(withReply reply: @escaping (NSData) -> Void)
+    func sync(_ request: NSData, withReply reply: @escaping (NSData) -> Void)
 }
 
 @objc protocol ProtectedStandbyXPC {

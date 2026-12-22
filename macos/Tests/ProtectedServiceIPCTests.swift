@@ -238,7 +238,7 @@ extension ProtectedServiceIPCTests {
         XCTAssertThrowsError(try ProtectedServiceCodec.decode(ProtectedRules.self, from: incomplete as NSData))
         for enforcing in [false, true] {
             let protection = ProtectionStatus(
-                serviceVersion: "18", isEnforcing: enforcing, lastAppliedAt: nil,
+                serviceVersion: "19", isEnforcing: enforcing, lastAppliedAt: nil,
                 issues: enforcing ? [ProtectionIssue(code: "error", message: "Failed", blockIDs: [])] : [],
                 releaseBuild: "56")
             let status = ProtectedServiceUpdateInstallationStatus(installedAppBuild: 56, protection: protection)

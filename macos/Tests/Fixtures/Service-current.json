@@ -36,7 +36,7 @@
         "lastAppliedAt": 100,
         "releaseBuild": "56",
         "releaseVersion": "0.2.28",
-        "serviceVersion": "18"
+        "serviceVersion": "19"
       }
     }
   },
@@ -45,7 +45,7 @@
       "installedAppBuild": 56,
       "releaseBuild": "56",
       "safeToRestartApp": true,
-      "serviceVersion": "18"
+      "serviceVersion": "19"
     }
   }
 }

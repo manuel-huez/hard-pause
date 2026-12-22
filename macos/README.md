@@ -115,6 +115,10 @@ is required.
 - Browser checks run separately from the main app. If Hard Pause Browser Protection is unavailable, the main app cannot check tabs. Check Home for current coverage.
 - Direct CLI activation is an administrative interface: configure browser access and login startup first. The root service does not perform browser automation.
 
+## Sync with other devices
+
+Pair a Mac or PC in **Settings → Paired devices → Add a device**. Open Settings on both devices, on the same network. [Rules and limits](../core/sync/README.md).
+
 ## Screen Time on other devices
 
 Screen Time can sync settings to an iPhone or iPad when each device uses the same Apple Account and has Share Across Devices turned on. Check the restrictions on each device. The Mac app saves the Screen Time code in iCloud Keychain for restore on another Mac. It cannot verify delivery to that Mac.

@@ -2,6 +2,9 @@ import Foundation
 
 enum ProtectedBlockLimits {
     static let maximumBlocks = 128
+    static let maximumDeletedBlocks = 256
+    /// Activation and request IDs kept per block, for each list.
+    static let maximumRememberedIDs = 32
     static let maximumRequirementLength = 16_384
     static let serviceStatusReplyReserve = 64 * 1_024
     static let minimumDelay: TimeInterval = 60
@@ -187,10 +190,49 @@ enum ProtectedRequestKind: String, Codable, Equatable, Sendable {
     case fullUnlock
 }
 
+/// Signed proof from time servers. Only the shared sync code creates and checks it.
+struct ProtectedTimeStamp: Codable, Equatable, Sendable {
+    struct Proof: Codable, Equatable, Sendable {
+        let server: String
+        let response: String
+    }
+    let proofs: [Proof]
+}
+
+/// Links protected time to signed internet time. Only the shared sync code changes it.
+struct ProtectedSignedAnchor: Codable, Equatable, Sendable {
+    let elapsed: TimeInterval
+    let unix: TimeInterval
+}
+
 struct ProtectedPendingRequest: Codable, Equatable, Sendable {
     let kind: ProtectedRequestKind
     let requestedAtElapsed: TimeInterval
     let requestedAtWallTime: Date
+    /// Names the request on every synced device. Missing in state from before sync.
+    let id: UUID?
+    private(set) var stamp: ProtectedTimeStamp?
+
+    init(
+        kind: ProtectedRequestKind,
+        requestedAtElapsed: TimeInterval,
+        requestedAtWallTime: Date,
+        id: UUID? = UUID()
+    ) {
+        self.kind = kind
+        self.requestedAtElapsed = requestedAtElapsed
+        self.requestedAtWallTime = requestedAtWallTime
+        self.id = id
+    }
+}
+
+extension Optional where Wrapped == [UUID] {
+    /// Adds `id` as the newest one and drops the oldest over the limit.
+    fileprivate mutating func remember(_ id: UUID?) {
+        guard let id else { return }
+        let others = (self ?? []).filter { $0 != id }
+        self = Array((others + [id]).suffix(ProtectedBlockLimits.maximumRememberedIDs))
+    }
 }
 
 struct ProtectedActivation: Codable, Equatable, Sendable {
@@ -201,6 +243,14 @@ struct ProtectedActivation: Codable, Equatable, Sendable {
     private(set) var anchorBootIdentifier: String?
     private(set) var pendingRequest: ProtectedPendingRequest?
     private(set) var breakEndsAtElapsed: TimeInterval?
+    /// Names the activation on every synced device. Missing in state from before sync.
+    let id: UUID?
+    private(set) var stamp: ProtectedTimeStamp?
+    private(set) var signedAnchor: ProtectedSignedAnchor?
+    /// Requests this device already took, newest last, so that none runs twice.
+    private(set) var requestIDs: [UUID]?
+    /// Break requests the user cancelled, newest last.
+    private(set) var cancelledRequestIDs: [UUID]?
 
     init(draft: ProtectedBlockDraft, reading: ClockReading) {
         frozenDraft = draft
@@ -210,6 +260,7 @@ struct ProtectedActivation: Codable, Equatable, Sendable {
         anchorBootIdentifier = reading.bootIdentifier
         pendingRequest = nil
         breakEndsAtElapsed = nil
+        id = UUID()
     }
 
     mutating func addRules(from draft: ProtectedBlockDraft) {
@@ -241,11 +292,13 @@ struct ProtectedActivation: Codable, Equatable, Sendable {
         } catch let error as PauseCoreLifecycleError {
             throw protectedStateError(for: error)
         }
-        pendingRequest = ProtectedPendingRequest(
+        let request = ProtectedPendingRequest(
             kind: kind,
             requestedAtElapsed: accumulatedElapsed,
             requestedAtWallTime: reading.wallTime
         )
+        pendingRequest = request
+        requestIDs.remember(request.id)
     }
 
     mutating func cancelBreakRequest(at reading: ClockReading) throws {
@@ -256,6 +309,7 @@ struct ProtectedActivation: Codable, Equatable, Sendable {
         } catch let error as PauseCoreLifecycleError {
             throw protectedStateError(for: error)
         }
+        cancelledRequestIDs.remember(pendingRequest?.id)
         pendingRequest = nil
     }
 
@@ -408,6 +462,8 @@ struct ProtectedBlockRecord: Codable, Equatable, Identifiable, Sendable {
     private(set) var revision: Int
     private(set) var draft: ProtectedBlockDraft
     private(set) var activation: ProtectedActivation?
+    /// Activations that ended here, newest last. A device that is behind cannot start them again.
+    private(set) var endedActivationIDs: [UUID]?
 
     init(id: UUID = UUID(), revision: Int = 1, draft: ProtectedBlockDraft) {
         self.id = id
@@ -447,8 +503,7 @@ struct ProtectedBlockRecord: Codable, Equatable, Identifiable, Sendable {
         do {
             try activation.request(kind, at: reading)
         } catch ProtectedStateError.inactive {
-            self.activation = nil
-            revision += 1
+            end()
             throw ProtectedStateError.inactive
         }
         self.activation = activation
@@ -460,8 +515,7 @@ struct ProtectedBlockRecord: Codable, Equatable, Identifiable, Sendable {
         do {
             try activation.cancelBreakRequest(at: reading)
         } catch ProtectedStateError.inactive {
-            self.activation = nil
-            revision += 1
+            end()
             throw ProtectedStateError.inactive
         }
         self.activation = activation
@@ -475,9 +529,14 @@ struct ProtectedBlockRecord: Codable, Equatable, Identifiable, Sendable {
             self.activation = activation
             return true
         }
-        self.activation = nil
-        revision += 1
+        end()
         return false
+    }
+
+    private mutating func end() {
+        endedActivationIDs.remember(activation?.id)
+        activation = nil
+        revision += 1
     }
 
     func validateForPersistence() throws {
@@ -488,6 +547,13 @@ struct ProtectedBlockRecord: Codable, Equatable, Identifiable, Sendable {
             throw ProtectedStateError.invalid("An active block does not match its fixed draft.")
         }
     }
+}
+
+/// A deleted block, kept so that a synced device that is behind does not bring it back.
+struct ProtectedDeletedBlock: Codable, Equatable, Sendable {
+    let id: UUID
+    let revision: Int
+    let endedActivationIDs: [UUID]?
 }
 
 struct ProtectedLiveUpdateGate: Codable, Equatable, Sendable {
@@ -534,6 +600,7 @@ struct ProtectedState: Codable, Equatable, Sendable {
 
     let schemaVersion: Int
     private(set) var blocks: [ProtectedBlockRecord]
+    private(set) var deletedBlocks: [ProtectedDeletedBlock]
     private(set) var updateGateToken: UUID?
     private(set) var liveUpdateGate: ProtectedLiveUpdateGate?
     private(set) var lastLiveUpdateCompletion: ProtectedLiveUpdateCompletion?
@@ -542,6 +609,7 @@ struct ProtectedState: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case blocks
+        case deletedBlocks
         case updateGateToken
         case liveUpdateGate
         case lastLiveUpdateCompletion
@@ -551,6 +619,7 @@ struct ProtectedState: Codable, Equatable, Sendable {
     init(blocks: [ProtectedBlockRecord] = []) {
         schemaVersion = Self.currentSchemaVersion
         self.blocks = blocks
+        deletedBlocks = []
         updateGateToken = nil
         liveUpdateGate = nil
         lastLiveUpdateCompletion = nil
@@ -561,6 +630,8 @@ struct ProtectedState: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
         blocks = try container.decode([ProtectedBlockRecord].self, forKey: .blocks)
+        deletedBlocks =
+            try container.decodeIfPresent([ProtectedDeletedBlock].self, forKey: .deletedBlocks) ?? []
         updateGateToken = try container.decodeIfPresent(UUID.self, forKey: .updateGateToken)
         liveUpdateGate = try container.decodeIfPresent(ProtectedLiveUpdateGate.self, forKey: .liveUpdateGate)
         lastLiveUpdateCompletion = try container.decodeIfPresent(
@@ -575,6 +646,7 @@ struct ProtectedState: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(schemaVersion, forKey: .schemaVersion)
         try container.encode(blocks, forKey: .blocks)
+        if !deletedBlocks.isEmpty { try container.encode(deletedBlocks, forKey: .deletedBlocks) }
         try container.encodeIfPresent(updateGateToken, forKey: .updateGateToken)
         try container.encodeIfPresent(liveUpdateGate, forKey: .liveUpdateGate)
         try container.encodeIfPresent(lastLiveUpdateCompletion, forKey: .lastLiveUpdateCompletion)
@@ -644,7 +716,19 @@ struct ProtectedState: Codable, Equatable, Sendable {
     mutating func delete(id: UUID, expectedRevision: Int) throws {
         let index = try checkedIndex(id: id, expectedRevision: expectedRevision)
         guard blocks[index].activation == nil else { throw ProtectedStateError.activeBlockIsImmutable }
-        blocks.remove(at: index)
+        let block = blocks.remove(at: index)
+        let deleted = ProtectedDeletedBlock(
+            id: block.id,
+            revision: block.revision + 1,
+            endedActivationIDs: block.endedActivationIDs
+        )
+        deletedBlocks = (deletedBlocks + [deleted]).suffix(ProtectedBlockLimits.maximumDeletedBlocks)
+    }
+
+    /// Takes the blocks of a sync merge. The merge only tightens active blocks.
+    mutating func adopt(_ merged: ProtectedState) {
+        blocks = merged.blocks
+        deletedBlocks = merged.deletedBlocks
     }
 
     mutating func activate(id: UUID, expectedRevision: Int, at reading: ClockReading) throws {
@@ -780,6 +864,9 @@ struct ProtectedState: Codable, Equatable, Sendable {
             Set(blocks.map(\.id)).count == blocks.count
         else {
             throw ProtectedStateError.invalid("The protected state contains too many or duplicate blocks.")
+        }
+        guard deletedBlocks.count <= ProtectedBlockLimits.maximumDeletedBlocks else {
+            throw ProtectedStateError.invalid("The protected state contains too many deleted blocks.")
         }
         for block in blocks { try block.validateForPersistence() }
         let encodedState = try JSONEncoder().encode(self)

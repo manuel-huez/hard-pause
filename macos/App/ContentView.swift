@@ -305,13 +305,13 @@ private struct HomePane: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Private on this Mac")
                             .font(.caption.weight(.medium))
-                        Text("No account. No tracking. Checks stay on this Mac.")
+                        Text("No account. No tracking. Checks stay on this Mac. Paired devices sync directly.")
                             .font(.caption)
                     }
                 }
                 .foregroundStyle(PauseTheme.muted)
                 .help(
-                    "Hard Pause stores plans on this Mac. Screen Time can sync its settings through your Apple Account. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history."
+                    "Hard Pause stores plans on this Mac. Paired devices get plans directly over your network. Public time servers prove how long a wait took; they get no plan data. Screen Time can sync its settings through your Apple Account. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history."
                 )
                 .padding(.top, 12)
             }
@@ -533,6 +533,12 @@ private struct BlockStatusPanel: View {
             if let detail = block.phase.detailText(elapsed: model.displayElapsed) {
                 Text(detail).font(.callout).foregroundStyle(PauseTheme.muted)
             }
+            let waiting = model.devicesWaiting(for: block.id)
+            if !waiting.isEmpty {
+                Label("Also waiting on \(waiting.joined(separator: ", "))", systemImage: "link")
+                    .font(.callout)
+                    .foregroundStyle(PauseTheme.muted)
+            }
         }
     }
 }
@@ -610,6 +616,7 @@ private struct UnlockGuidanceView: View {
                         BlockStatusPanel(block: block)
                     }
                     guidanceAction(for: block)
+                    if !hasEnded, model.deviceSync?.peers.isEmpty == false { DeviceWaitExplanation() }
                 } else {
                     Text("This plan is no longer available.")
                         .foregroundStyle(PauseTheme.muted)
@@ -2321,6 +2328,8 @@ private struct ProtectionSettingsPane: View {
                     .font(PauseFont.display(26))
                 ProtectionStatusCard(showsAllActions: true)
 
+                if let sync = model.deviceSync { DeviceSettings(sync: sync) }
+
                 AppleProtectionCard(
                     model: model.appleProtection,
                     waitsForAppUpdate: model.needsAppUpdate,
@@ -2373,6 +2382,11 @@ private struct ProtectionSettingsPane: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .onAppear {
+            model.looksForDevices = true
+            Task { await model.refresh() }
+        }
+        .onDisappear { model.looksForDevices = false }
     }
 
     private var serviceReadyPanel: some View {

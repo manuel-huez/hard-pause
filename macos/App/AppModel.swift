@@ -12,6 +12,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var hasPendingMutation = false
     @Published private(set) var displayElapsed: TimeInterval = 0
     @Published private(set) var errorMessage: String?
+    @Published private(set) var deviceSync: DeviceSyncStatus?
+    @Published private(set) var isChangingDevices = false
+    /// Settings is open, so other devices can find this one.
+    var looksForDevices = false
 
     @Published private(set) var browserStatuses: [String: String] = [:]
     @Published private(set) var setupState: SetupState = .checking
@@ -316,6 +320,7 @@ final class AppModel: ObservableObject {
             serviceAvailability = .ready
             secondsSinceIdleRefresh = 0
             updateSetupState()
+            await refreshDeviceSync()
         } catch {
             // A newer service can still identify itself when its snapshot cannot be read.
             _ = try? await updateInstallationStatus()
@@ -482,6 +487,32 @@ final class AppModel: ObservableObject {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(installCommand, forType: .string)
+    }
+
+    private func refreshDeviceSync() async {
+        guard serviceVersion == .current else {
+            deviceSync = nil
+            return
+        }
+        let status = try? await service.sync(.status(looking: looksForDevices))
+        // The reply to a change is newer than this one.
+        if !isChangingDevices { deviceSync = status }
+    }
+
+    func changeDevices(_ request: DeviceSyncRequest) async {
+        guard !isChangingDevices else { return }
+        isChangingDevices = true
+        defer { isChangingDevices = false }
+        do {
+            deviceSync = try await service.sync(request)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Paired devices that also wait for the end of this plan.
+    func devicesWaiting(for block: UUID) -> [String] {
+        deviceSync?.peers.filter { $0.waitingBlockIDs.contains(block) }.map(\.name) ?? []
     }
 
     func clearError() { errorMessage = nil }

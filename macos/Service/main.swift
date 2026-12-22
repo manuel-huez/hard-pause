@@ -224,9 +224,14 @@ do {
             preloadedState: appleState,
             driftChanged: { notify_post(ProtectedServiceContract.screenTimeChangedNotification) }
         )
+        let coordinator = ProtectedServiceCoordinator()
+        let deviceSync = DeviceSync(
+            engine: engine, appleLockdown: appleLockdown, coordinator: coordinator)
         let delegate = ProtectedServiceListenerDelegate(
             engine: engine,
             appleLockdown: appleLockdown,
+            coordinator: coordinator,
+            deviceSync: deviceSync,
             authorizer: authorizer,
             runningDigest: runningDigest,
             inactiveMigrationToken: inactiveMigrationToken ?? activeLegacyMigrationToken,
@@ -250,10 +255,11 @@ do {
             authorizer: authorizer,
             engine: engine,
             appleLockdown: appleLockdown,
-            coordinator: delegate.coordinator
+            coordinator: coordinator
         )
         updateListener.delegate = updateDelegate
         engine.start()
+        deviceSync?.start()
         let hostsWatcher = ManagedFileWatcher(path: "/etc/hosts") { engine.repairHosts() }
         hostsWatcher.start()
         let filterWatcher = getpwuid(authorizer.enrolledUID).map { record in

@@ -55,6 +55,7 @@ protocol ProtectedServiceServing {
     func requestBreak(id: UUID) async throws -> ProtectedServiceSnapshot
     func cancelBreak(id: UUID) async throws -> ProtectedServiceSnapshot
     func requestEnd(id: UUID) async throws -> ProtectedServiceSnapshot
+    func sync(_ request: DeviceSyncRequest) async throws -> DeviceSyncStatus
     func appleLockdownStatus() async throws -> AppleLockdownSnapshot
     func beginAppleAppAgeRestoration() async throws -> AppleLockdownCredentialOperation
     func completeAppleAppAgeRestoration(operationID: UUID, verifiedAppRating: AppleAppAgeRating) async throws
@@ -88,6 +89,10 @@ protocol ProtectedServiceServing {
 }
 
 extension ProtectedServiceServing {
+    func sync(_ request: DeviceSyncRequest) async throws -> DeviceSyncStatus {
+        throw ProtectedServiceClientError.unavailable("Device sync is unavailable.")
+    }
+
     func updateInstallationStatus() async throws -> ProtectedServiceUpdateInstallationStatus {
         throw ProtectedServiceClientError.unavailable("Automatic protection updates are unavailable.")
     }
@@ -327,11 +332,21 @@ final class ProtectedServiceClient: ProtectedServiceServing {
         timeout: Duration = .seconds(5),
         _ invoke: @escaping (ProtectedServiceUpdateXPC, @escaping (NSData) -> Void) -> Void
     ) async throws -> Reply {
-        let connection = NSXPCConnection(
-            machServiceName: ProtectedServiceContract.updateMachServiceName,
-            options: .privileged
-        )
-        connection.remoteObjectInterface = NSXPCInterface(with: ProtectedServiceUpdateXPC.self)
+        try await performOnce(
+            ProtectedServiceContract.updateMachServiceName,
+            NSXPCInterface(with: ProtectedServiceUpdateXPC.self),
+            timeout: timeout, invoke)
+    }
+
+    /// One call on its own connection, so a failure does not touch other calls.
+    private func performOnce<Service, Reply: Decodable>(
+        _ machServiceName: String,
+        _ interface: NSXPCInterface,
+        timeout: Duration = .seconds(5),
+        _ invoke: @escaping (Service, @escaping (NSData) -> Void) -> Void
+    ) async throws -> Reply {
+        let connection = NSXPCConnection(machServiceName: machServiceName, options: .privileged)
+        connection.remoteObjectInterface = interface
         connection.activate()
         defer { connection.invalidate() }
         return try await withCheckedThrowingContinuation { continuation in
@@ -339,7 +354,7 @@ final class ProtectedServiceClient: ProtectedServiceServing {
             guard
                 let service = connection.remoteObjectProxyWithErrorHandler({ error in
                     box.finish(.failure(error))
-                }) as? ProtectedServiceUpdateXPC
+                }) as? Service
             else {
                 box.finish(.failure(ProtectedServiceClientError.invalidReply))
                 return
@@ -356,6 +371,16 @@ final class ProtectedServiceClient: ProtectedServiceServing {
                 box.finish(.failure(ProtectedServiceClientError.timedOut))
             }
         }
+    }
+
+    func sync(_ request: DeviceSyncRequest) async throws -> DeviceSyncStatus {
+        let payload = try ProtectedServiceCodec.encode(request)
+        let reply: DeviceSyncReply = try await performOnce(
+            ProtectedServiceContract.machServiceName, NSXPCInterface(with: ProtectedServiceXPC.self)
+        ) { (service: ProtectedServiceXPC, callback) in service.sync(payload, withReply: callback) }
+        if let error = reply.error { throw ProtectedServiceClientError.service(error.message) }
+        guard let status = reply.sync else { throw ProtectedServiceClientError.invalidReply }
+        return status
     }
 
     func create(_ draft: ProtectedBlockDraft) async throws -> ProtectedServiceSnapshot {

@@ -226,6 +226,26 @@ final class ProtectedServiceEngine: @unchecked Sendable {
         }
     }
 
+    /// Commits what `change` returns for the current state, such as a sync merge.
+    func synchronize(_ change: (ProtectedState, ClockReading) -> ProtectedState?) throws {
+        try withLock {
+            guard state.updateGateToken == nil, state.liveUpdateGate == nil, !readOnlyUntilFinalize
+            else { return }
+            let reading = clock.read()
+            try resumePendingCommitLocked(at: reading)
+            try reconcileLocked(at: reading, forceCheckpoint: false)
+            guard let merged = change(state, reading) else { return }
+            var candidate = state
+            candidate.adopt(merged)
+            try commitLocked(
+                candidate,
+                at: reading,
+                saveRequired: true,
+                durableIntentRequiredBeforeTightening: true
+            )
+        }
+    }
+
     func tickForTesting() { tick() }
 
     func liveUpdateGate() -> ProtectedLiveUpdateGate? { withLock { state.liveUpdateGate } }
