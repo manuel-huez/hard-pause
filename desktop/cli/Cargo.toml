@@ -1,0 +1,16 @@
+[package]
+name = "hard-pause-cli"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The Hard Pause command-line client for Windows."
+
+[[bin]]
+name = "hard-pause"
+path = "src/main.rs"
+
+[dependencies]
+hard-pause-engine.workspace = true
+hard-pause-desktop.workspace = true
+serde.workspace = true
+serde_json.workspace = true

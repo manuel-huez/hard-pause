@@ -19,7 +19,7 @@ jobs:
     environment: windows-release
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-      TAURI_CONFIG: windows/app/src-tauri/tauri.conf.json
+      TAURI_CONFIG: desktop/app/src-tauri/tauri.conf.json
       # Without the certificate, the binaries are unsigned and the service checks
       # clients by path only.
       AUTHENTICODE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
@@ -55,7 +55,7 @@ jobs:
           package-manager-cache: false
       # Installs the pinned Tauri CLI. `tauri build` builds the UI (beforeBuildCommand).
       - name: Install the UI dependencies
-        working-directory: windows/app/ui
+        working-directory: desktop/app/ui
         run: npm ci
       - name: Import the Authenticode certificate
         if: env.AUTHENTICODE == 'true'
@@ -74,7 +74,7 @@ jobs:
           "WINDOWS_CERTIFICATE_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
       - name: Build the installer
         shell: pwsh
-        working-directory: windows
+        working-directory: desktop
         env:
           HARD_PAUSE_UPDATE_PUBKEY: ${{ vars.HARD_PAUSE_UPDATE_PUBKEY }}
           HARD_PAUSE_RELEASE_BUILD: ${{ github.run_number }}
@@ -126,9 +126,9 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          & windows/app/ui/node_modules/.bin/tauri.cmd signer sign $env:INSTALLER
+          & desktop/app/ui/node_modules/.bin/tauri.cmd signer sign $env:INSTALLER
           if ($LASTEXITCODE -ne 0) { throw 'tauri signer failed' }
-          windows/scripts/release-manifest.ps1 -Installer $env:INSTALLER -PublicKey $env:HARD_PAUSE_UPDATE_PUBKEY `
+          desktop/scripts/release-manifest.ps1 -Installer $env:INSTALLER -PublicKey $env:HARD_PAUSE_UPDATE_PUBKEY `
             -Tag $env:RELEASE_TAG -Repository $env:REPOSITORY -Output build/release/latest.json
       - name: Upload the release assets
         shell: bash

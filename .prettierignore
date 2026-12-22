@@ -14,7 +14,7 @@ core/rust/target/
 core/engine/target/
 core/sync/target/
 core/sync/tests/stamp.json
-windows/target/
-windows/app/src-tauri/gen/
-windows/app/src-tauri/binaries/
-windows/app/ui/dist/
+desktop/target/
+desktop/app/src-tauri/gen/
+desktop/app/src-tauri/binaries/
+desktop/app/ui/dist/

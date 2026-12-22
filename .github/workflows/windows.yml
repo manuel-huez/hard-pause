@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: windows
+        working-directory: desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: windows
+          workspaces: desktop
           cache-bin: false
       - name: Check Rust formatting
         id: pre_push_windows_fmt
@@ -32,10 +32,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: windows/app/ui/package-lock.json
+          cache-dependency-path: desktop/app/ui/package-lock.json
       # The Tauri app crate embeds the built UI.
       - name: Build the UI
-        working-directory: windows/app/ui
+        working-directory: desktop/app/ui
         run: |
           npm ci
           npm run build
@@ -46,8 +46,8 @@ jobs:
         with:
           name: windows-binaries
           path: |
-            windows/target/release/hard-pause-service.exe
-            windows/target/release/hard-pause.exe
+            desktop/target/release/hard-pause-service.exe
+            desktop/target/release/hard-pause.exe
           if-no-files-found: error
           retention-days: 7
   e2e:
@@ -65,4 +65,4 @@ jobs:
           path: ${{ runner.temp }}/windows-binaries
       - name: Test the installed service
         shell: pwsh
-        run: windows/scripts/e2e.ps1 -BinDir "$env:RUNNER_TEMP/windows-binaries"
+        run: desktop/scripts/e2e.ps1 -BinDir "$env:RUNNER_TEMP/windows-binaries"
