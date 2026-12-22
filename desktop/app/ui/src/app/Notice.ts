@@ -44,9 +44,7 @@ export const Notice = (browser: string, lockout: string) =>
           h.h1.class('display').children(`Hard Pause cannot check pages in ${browser}`),
           h.p
             .class('muted')
-            .children(
-              lockout in details ? details[lockout as keyof typeof details] : unreadable,
-            ),
+            .children(lockout in details ? details[lockout as keyof typeof details] : unreadable),
           h.button
             .attr('type', 'button')
             .class('button', 'primary')
