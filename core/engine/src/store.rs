@@ -77,6 +77,13 @@ pub trait ProtectedFiles {
     fn delete_backup(&mut self, name: &str) -> Result<(), Error>;
 }
 
+/// One protected state file. Same rules as [`ProtectedFiles`].
+pub trait StateFile {
+    /// `None` when the file does not exist.
+    fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error>;
+    fn write_atomic(&mut self, data: &[u8]) -> Result<(), Error>;
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Anchor {
@@ -276,13 +283,13 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
                 self.empty_state_if_never_committed(true)?;
             }
         }
-        let sealed = self.seal(&data, PRIMARY_PURPOSE)?;
+        let sealed = seal(&mut self.secrets, &data, PRIMARY_PURPOSE)?;
         self.files.write_atomic(ProtectedFile::Primary, &sealed)?;
         self.save_anchor(&Anchor {
             current_digest: Some(digest),
             pending_digest: None,
         })?;
-        self.mark_committed()?;
+        mark_committed(&mut self.secrets)?;
         self.clear_journal()?;
         self.prune_backups()
     }
@@ -310,7 +317,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         if data.len() > MAXIMUM_PENDING_BYTES {
             return Err(Error::AggregateLimitReached);
         }
-        let sealed = self.seal(&data, PENDING_PURPOSE)?;
+        let sealed = seal(&mut self.secrets, &data, PENDING_PURPOSE)?;
         self.files.write_atomic(ProtectedFile::Pending, &sealed)?;
         self.save_anchor(&Anchor {
             current_digest: primary_exists.then_some(base_digest),
@@ -329,7 +336,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
                 pending_digest: None,
             })?;
         }
-        self.mark_committed()?;
+        mark_committed(&mut self.secrets)?;
         Ok(Some((stored, raw)))
     }
 
@@ -340,7 +347,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         else {
             return Ok(None);
         };
-        let payload = self.open(&raw, PRIMARY_PURPOSE)?;
+        let payload = open(&self.secrets, &raw, PRIMARY_PURPOSE)?;
         if payload.len() > MAXIMUM_PAYLOAD_BYTES {
             return Err(Error::UnreadableState(
                 "protected state is too large".to_owned(),
@@ -378,7 +385,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         else {
             return Ok(None);
         };
-        let payload = self.open(&raw, PENDING_PURPOSE)?;
+        let payload = open(&self.secrets, &raw, PENDING_PURPOSE)?;
         if payload.len() > MAXIMUM_PENDING_BYTES {
             return Err(Error::UnreadableState(
                 "pending protected state is too large".to_owned(),
@@ -404,30 +411,12 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         {
             return Ok(State::default());
         }
-        if anchor.is_some() || self.has_committed_marker()? {
+        if anchor.is_some() || has_committed_marker(&self.secrets)? {
             return Err(Error::UnreadableState(
                 "the protected state is missing".to_owned(),
             ));
         }
         Ok(State::default())
-    }
-
-    fn has_committed_marker(&self) -> Result<bool, Error> {
-        match self.secrets.read(SecretItem::CommittedMarker)? {
-            None => Ok(false),
-            Some(marker) if marker == COMMITTED_MARKER => Ok(true),
-            Some(_) => Err(Error::UnreadableState(
-                "the protected state marker is invalid".to_owned(),
-            )),
-        }
-    }
-
-    fn mark_committed(&mut self) -> Result<(), Error> {
-        if self.has_committed_marker()? {
-            return Ok(());
-        }
-        self.secrets
-            .write(SecretItem::CommittedMarker, &COMMITTED_MARKER)
     }
 
     fn save_anchor(&mut self, anchor: &Anchor) -> Result<(), Error> {
@@ -458,49 +447,74 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         }
         Ok(())
     }
+}
 
-    fn existing_key(&self) -> Result<Option<Vec<u8>>, Error> {
-        match self.secrets.read(SecretItem::MasterKey)? {
-            Some(key) if key.len() != 32 => Err(Error::UnreadableState(
-                "the protected state key is invalid".to_owned(),
-            )),
-            key => Ok(key),
+fn existing_key(secrets: &impl SecretStore) -> Result<Option<Vec<u8>>, Error> {
+    match secrets.read(SecretItem::MasterKey)? {
+        Some(key) if key.len() != 32 => Err(Error::UnreadableState(
+            "the protected state key is invalid".to_owned(),
+        )),
+        key => Ok(key),
+    }
+}
+
+/// Encrypts `payload` for `purpose` with the master key. The first call creates the key.
+pub(crate) fn seal(
+    secrets: &mut impl SecretStore,
+    payload: &[u8],
+    purpose: &str,
+) -> Result<Vec<u8>, Error> {
+    let key = match existing_key(secrets)? {
+        Some(key) => key,
+        None => {
+            let mut key = vec![0; 32];
+            getrandom::fill(&mut key).map_err(|_| {
+                Error::StateWriteFailed("the protected state key could not be created".to_owned())
+            })?;
+            secrets.write(SecretItem::MasterKey, &key)?;
+            key
         }
-    }
+    };
+    let mut nonce = [0; 12];
+    getrandom::fill(&mut nonce)
+        .map_err(|_| Error::StateWriteFailed("no random nonce is available".to_owned()))?;
+    let envelope = encrypted_state::seal(payload, &key, purpose, &nonce)
+        .map_err(|error| Error::StateWriteFailed(error.code().to_owned()))?;
+    serde_json::to_vec(&envelope).map_err(|error| Error::StateWriteFailed(error.to_string()))
+}
 
-    fn key_for_write(&mut self) -> Result<Vec<u8>, Error> {
-        if let Some(key) = self.existing_key()? {
-            return Ok(key);
-        }
-        let mut key = vec![0; 32];
-        getrandom::fill(&mut key).map_err(|_| {
-            Error::StateWriteFailed("the protected state key could not be created".to_owned())
-        })?;
-        self.secrets.write(SecretItem::MasterKey, &key)?;
-        Ok(key)
-    }
+/// Decrypts what [`seal`] wrote for the same purpose.
+pub(crate) fn open(
+    secrets: &impl SecretStore,
+    data: &[u8],
+    purpose: &str,
+) -> Result<Vec<u8>, Error> {
+    let Some(key) = existing_key(secrets)? else {
+        return Err(Error::UnreadableState(
+            "the protected state key is missing".to_owned(),
+        ));
+    };
+    let envelope: Envelope =
+        serde_json::from_slice(data).map_err(|error| Error::UnreadableState(error.to_string()))?;
+    encrypted_state::open(&envelope, &key, purpose)
+        .map_err(|error| Error::UnreadableState(error.code().to_owned()))
+}
 
-    fn seal(&mut self, payload: &[u8], purpose: &str) -> Result<Vec<u8>, Error> {
-        let key = self.key_for_write()?;
-        let mut nonce = [0; 12];
-        getrandom::fill(&mut nonce)
-            .map_err(|_| Error::StateWriteFailed("no random nonce is available".to_owned()))?;
-        let envelope = encrypted_state::seal(payload, &key, purpose, &nonce)
-            .map_err(|error| Error::StateWriteFailed(error.code().to_owned()))?;
-        serde_json::to_vec(&envelope).map_err(|error| Error::StateWriteFailed(error.to_string()))
+pub(crate) fn has_committed_marker(secrets: &impl SecretStore) -> Result<bool, Error> {
+    match secrets.read(SecretItem::CommittedMarker)? {
+        None => Ok(false),
+        Some(marker) if marker == COMMITTED_MARKER => Ok(true),
+        Some(_) => Err(Error::UnreadableState(
+            "the protected state marker is invalid".to_owned(),
+        )),
     }
+}
 
-    fn open(&self, data: &[u8], purpose: &str) -> Result<Vec<u8>, Error> {
-        let Some(key) = self.existing_key()? else {
-            return Err(Error::UnreadableState(
-                "the protected state key is missing".to_owned(),
-            ));
-        };
-        let envelope: Envelope = serde_json::from_slice(data)
-            .map_err(|error| Error::UnreadableState(error.to_string()))?;
-        encrypted_state::open(&envelope, &key, purpose)
-            .map_err(|error| Error::UnreadableState(error.code().to_owned()))
+pub(crate) fn mark_committed(secrets: &mut impl SecretStore) -> Result<(), Error> {
+    if has_committed_marker(secrets)? {
+        return Ok(());
     }
+    secrets.write(SecretItem::CommittedMarker, &COMMITTED_MARKER)
 }
 
 impl<K: SecretStore, F: ProtectedFiles> StateStorage for StateStore<K, F> {

@@ -1,5 +1,5 @@
-//! Portable engine of the Hard Pause protected service. No OS APIs: the Windows
-//! service supplies storage, secrets, enforcement, clock and signals through traits.
+//! Portable engine of the Hard Pause protected service. No OS APIs: the service
+//! of each system supplies storage, secrets, enforcement, clock and signals through traits.
 
 pub mod browser;
 pub mod browser_protection;
@@ -11,6 +11,7 @@ pub mod json;
 pub mod model;
 mod mutations;
 pub mod replica;
+pub mod screen_time;
 pub mod signed_time;
 pub mod store;
 pub mod sync;

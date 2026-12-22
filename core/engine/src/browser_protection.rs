@@ -19,7 +19,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hard_pause_core::clock::{self, ClockCheckpoint};
-use hard_pause_core::encrypted_state::{self, Envelope};
 use hard_pause_core::policy::{is_literal_ip_address, parse_pattern};
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +30,7 @@ use crate::model::{
     Rules, Snapshot,
 };
 use crate::signed_time::{credit, SignedAnchor, SignedSample};
-use crate::store::{Anchor, SecretItem, SecretStore};
+use crate::store::{self, Anchor, SecretStore, StateFile};
 use crate::Error;
 
 /// Envelope purpose of the sealed state. The master key is the engine's
@@ -273,9 +272,11 @@ pub fn depends_on_protection(block: &BlockSnapshot) -> bool {
     if !is_non_inactive(block) {
         return false;
     }
-    let rules = &block.draft.rules;
-    block.draft.protection_mode == ProtectionMode::Lockdown
-        || rules.blocks_adult_websites
+    block.draft.protection_mode == ProtectionMode::Lockdown || has_website_rules(&block.draft.rules)
+}
+
+pub(crate) fn has_website_rules(rules: &Rules) -> bool {
+    rules.blocks_adult_websites
         || rules.all_blocked_domains().next().is_some()
         || !rules.blocked_url_patterns.is_empty()
 }
@@ -1316,14 +1317,6 @@ pub trait BrowserProtectionStorage {
     fn save(&mut self, state: &BrowserProtectionState) -> Result<(), BrowserProtectionError>;
 }
 
-/// The SYSTEM-only state file [`STATE_FILE_NAME`]. Same rules as
-/// [`crate::store::ProtectedFiles`]: no links, size-capped reads, atomic durable writes.
-pub trait BrowserProtectionFile {
-    /// `None` when the file does not exist.
-    fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error>;
-    fn write_atomic(&mut self, data: &[u8]) -> Result<(), Error>;
-}
-
 /// The secret store of the engine, extended with the [`ANCHOR_SECRET_NAME`] item.
 pub trait BrowserProtectionSecrets: SecretStore {
     fn read_anchor(&self) -> Result<Option<Vec<u8>>, Error>;
@@ -1337,7 +1330,7 @@ pub struct SealedBrowserProtectionStore<K, F> {
     file: F,
 }
 
-impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> SealedBrowserProtectionStore<K, F> {
+impl<K: BrowserProtectionSecrets, F: StateFile> SealedBrowserProtectionStore<K, F> {
     pub fn new(secrets: K, file: F) -> Self {
         Self { secrets, file }
     }
@@ -1372,13 +1365,6 @@ impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> SealedBrowserProtect
         self.secrets.write_anchor(&data)
     }
 
-    fn key(&self) -> Result<Option<Vec<u8>>, Error> {
-        match self.secrets.read(SecretItem::MasterKey)? {
-            Some(key) if key.len() != 32 => Err(unreadable("the protected state key is invalid")),
-            key => Ok(key),
-        }
-    }
-
     /// Loads the state. When the file matches the anchor's pending digest (a crash after the
     /// file write), the anchor settles on it, so a later save cannot strand the file.
     fn load_inner(&mut self) -> Result<BrowserProtectionState, Error> {
@@ -1389,13 +1375,7 @@ impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> SealedBrowserProtect
                 None => Ok(BrowserProtectionState::default()),
             };
         };
-        let key = self
-            .key()?
-            .ok_or_else(|| unreadable("the protected state key is missing"))?;
-        let envelope: Envelope =
-            serde_json::from_slice(&raw).map_err(|e| Error::UnreadableState(e.to_string()))?;
-        let payload = encrypted_state::open(&envelope, &key, STATE_PURPOSE)
-            .map_err(|e| Error::UnreadableState(e.code().to_owned()))?;
+        let payload = store::open(&self.secrets, &raw, STATE_PURPOSE)?;
         if payload.len() > MAXIMUM_STATE_BYTES {
             return Err(unreadable("the browser protection state is too large"));
         }
@@ -1442,24 +1422,7 @@ impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> SealedBrowserProtect
             current_digest: current,
             pending_digest: Some(digest.clone()),
         })?;
-        let key = match self.key()? {
-            Some(key) => key,
-            None => {
-                let mut key = vec![0; 32];
-                getrandom::fill(&mut key).map_err(|_| {
-                    Error::StateWriteFailed("the protected state key could not be created".into())
-                })?;
-                self.secrets.write(SecretItem::MasterKey, &key)?;
-                key
-            }
-        };
-        let mut nonce = [0; 12];
-        getrandom::fill(&mut nonce)
-            .map_err(|_| Error::StateWriteFailed("no random nonce is available".to_owned()))?;
-        let envelope = encrypted_state::seal(&data, &key, STATE_PURPOSE, &nonce)
-            .map_err(|e| Error::StateWriteFailed(e.code().to_owned()))?;
-        let sealed =
-            serde_json::to_vec(&envelope).map_err(|e| Error::StateWriteFailed(e.to_string()))?;
+        let sealed = store::seal(&mut self.secrets, &data, STATE_PURPOSE)?;
         self.file.write_atomic(&sealed)?;
         self.write_anchor(&Anchor {
             current_digest: Some(digest),
@@ -1468,7 +1431,7 @@ impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> SealedBrowserProtect
     }
 }
 
-impl<K: BrowserProtectionSecrets, F: BrowserProtectionFile> BrowserProtectionStorage
+impl<K: BrowserProtectionSecrets, F: StateFile> BrowserProtectionStorage
     for SealedBrowserProtectionStore<K, F>
 {
     fn load(&mut self) -> Result<BrowserProtectionState, BrowserProtectionError> {
@@ -2208,6 +2171,7 @@ mod tests {
     use super::*;
     use crate::ipc::Request;
     use crate::model::{Draft, EffectiveRestrictions, Id, ProtectionStatus};
+    use crate::store::SecretItem;
 
     const CHROME: &str = r"SOFTWARE\Policies\Google\Chrome";
     const EDGE: &str = r"SOFTWARE\Policies\Microsoft\Edge";
@@ -2796,7 +2760,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct File(Rc<RefCell<Option<Vec<u8>>>>);
 
-    impl BrowserProtectionFile for File {
+    impl StateFile for File {
         fn read(&self, _maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
             Ok(self.0.borrow().clone())
         }

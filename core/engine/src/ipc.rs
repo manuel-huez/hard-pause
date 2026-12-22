@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::browser_protection::SetupRequest;
 use crate::model::{Draft, Id, Snapshot};
+use crate::screen_time::{ScreenTimeRequest, SCREEN_TIME_OPS};
 use crate::sync::{SyncRequest, SYNC_OPS};
 use crate::Error;
 
@@ -143,6 +144,9 @@ pub enum Request {
     BrowserProtection(BrowserProtectionRequest),
     /// `closeUnreadableBrowser`, handled by the service outside the engine.
     CloseUnreadableBrowser(BrowserProcessRequest),
+    /// Screen Time protection on Mac, handled by the service outside the engine. Replies are
+    /// [`crate::screen_time::ScreenTimeReply`].
+    ScreenTime(ScreenTimeRequest),
     /// Device sync, handled by the sync node. Replies are [`crate::sync::SyncReply`].
     Sync(SyncRequest),
 }
@@ -164,6 +168,11 @@ impl Request {
         if BROWSER_PROTECTION_OPS.contains(&op) {
             return BrowserProtectionRequest::decode(op, envelope.request)
                 .map(Self::BrowserProtection);
+        }
+        if SCREEN_TIME_OPS.contains(&op) {
+            return serde_json::from_slice(bytes)
+                .map(Self::ScreenTime)
+                .map_err(malformed);
         }
         if SYNC_OPS.contains(&op) {
             // Ops without a body ignore any body they get.
@@ -197,6 +206,7 @@ impl Request {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let (op, body) = match self {
             Self::Sync(request) => return encode(request),
+            Self::ScreenTime(request) => return encode(request),
             Self::Protected(request) => {
                 use ProtectedRequest as P;
                 let body = match request {

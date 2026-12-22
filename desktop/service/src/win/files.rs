@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use hard_pause_desktop::names::ENROLLMENT_FILE;
 use hard_pause_desktop::security::SecurityDescriptor;
-use hard_pause_engine::browser_protection::{BrowserProtectionFile, STATE_FILE_NAME};
-use hard_pause_engine::store::{ProtectedFile, ProtectedFiles, BACKUP_PREFIX};
+use hard_pause_engine::browser_protection::STATE_FILE_NAME;
+use hard_pause_engine::store::{StateFile, ProtectedFile, ProtectedFiles, BACKUP_PREFIX};
 use hard_pause_engine::Error;
 use windows::core::HSTRING;
 use windows::core::PWSTR;
@@ -506,7 +506,7 @@ impl PolicyStateFile {
     }
 }
 
-impl BrowserProtectionFile for PolicyStateFile {
+impl StateFile for PolicyStateFile {
     fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
         read_protected(&self.path, maximum_bytes)
     }
