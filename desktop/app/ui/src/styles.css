@@ -352,6 +352,7 @@ select {
   gap: 4px;
 }
 input[type='text'],
+input[type='password'],
 input:not([type]),
 select {
   height: 30px;
