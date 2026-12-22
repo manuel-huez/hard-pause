@@ -8,6 +8,7 @@ import Foundation
 struct BrowserReadRecovery {
     private var requested: Set<NSRunningApplication> = []
     private var unreadable: Set<NSRunningApplication> = []
+    private var announced: Set<NSRunningApplication> = []
     private var pending: (browser: NSRunningApplication, window: AXUIElement, deadline: ContinuousClock.Instant)?
 
     var retryAt: ContinuousClock.Instant? { pending?.deadline }
@@ -21,7 +22,15 @@ struct BrowserReadRecovery {
     mutating func beginCheck(browser: NSRunningApplication?, rulesApply: Bool) {
         requested = requested.filter { !$0.isTerminated }
         unreadable = unreadable.filter { rulesApply && !$0.isTerminated }
+        announced = announced.filter { !$0.isTerminated }
         if !rulesApply || pending?.browser != browser { pending = nil }
+    }
+
+    /// Returns the name of an unreadable browser once per launch, so the message does not repeat on every page.
+    mutating func takeUnannounced() -> String? {
+        guard let browser = unreadable.subtracting(announced).first else { return nil }
+        announced.insert(browser)
+        return browser.localizedName ?? "this browser"
     }
 
     mutating func resolved(_ browser: NSRunningApplication) {
@@ -55,7 +64,7 @@ final class AccessibilityBrowserProtection {
     private static let webAreaRole = "AXWebArea"
     private static let discoveryInterval: TimeInterval = 30
     private let ratings = AdultRatingStore()
-    private(set) var recovery = BrowserReadRecovery()
+    var recovery = BrowserReadRecovery()
     private var discovered: Set<String> = []
     private var discoveredAt: Date?
     private var lastNewTab: (pid: pid_t, url: URL, at: Date)?
@@ -165,7 +174,7 @@ final class AccessibilityBrowserProtection {
         else { return done("The browser changed before the blocked page could be redirected.") }
 
         if let address = currentTarget.address, !Self.isBeingEdited(address, application: application),
-            Self.focusAndSet(address, value: page.absoluteString)
+            Self.focusAndSet(address, value: page.absoluteString, pid: pid)
         {
             let submitted = Self.submit(address, pid: pid)
             return Outcome(
@@ -220,7 +229,7 @@ final class AccessibilityBrowserProtection {
             let currentAddress = currentTarget.address, CFEqual(currentAddress, address),
             currentTarget.url == oldPage,
             !Self.isBeingEdited(currentAddress, application: application),
-            Self.focusAndSet(currentAddress, value: newPage.absoluteString)
+            Self.focusAndSet(currentAddress, value: newPage.absoluteString, pid: pid)
         else { return false }
         guard Self.submit(currentAddress, pid: pid) else { return false }
         // Sending a navigation event does not prove that the old tab loaded the new page.
@@ -264,8 +273,14 @@ final class AccessibilityBrowserProtection {
 
             let role = string(read(element, kAXRoleAttribute))
             if role == webAreaRole {
-                if webArea == nil, url(from: read(element, kAXURLAttribute)) != nil {
-                    webArea = element
+                if url(from: read(element, kAXURLAttribute)) != nil {
+                    webArea = webArea ?? element
+                } else if let children = elements(read(element, kAXChildrenAttribute)) {
+                    // Ladybird puts the page's web area in a scroll area inside a web area without a URL.
+                    queue.append(
+                        contentsOf: children.filter {
+                            [webAreaRole, kAXScrollAreaRole].contains(string(read($0, kAXRoleAttribute)))
+                        })
                 }
                 // Page content is large and cannot contain the browser toolbar address field.
                 continue
@@ -330,7 +345,9 @@ final class AccessibilityBrowserProtection {
         return false
     }
 
-    private static func focusAndSet(_ element: AXUIElement, value: String) -> Bool {
+    private static func focusAndSet(_ element: AXUIElement, value: String, pid: pid_t) -> Bool {
+        // Qt browsers such as Ladybird ignore new text until a key edits it, so type the last character.
+        let needsTyping = string(attribute(element, kAXIdentifierAttribute))?.hasPrefix("QApplication.") == true
         var settable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
             settable.boolValue,
@@ -342,10 +359,26 @@ final class AccessibilityBrowserProtection {
             AXUIElementSetAttributeValue(
                 element,
                 kAXValueAttribute as CFString,
-                value as CFString
+                (needsTyping ? String(value.dropLast()) : value) as CFString
             ) == .success
         else {
             return false
+        }
+        return !needsTyping || press(0, typing: String(value.suffix(1)), pid: pid)
+    }
+
+    private static func press(_ key: CGKeyCode, typing text: String? = nil, pid: pid_t) -> Bool {
+        let events = [true, false].compactMap {
+            CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: $0)
+        }
+        guard events.count == 2 else { return false }
+        for event in events {
+            event.flags = []
+            if let text {
+                let characters = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+            }
+            event.postToPid(pid)
         }
         return true
     }
@@ -359,25 +392,7 @@ final class AccessibilityBrowserProtection {
             return AXUIElementPerformAction(element, kAXConfirmAction as CFString) == .success
         }
 
-        guard
-            let keyDown = CGEvent(
-                keyboardEventSource: nil,
-                virtualKey: returnKeyCode,
-                keyDown: true
-            ),
-            let keyUp = CGEvent(
-                keyboardEventSource: nil,
-                virtualKey: returnKeyCode,
-                keyDown: false
-            )
-        else {
-            return false
-        }
-        keyDown.flags = []
-        keyUp.flags = []
-        keyDown.postToPid(pid)
-        keyUp.postToPid(pid)
-        return true
+        return press(returnKeyCode, pid: pid)
     }
 
     private nonisolated static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

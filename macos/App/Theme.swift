@@ -182,7 +182,7 @@ extension View {
     func mascotHoverTarget() -> some View { modifier(MascotHoverTarget()) }
 }
 
-struct ScreenTimeMessage<Actions: View>: View {
+struct PauseMessage<Actions: View>: View {
     let title: String
     let detail: String
     @ViewBuilder var actions: Actions

@@ -75,6 +75,8 @@ pub struct ProcessIdentity {
 pub enum AgentEvent {
     /// Readiness changed (ignoring `observedAt`).
     Readiness(Readiness),
+    /// Pages in this browser cannot be read while rules apply. Sent once per process.
+    BrowserUnreadable(String),
     /// Browsers closed because they stayed unreadable with higher rights while rules applied.
     BrowsersClosedForUnreadable(Vec<String>),
 }

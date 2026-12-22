@@ -211,6 +211,12 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
                     let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
                     update_tray(&handle);
                 }
+                #[cfg(windows)]
+                AgentEvent::BrowserUnreadable(name) => {
+                    spawn_loop("browser-notice", move || win::show_browser_notice(&name));
+                }
+                #[cfg(not(windows))]
+                AgentEvent::BrowserUnreadable(_) => {}
                 AgentEvent::BrowsersClosedForUnreadable(_) => navigate(&handle, Navigate::SETTINGS),
             }
         }

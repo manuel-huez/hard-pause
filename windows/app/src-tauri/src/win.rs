@@ -1,5 +1,5 @@
 //! Windows-only pieces: the service install with one administrator approval, the service
-//! presence check, the rules-changed event and the taskbar theme.
+//! presence check, the rules-changed event, the taskbar theme and the browser message.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -24,7 +24,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, SW_HIDE,
+};
 
 use crate::service::HostError;
 
@@ -46,6 +48,24 @@ pub fn light_taskbar() -> bool {
         )
     };
     result.is_ok() && value == 1
+}
+
+/// Shows a message in the center of the screen, above other windows. Blocks until the user
+/// closes it.
+pub fn show_browser_notice(browser: &str) {
+    let text = HSTRING::from(format!(
+        "Hard Pause cannot check pages in {browser}.\n\nSome website rules may not work there. \
+         Your plan is still active. Use another browser."
+    ));
+    // SAFETY: plain Win32 call; both strings live until it returns.
+    unsafe {
+        MessageBoxW(
+            None,
+            &text,
+            w!("Hard Pause"),
+            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+        );
+    }
 }
 
 /// False only when the service manager says the service does not exist.

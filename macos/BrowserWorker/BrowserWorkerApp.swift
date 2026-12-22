@@ -9,6 +9,7 @@ private final class BrowserWorkerRuntime {
     private lazy var permissionGuard = BrowserPermissionGuard { [protection] in protection.browserIdentifiers() }
     private let menu = AppStatusMenu()
     private let reminder = ScreenTimeReminder()
+    private let browserNotice = BrowserNotice()
     private var screenTimeDrift = false
     private var awaitingService = true
     private var ownsMenu = false
@@ -111,6 +112,11 @@ private final class BrowserWorkerRuntime {
             if snapshot != nil { lastServiceCheck = Date() }
             if let retryAt { scheduleCheck(at: retryAt) }
             if previousWarning != protection.browserReadWarning { updateMenu(snapshot: cachedSnapshot) }
+            if protection.browserReadWarning == nil {
+                browserNotice.hide()
+            } else if ownsMenu, let browser = protection.takeUnannouncedBrowser() {
+                browserNotice.show(browser: browser)
+            }
         } while tabsChangedDuringCheck
     }
 

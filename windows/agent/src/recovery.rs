@@ -3,7 +3,7 @@
 //! Only a second failure in the same window, at least 2 s after the first, marks a
 //! browser unreadable. Browsers that run with higher rights are unreadable at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(2);
 
 pub(crate) struct ReadRecovery<B> {
     unreadable: HashMap<B, String>,
+    announced: HashSet<B>,
     pending: Option<(B, isize, Instant)>,
 }
 
@@ -20,6 +21,7 @@ impl<B: Eq + Hash + Clone> Default for ReadRecovery<B> {
     fn default() -> Self {
         Self {
             unreadable: HashMap::new(),
+            announced: HashSet::new(),
             pending: None,
         }
     }
@@ -45,11 +47,23 @@ impl<B: Eq + Hash + Clone> ReadRecovery<B> {
         running: impl Fn(&B) -> bool,
     ) {
         self.unreadable.retain(|key, _| rules_apply && running(key));
+        self.announced.retain(|key| running(key));
         let same =
             matches!((&self.pending, browser), (Some((pending, _, _)), Some(b)) if pending == b);
         if !rules_apply || !same {
             self.pending = None;
         }
+    }
+
+    /// Returns the name of an unreadable browser once per process, so the message does not
+    /// repeat on every page.
+    pub(crate) fn take_unannounced(&mut self) -> Option<String> {
+        let (browser, name) = self
+            .unreadable
+            .iter()
+            .find(|(browser, _)| !self.announced.contains(browser))?;
+        self.announced.insert(browser.clone());
+        Some(name.clone())
     }
 
     pub(crate) fn resolved(&mut self, browser: &B) {
@@ -104,6 +118,8 @@ mod tests {
             Some("Cannot check pages in Edge")
         );
         assert_eq!(recovery.retry_at(), None);
+        assert_eq!(recovery.take_unannounced().as_deref(), Some("Edge"));
+        assert_eq!(recovery.take_unannounced(), None, "one message per process");
 
         // The warning stays while another app is in front.
         recovery.begin_check(None, true, |_| true);

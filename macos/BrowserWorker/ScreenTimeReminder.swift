@@ -8,7 +8,7 @@ struct ScreenTimeReminderView: View {
     let restore: () -> Void
 
     var body: some View {
-        ScreenTimeMessage(
+        PauseMessage(
             title: "Screen Time protection was removed outside Hard Pause",
             detail: "You set up this protection. Restore it to keep your plan working."
         ) {
@@ -53,23 +53,7 @@ final class ScreenTimeReminder {
             return
         }
         guard panel == nil else { return }
-        let window = NSPanel(
-            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: reminderView)
-        window.contentView = host
-        window.setContentSize(host.fittingSize)
-        window.contentView?.wantsLayer = true
-        window.contentView?.layer?.cornerRadius = 24
-        window.contentView?.layer?.masksToBounds = true
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = true
-        window.isMovableByWindowBackground = true
-        window.hidesOnDeactivate = false
-        window.level = .floating
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel = window
+        panel = .message(reminderView)
         show()
         Task { await notify() }
     }

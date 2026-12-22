@@ -11,6 +11,7 @@ final class BrowserProtection: ObservableObject {
     private let accessibility = AccessibilityBrowserProtection()
     private let adultDatabase = AdultWebsiteDatabase()
     var browserReadWarning: String? { accessibility.recovery.warning }
+    func takeUnannouncedBrowser() -> String? { accessibility.recovery.takeUnannounced() }
     var isPausePageReady: Bool { pageServer.pageURL != nil }
     var pausePageURL: URL? { pageServer.pageURL }
     private var possiblePauseTabs = 0

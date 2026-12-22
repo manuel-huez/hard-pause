@@ -110,6 +110,7 @@ is required.
 - Add domains, IPs, or URL patterns in the same website field. Whole hosts retain network enforcement. Page paths and `*` patterns stay out of hosts and PF.
 - `reddit.com/r/example` matches that path and its descendants. `*.example.com` matches subdomains; add `example.com` for the bare host. `*.xxx` matches names under that TLD. `*` in a path or query matches any sequence.
 - Hard Pause Browser Protection finds browsers as the apps that can open `https` links, checks the front tab when it changes, and redirects through the address field or opens the pause page in a new tab.
+- If it cannot read pages in a browser while website rules apply, it shows a message in the center of the screen, once each time that browser is opened. The browser stays open.
 - Closing an approved browser keeps setup complete, including after restarting Hard Pause. Access is checked again when the browser runs; saved approval never authorizes tab access.
 - A loopback-only server exposes an exact allowlist of bundled pause-page, mascot, and font assets. Redirects contain no original URL, and the app stores no browsing history.
 - Browser checks run separately from the main app. If Hard Pause Browser Protection is unavailable, the main app cannot check tabs. Check Home for current coverage.

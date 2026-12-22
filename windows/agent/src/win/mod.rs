@@ -201,6 +201,9 @@ impl Checker {
     /// the time of an extra check, if one is needed.
     fn pass(&mut self) -> (Readiness, Option<Instant>) {
         let status = self.check_tab();
+        if let Some(name) = self.recovery.take_unannounced() {
+            let _ = self.events.send(AgentEvent::BrowserUnreadable(name));
+        }
         let guard_next = self.guard();
         let next = match (self.recovery.retry_at(), guard_next) {
             (Some(a), Some(b)) => Some(a.min(b)),

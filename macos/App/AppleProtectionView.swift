@@ -465,7 +465,7 @@ struct ScreenTimeAutomationScreen: ViewModifier {
             .overlay {
                 if blocked {
                     if let activity = model.activity {
-                        ScreenTimeMessage(
+                        PauseMessage(
                             title: activity.label, detail: "Leave the keyboard and mouse alone until this finishes."
                         ) {
                             ProgressView().controlSize(.small).frame(height: 32)
@@ -473,13 +473,13 @@ struct ScreenTimeAutomationScreen: ViewModifier {
                     } else if let result = model.automationResult {
                         switch result {
                         case .success(let message):
-                            ScreenTimeMessage(title: "All done", detail: message) {
+                            PauseMessage(title: "All done", detail: message) {
                                 Button("Done") { model.dismissAutomationResult() }
                                     .buttonStyle(PauseButtonStyle(primary: true))
                                     .keyboardShortcut(.defaultAction)
                             }
                         case .failure(let message):
-                            ScreenTimeMessage(title: "Screen Time needs attention", detail: message) {
+                            PauseMessage(title: "Screen Time needs attention", detail: message) {
                                 Button("Cancel") {
                                     model.dismissAutomationResult()
                                     onCancel?()
