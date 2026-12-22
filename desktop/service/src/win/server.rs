@@ -211,6 +211,10 @@ fn handle_main(runtime: &Runtime, request: &[u8]) -> Vec<u8> {
         Err(error) => Reply::failure(&error).encode_for_wire(),
         Ok(Request::Protected(request)) => runtime.perform(&request).encode_for_wire(),
         Ok(Request::BrowserProtection(request)) => runtime.browser_protection(&request),
+        Ok(Request::ScreenTime(_)) => Reply::failure(&Error::InvalidRequest(
+            "Screen Time protection is only available on a Mac.".to_owned(),
+        ))
+        .encode_for_wire(),
         Ok(Request::Sync(request)) => ipc::encode(&runtime.sync(&request)).unwrap_or_default(),
         Ok(Request::CloseUnreadableBrowser(request)) => {
             runtime.close_unreadable_browser(&request).encode_for_wire()

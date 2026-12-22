@@ -32,7 +32,7 @@ use crate::Error;
 /// Envelope purpose of the sealed state.
 pub const STATE_PURPOSE: &str = "apple-lockdown";
 /// The sealed state file in the protected data folder.
-pub const STATE_FILE_NAME: &str = "apple-lockdown-v1.json";
+pub const STATE_FILE_NAME: &str = "apple-lockdown-state-v1.json";
 /// A restored code is never released sooner than this, whatever its backup says.
 pub const MINIMUM_RESTORED_WAIT: f64 = 24.0 * 60.0 * 60.0;
 const STATE_SCHEMA_VERSION: i64 = 1;

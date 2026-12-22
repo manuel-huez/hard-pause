@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use hard_pause_desktop::names::ENROLLMENT_FILE;
 use hard_pause_desktop::security::SecurityDescriptor;
 use hard_pause_engine::browser_protection::STATE_FILE_NAME;
-use hard_pause_engine::store::{StateFile, ProtectedFile, ProtectedFiles, BACKUP_PREFIX};
+use hard_pause_engine::store::{ProtectedFile, ProtectedFiles, StateFile, BACKUP_PREFIX};
 use hard_pause_engine::Error;
 use windows::core::HSTRING;
 use windows::core::PWSTR;
