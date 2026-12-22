@@ -23,7 +23,7 @@ use std::time::Duration;
 use hard_pause_agent::{Agent, AgentEvent, AgentHandle, BrowserRules, Readiness, UrlPolicy};
 use hard_pause_engine::model::Snapshot;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 
@@ -36,6 +36,7 @@ use crate::tray::Tray;
 
 const BACKGROUND: &str = "--background";
 const MAIN: &str = "main";
+const NOTICE: &str = "notice";
 
 /// What the service last said, for the tray and for change detection.
 #[derive(Default)]
@@ -98,6 +99,42 @@ fn show_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+/// Shows the message about an unreadable browser in the center of the screen, above other
+/// windows and without taking focus. Call it off the main thread.
+fn show_notice(app: &AppHandle, browser: &str, closes: bool) {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("notice", browser)
+        .append_pair("closes", if closes { "true" } else { "false" })
+        .finish();
+    if let Some(window) = app.get_webview_window(NOTICE) {
+        if let Ok(mut url) = window.url() {
+            url.set_query(Some(&query));
+            let _ = window.navigate(url);
+        }
+        return;
+    }
+    let page = WebviewUrl::App(format!("index.html?{query}").into());
+    let _ = WebviewWindowBuilder::new(app, NOTICE, page)
+        .title("Hard Pause")
+        .inner_size(520.0, 380.0)
+        .center()
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .build();
+}
+
+#[tauri::command]
+fn close_notice(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(NOTICE) {
+        // `close` only hides windows here.
+        let _ = window.destroy();
     }
 }
 
@@ -207,16 +244,16 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
     spawn_loop("agent-events", move || {
         for event in events {
             match event {
-                AgentEvent::Readiness(_) => {
+                AgentEvent::Readiness(readiness) => {
+                    if readiness.browser_read_warning.is_none() {
+                        close_notice(handle.clone());
+                    }
                     let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
                     update_tray(&handle);
                 }
-                #[cfg(windows)]
-                AgentEvent::BrowserUnreadable(name) => {
-                    spawn_loop("browser-notice", move || win::show_browser_notice(&name));
+                AgentEvent::BrowserUnreadable { name, closes } => {
+                    show_notice(&handle, &name, closes);
                 }
-                #[cfg(not(windows))]
-                AgentEvent::BrowserUnreadable(_) => {}
                 AgentEvent::BrowsersClosedForUnreadable(_) => navigate(&handle, Navigate::SETTINGS),
             }
         }
@@ -541,6 +578,7 @@ fn main() {
             update_install,
             adult_db_status,
             adult_db_refresh,
+            close_notice,
         ])
         .build(tauri::generate_context!())
         .expect("Hard Pause could not start");

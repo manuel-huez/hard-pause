@@ -8,7 +8,6 @@ import Foundation
 struct BrowserReadRecovery {
     private var requested: Set<NSRunningApplication> = []
     private var unreadable: Set<NSRunningApplication> = []
-    private var announced: Set<NSRunningApplication> = []
     private var pending: (browser: NSRunningApplication, window: AXUIElement, deadline: ContinuousClock.Instant)?
 
     var retryAt: ContinuousClock.Instant? { pending?.deadline }
@@ -22,16 +21,10 @@ struct BrowserReadRecovery {
     mutating func beginCheck(browser: NSRunningApplication?, rulesApply: Bool) {
         requested = requested.filter { !$0.isTerminated }
         unreadable = unreadable.filter { rulesApply && !$0.isTerminated }
-        announced = announced.filter { !$0.isTerminated }
         if !rulesApply || pending?.browser != browser { pending = nil }
     }
 
-    /// Returns the name of an unreadable browser once per launch, so the message does not repeat on every page.
-    mutating func takeUnannounced() -> String? {
-        guard let browser = unreadable.subtracting(announced).first else { return nil }
-        announced.insert(browser)
-        return browser.localizedName ?? "this browser"
-    }
+    func isUnreadable(_ browser: NSRunningApplication) -> Bool { unreadable.contains(browser) }
 
     mutating func resolved(_ browser: NSRunningApplication) {
         pending = nil
@@ -64,7 +57,7 @@ final class AccessibilityBrowserProtection {
     private static let webAreaRole = "AXWebArea"
     private static let discoveryInterval: TimeInterval = 30
     private let ratings = AdultRatingStore()
-    var recovery = BrowserReadRecovery()
+    private(set) var recovery = BrowserReadRecovery()
     private var discovered: Set<String> = []
     private var discoveredAt: Date?
     private var lastNewTab: (pid: pid_t, url: URL, at: Date)?

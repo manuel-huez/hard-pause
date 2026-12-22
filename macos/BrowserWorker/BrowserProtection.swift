@@ -11,7 +11,10 @@ final class BrowserProtection: ObservableObject {
     private let accessibility = AccessibilityBrowserProtection()
     private let adultDatabase = AdultWebsiteDatabase()
     var browserReadWarning: String? { accessibility.recovery.warning }
-    func takeUnannouncedBrowser() -> String? { accessibility.recovery.takeUnannounced() }
+    /// The browser in front, if its pages cannot be read while rules apply.
+    var unreadableFrontBrowser: NSRunningApplication? {
+        NSWorkspace.shared.frontmostApplication.flatMap { accessibility.recovery.isUnreadable($0) ? $0 : nil }
+    }
     var isPausePageReady: Bool { pageServer.pageURL != nil }
     var pausePageURL: URL? { pageServer.pageURL }
     private var possiblePauseTabs = 0

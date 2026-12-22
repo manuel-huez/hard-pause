@@ -1,6 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { App } from './app/App.ts';
+import { Notice } from './app/Notice.ts';
 import { MockBackend } from './backend/MockBackend.ts';
 import { isTauri, TauriBackend } from './backend/TauriBackend.ts';
 import './styles.css';
@@ -15,8 +16,12 @@ const backend = isTauri()
       latencyMs: 300,
     });
 
-const Main = BrowserHost.mount(App, {}, document.getElementById('root')!).pipe(
-  Layer.provide(backend),
-);
+const root = document.getElementById('root')!;
+const query = new URLSearchParams(location.search);
+const browser = query.get('notice');
+const Main =
+  browser === null
+    ? BrowserHost.mount(App, {}, root).pipe(Layer.provide(backend))
+    : BrowserHost.mount(Notice(browser, query.get('closes') === 'true'), {}, root);
 
 Layer.launch(Main).pipe(Effect.runFork);

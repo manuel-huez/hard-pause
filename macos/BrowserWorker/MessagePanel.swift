@@ -27,9 +27,23 @@ extension NSPanel {
 /// Tells the user, in the center of the screen, that website rules may not work in a browser.
 @MainActor
 final class BrowserNotice {
+    private static let repeatInterval: Duration = .seconds(300)
     private var panel: NSPanel?
+    private var shown: (browser: NSRunningApplication, at: ContinuousClock.Instant)?
 
-    func show(browser: String) {
+    /// Shows the message each time the user switches to an unreadable browser, and every five minutes
+    /// while they stay. `front` is that browser. The panel never becomes the front app.
+    func update(front: NSRunningApplication?, now: ContinuousClock.Instant = .now) {
+        guard let front else {
+            shown = nil
+            return
+        }
+        if let shown, shown.browser == front, now < shown.at.advanced(by: Self.repeatInterval) { return }
+        shown = (front, now)
+        show(browser: front.localizedName ?? "this browser")
+    }
+
+    private func show(browser: String) {
         hide()
         let panel = NSPanel.message(
             PauseMessage(

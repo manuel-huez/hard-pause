@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisib
 
 use crate::address::is_pause_page;
 use crate::guard::ElevationTracker;
+use crate::notice::NoticeTimer;
 use crate::pause_server::PauseServer;
 use crate::recovery::ReadRecovery;
 use crate::schedule::Scheduler;
@@ -176,6 +177,7 @@ struct Checker {
     catalog: BrowserCatalog,
     server: Option<PauseServer>,
     recovery: ReadRecovery<ProcessIdentity>,
+    notices: NoticeTimer<ProcessIdentity>,
     elevated: ElevationTracker<ProcessIdentity>,
     /// Process ID, URL hash and time of the last pause page opened in a new tab.
     last_new_tab: Option<(u32, u64, Instant)>,
@@ -191,6 +193,7 @@ impl Checker {
             catalog: BrowserCatalog::default(),
             server: None,
             recovery: ReadRecovery::default(),
+            notices: NoticeTimer::default(),
             elevated: ElevationTracker::default(),
             last_new_tab: None,
             closed: BTreeSet::new(),
@@ -201,14 +204,11 @@ impl Checker {
     /// the time of an extra check, if one is needed.
     fn pass(&mut self) -> (Readiness, Option<Instant>) {
         let status = self.check_tab();
-        if let Some(name) = self.recovery.take_unannounced() {
-            let _ = self.events.send(AgentEvent::BrowserUnreadable(name));
-        }
-        let guard_next = self.guard();
-        let next = match (self.recovery.retry_at(), guard_next) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let notice_next = self.notice();
+        let next = [self.recovery.retry_at(), notice_next, self.guard()]
+            .into_iter()
+            .flatten()
+            .min();
         let status = self.recovery.warning().unwrap_or(status);
         (self.readiness(status), next)
     }
@@ -238,6 +238,33 @@ impl Checker {
             process,
             name,
         })
+    }
+
+    /// Asks the app to show the message when the browser in front cannot be read. Returns
+    /// when to show it again.
+    fn notice(&mut self) -> Option<Instant> {
+        // SAFETY: plain Win32 call.
+        let window = unsafe { GetForegroundWindow() };
+        // Between two windows nothing is in front, and the message itself can be. Neither
+        // means that the user left the browser.
+        let own = process::window_process(window).is_some_and(|p| p.pid == std::process::id());
+        if window.is_invalid() || own {
+            // The regular safety check looks again.
+            return None;
+        }
+        let front = self
+            .front()
+            .filter(|front| self.recovery.is_unreadable(&front.process));
+        let process = front.as_ref().map(|front| &front.process);
+        if self.notices.update(process, Instant::now()) {
+            if let Some(front) = front {
+                let _ = self.events.send(AgentEvent::BrowserUnreadable {
+                    closes: process::has_higher_rights(&front.process),
+                    name: front.name,
+                });
+            }
+        }
+        self.notices.next()
     }
 
     fn check_tab(&mut self) -> String {

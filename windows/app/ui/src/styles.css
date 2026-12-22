@@ -753,3 +753,24 @@ select {
     outline-color: Highlight;
   }
 }
+
+/* The message about an unreadable browser: its own window, like the Mac panel. */
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  background: radial-gradient(circle 400px at top, var(--surface), var(--bg));
+}
+.notice h1 {
+  font-size: 26px;
+}
+.notice p {
+  max-width: 440px;
+  margin-top: -12px;
+  font-size: 15px;
+}

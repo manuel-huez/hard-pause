@@ -112,11 +112,8 @@ private final class BrowserWorkerRuntime {
             if snapshot != nil { lastServiceCheck = Date() }
             if let retryAt { scheduleCheck(at: retryAt) }
             if previousWarning != protection.browserReadWarning { updateMenu(snapshot: cachedSnapshot) }
-            if protection.browserReadWarning == nil {
-                browserNotice.hide()
-            } else if ownsMenu, let browser = protection.takeUnannouncedBrowser() {
-                browserNotice.show(browser: browser)
-            }
+            if protection.browserReadWarning == nil { browserNotice.hide() }
+            if ownsMenu { browserNotice.update(front: protection.unreadableFrontBrowser) }
         } while tabsChangedDuringCheck
     }
 

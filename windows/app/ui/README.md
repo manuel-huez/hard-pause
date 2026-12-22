@@ -29,6 +29,7 @@ The mascot and font come from `web/mascot` and `web/fonts` through Vite aliases.
 | `update_check`                        | —                 | `{ available, version? }`                                                                              |
 | `update_install`                      | —                 | Nothing. Progress comes as `update-progress` events                                                    |
 | `adult_db_status`, `adult_db_refresh` | —                 | `{ ready, status }`                                                                                    |
+| `close_notice`                        | —                 | Nothing. Closes the unreadable-browser message, `index.html?notice=<browser>&closes=<true or false>`   |
 
 A rejected command returns `{ code, message }`. The UI reads these codes:
 

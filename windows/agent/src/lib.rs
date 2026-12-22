@@ -19,6 +19,7 @@ mod address;
 mod browsers;
 pub use browsers::known_browser_name;
 mod guard;
+mod notice;
 pub mod pause_server;
 mod recovery;
 mod schedule;
@@ -75,8 +76,10 @@ pub struct ProcessIdentity {
 pub enum AgentEvent {
     /// Readiness changed (ignoring `observedAt`).
     Readiness(Readiness),
-    /// Pages in this browser cannot be read while rules apply. Sent once per process.
-    BrowserUnreadable(String),
+    /// The browser in front cannot be read while rules apply. Sent each time the user
+    /// switches to it and every 5 minutes while they stay. `closes`: it runs with higher
+    /// rights, so it closes after 30 s.
+    BrowserUnreadable { name: String, closes: bool },
     /// Browsers closed because they stayed unreadable with higher rights while rules applied.
     BrowsersClosedForUnreadable(Vec<String>),
 }
