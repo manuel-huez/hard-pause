@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from 'effect';
 import { Component, Mount } from 'effect/ui';
 
 // Mounts the shared Low Light renderer (web/mascot/mascot.js) and points its
-// eyes at the hovered control or the text caret (specs/app-worker-cli.md 1.13).
+// eyes at the hovered control or the text caret.
 
 export const Mood = Schema.Literals(['calm', 'resting', 'waiting']);
 export type Mood = typeof Mood.Type;

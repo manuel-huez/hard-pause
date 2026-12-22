@@ -31,17 +31,17 @@ static ASSETS: &[Asset] = &[
     Asset {
         path: PAGE_PATH,
         content_type: "text/html; charset=utf-8",
-        data: repo_file!("macos/Resources/BlockedPage/index.html"),
+        data: repo_file!("desktop/agent/blocked-page/index.html"),
     },
     Asset {
         path: "/BlockedPage/blocked.css",
         content_type: "text/css; charset=utf-8",
-        data: repo_file!("macos/Resources/BlockedPage/blocked.css"),
+        data: repo_file!("desktop/agent/blocked-page/blocked.css"),
     },
     Asset {
         path: "/BlockedPage/blocked.js",
         content_type: "text/javascript; charset=utf-8",
-        data: repo_file!("macos/Resources/BlockedPage/blocked.js"),
+        data: repo_file!("desktop/agent/blocked-page/blocked.js"),
     },
     Asset {
         path: "/mascot/mascot.css",

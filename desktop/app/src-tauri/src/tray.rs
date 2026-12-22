@@ -1,4 +1,4 @@
-//! The tray icon and menu (the Mac menu bar item, specs/app-worker-cli.md 2.7).
+//! The tray icon and menu (the menu bar item on Mac).
 
 use hard_pause_agent::Readiness;
 use hard_pause_engine::model::Snapshot;

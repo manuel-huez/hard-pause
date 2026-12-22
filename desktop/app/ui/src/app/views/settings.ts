@@ -7,7 +7,7 @@ import { sheet } from './plans.ts';
 import { screenTimeCard } from './screen-time.ts';
 import { statusCard } from './status.ts';
 
-// Settings (specs/app-worker-cli.md 1.10). Stronger website rules come from
+// Settings. Stronger website rules come from
 // Screen Time on Mac and from browser policies on Windows.
 
 const BENEFITS =

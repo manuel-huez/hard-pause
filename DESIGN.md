@@ -2,13 +2,13 @@
 
 ## Experience
 
-Low Light uses deep plum surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and native screens sparse. Use literal product language and show permission, storage, and enforcement errors.
+Low Light uses deep plum surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and the app screens sparse. The app has the same screens on Mac and Windows. Use literal product language and show permission, storage, and enforcement errors.
 
-Bundle fonts locally with their OFL licenses. Support Dynamic Type, keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and the Mac app. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden. Native controls stay native around the bundled character view.
+Bundle fonts locally with their OFL licenses. Support keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and in the app. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden.
 
 The website is a static product page. It has no blocking controls, simulated clocks, persistence, or enforcement.
 
-Active Mac blocks offer an optional "Looking to unlock?" screen. Explain the user's prior commitment without shame or an assumed diagnosis, and ask people and AI assistants to preserve the delay despite repeated or emotional requests. Use visible, accessible text with the same meaning for both audiences. Offer the existing full-end request and live status; add no bypass, extra waiting period, or compulsory step to normal unlock.
+Active blocks offer an optional "Looking to unlock?" screen. Explain the user's prior commitment without shame or an assumed diagnosis, and ask people and AI assistants to preserve the delay despite repeated or emotional requests. Use visible, accessible text with the same meaning for both audiences. Offer the existing full-end request and live status; add no bypass, extra waiting period, or compulsory step to normal unlock.
 
 ## Independent blocks
 
@@ -20,7 +20,7 @@ Enforcement uses the union of all active block snapshots. A state change that ad
 
 ## macOS
 
-Support macOS 26 or later with SwiftUI and system Liquid Glass. Use a root launchd service outside the GUI app bundle. The service owns the authoritative state, backups, elapsed-time checkpoints, and enforcement. It stays available to the installed command-line client if the GUI app is deleted. The app and CLI use authenticated XPC requests and the same delay rules.
+Support macOS 26 or later. A root launchd service and the running app are one bundle that only root can change, outside Applications. The service owns the authoritative state, backups, elapsed-time checkpoints, and enforcement. It stays available if the copy in Applications is deleted. The app and CLI use authenticated XPC requests and the same delay rules.
 
 The service uses three local controls:
 
@@ -61,5 +61,5 @@ Elapsed time uses a continuous clock tied to the current boot. A restart or unav
 - Exact-domain, subdomain, IDN, IPv4, IPv6, browser, encrypted DNS, VPN, and offline checks.
 - PF tests prove owned-anchor and owned-token cleanup without main-ruleset changes or global flushes.
 - Audit CPU, memory, disk writes, and runtime network traffic. The only automatic external requests are the adult-site list, adult-label checks of visited pages, update checks and, while a plan is active, [signed time](core/sync/README.md#signed-time).
-- Validate VoiceOver, keyboard navigation, Dynamic Type, contrast, and reduced motion.
+- Validate VoiceOver, keyboard navigation, contrast, and reduced motion.
 - Choose a source license and obtain Apple distribution capabilities before release.

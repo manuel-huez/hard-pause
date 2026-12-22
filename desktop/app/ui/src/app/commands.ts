@@ -47,7 +47,7 @@ const sameDraft = (a: Draft, b: Draft) =>
 
 /**
  * Runs host requests one at a time, in order, so a refresh never lands between
- * a mutation and its reply (specs/app-worker-cli.md 1.8 "Mutation rules").
+ * a mutation and its reply.
  */
 export class Call extends Command.Service<Call>()('hardpause/Call', {
   args: { request: Request },

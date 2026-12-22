@@ -7,7 +7,7 @@ import { button, type H, icon, muted } from './common.ts';
 import { waitAcrossDevices } from './devices.ts';
 import { sheet, statusPanel } from './plans.ts';
 
-// "Looking to unlock?" (specs/app-worker-cli.md 1.9, DESIGN.md). It explains
+// "Looking to unlock?" (DESIGN.md). It explains
 // the user's earlier choice and offers only the normal request to end. It adds
 // no path around the wait.
 

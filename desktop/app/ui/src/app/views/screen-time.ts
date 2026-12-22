@@ -2,17 +2,7 @@ import { longDuration } from '../../domain/format.ts';
 import type { ScreenTime, WebsiteEntries } from '../../domain/model.ts';
 import { type Dialog, Message, type Model } from '../model.ts';
 import { isBusy } from '../status.ts';
-import {
-  button,
-  type H,
-  heading,
-  icon,
-  muted,
-  panel,
-  spinner,
-  toggle,
-  warningLine,
-} from './common.ts';
+import { button, type H, heading, muted, panel, spinner, toggle, warningLine } from './common.ts';
 import { sheet } from './plans.ts';
 
 // Screen Time protection on Mac: the Settings card and its dialogs. The host
@@ -304,10 +294,7 @@ export const screenTimeDialog = (h: H, model: Model, open: ScreenTimeDialog) => 
 /** Covers the app while the host works in System Settings. */
 export const screenTimeProgress = (h: H, model: Model) =>
   sheet(h, 'screen-time-title', 'alert', undefined).children(
-    h.h2
-      .id('screen-time-title')
-      .class('display display-2')
-      .children(icon(h, 'shield'), h.span('Updating Screen Time')),
+    h.h2.id('screen-time-title').class('display display-2').children('Updating Screen Time'),
     spinner(h, model.screenTime?.activity ?? 'Opening System Settings…'),
     muted(h, 'Leave the keyboard and mouse alone until this finishes.'),
   );

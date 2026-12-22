@@ -32,7 +32,7 @@ import {
 } from './common.ts';
 import { fixedRules, sheet } from './plans.ts';
 
-// The plan editor sheet (specs/app-worker-cli.md 1.8).
+// The plan editor sheet.
 
 const stepTitles: Record<EditorStep, string> = {
   intention: 'Intention',

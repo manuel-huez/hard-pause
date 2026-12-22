@@ -26,8 +26,9 @@ and waiting periods.
 
 | I want to…                       | Guide                                       |
 | -------------------------------- | ------------------------------------------- |
-| Download or build the Mac app    | [macOS guide](macos/README.md)              |
-| Build the Windows app            | [Windows guide](desktop/README.md)          |
+| Build the app                    | [Mac and Windows app](desktop/README.md)    |
+| Know how it works on Mac         | [Mac guide](desktop/mac.md)                 |
+| Know how it works on Windows     | [Windows guide](desktop/windows.md)         |
 | Understand the protection limits | [Design and security boundaries](DESIGN.md) |
 | Work on the shared lifecycle     | [Portable core](core/README.md)             |
 
@@ -40,12 +41,11 @@ cargo test --manifest-path core/rust/Cargo.toml --locked
 ```
 
 For browser checks, run `npx playwright install chromium` then
-`npm run test:browser`. Run `scripts/check-native.sh` for the full native checks.
-These checks do not install the Mac service or enable real blocks.
+`npm run test:browser`. The app has [its own checks](desktop/README.md#checks). None of
+these install the service or start real blocks.
 
 | Folder              | Contents                                          |
 | ------------------- | ------------------------------------------------- |
-| [macos](macos/)     | Mac app, root service, command-line client        |
-| [desktop](desktop/) | Desktop app, service, command-line client         |
+| [desktop](desktop/) | Mac and Windows app, service, command line        |
 | [core](core/)       | Shared lifecycle, clocks, storage and device sync |
 | [web](web/)         | Product website and shared mascot renderer        |

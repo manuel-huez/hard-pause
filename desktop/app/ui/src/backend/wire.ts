@@ -15,7 +15,7 @@ import {
 } from '../domain/model.ts';
 import { BackendError } from './Backend.ts';
 
-// The service speaks the Mac IPC JSON (specs/service.md): camelCase keys,
+// The service speaks JSON: camelCase keys,
 // dates as seconds since 2001-01-01, enum cases as single-key objects, and
 // nil optionals omitted.
 

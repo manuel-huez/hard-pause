@@ -1,6 +1,4 @@
-**/*.xcodeproj/**
 **/.build/**
-**/Resources/**
 web/fonts/**
 web/previews/**
 node_modules/**
@@ -18,3 +16,4 @@ desktop/target/
 desktop/app/src-tauri/gen/
 desktop/app/src-tauri/binaries/
 desktop/app/ui/dist/
+core/engine/tests/fixtures/

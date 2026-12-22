@@ -2,7 +2,7 @@ import type { Block } from '../domain/model.ts';
 import type { Model } from './model.ts';
 
 // What the app derives from the latest refresh: setup readiness and the
-// actions the protection status card offers (specs/app-worker-cli.md 1.3, 1.11).
+// actions the protection status card offers.
 
 export const elapsed = (model: Model): number => Math.max(0, (model.now - model.snapshotAt) / 1000);
 

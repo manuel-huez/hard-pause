@@ -11,7 +11,7 @@ import {
 import { button, type H, heading, icon, muted, panel, spinner } from './common.ts';
 import { syncLine } from './devices.ts';
 
-// ProtectionStatusCard (specs/app-worker-cli.md 1.11) for Home and Settings.
+// ProtectionStatusCard for Home and Settings.
 
 const steps: ReadonlyArray<readonly [UpdateStep, string]> = [
   ['prepare', 'Prepare'],

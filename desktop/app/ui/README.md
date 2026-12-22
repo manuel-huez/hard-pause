@@ -60,7 +60,7 @@ Events:
 
 ### Service operations
 
-`service_call` sends `{ op, request }` to the service: `payload` becomes `request`, and ops without a body omit it. The host accepts only the ops listed here and rejects others with `invalid_request`. Plans use the ops in `specs/service.md`: `list`, `create`, `update`, `delete`, `activate`, `requestBreak`, `cancelBreak` and `requestEnd`.
+`service_call` sends `{ op, request }` to the service: `payload` becomes `request`, and ops without a body omit it. The host accepts only the ops listed here and rejects others with `invalid_request`. Plans use the ops in `core/engine/src/ipc.rs`: `list`, `create`, `update`, `delete`, `activate`, `requestBreak`, `cancelBreak` and `requestEnd`.
 
 Browser protection policies (Windows) use these ops. Each returns `{ browserProtection }`:
 

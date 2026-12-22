@@ -1,6 +1,6 @@
 # Portable core
 
-The Rust library handles clocks, plan transitions, domain lists, encryption, website policy, and active rules. The Mac app links it through `macos/Core/CoreBridge/` and `macos/Core/ProtectedPolicy.swift`.
+The Rust library handles clocks, plan transitions, domain lists, encryption, website policy, and active rules. The engine and the app use it.
 
 Run `cargo test --manifest-path core/rust/Cargo.toml --locked`. The lifecycle tests check that requesting a full unlock during a break keeps the break open until it expires.
 

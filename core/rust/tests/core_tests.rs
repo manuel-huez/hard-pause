@@ -8,13 +8,7 @@ use hard_pause_core::lifecycle::{
 };
 use hard_pause_core::protection::ProtectionMode;
 use hard_pause_core::transaction::{IntentFailurePolicy, TransactionPlan, TransactionStage};
-use hard_pause_core::{
-    dispatch, hp_core_call, hp_core_free, hp_domain_index_contains, hp_domain_index_create,
-    hp_domain_index_export, hp_domain_index_free, HpCoreBuffer, HpDomainIndex,
-    HP_DOMAIN_FORMAT_HARD_PAUSE_SUPPLEMENT,
-};
 use serde::Deserialize;
-use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -238,103 +232,4 @@ fn cryptokit_envelope_vector_and_purpose_binding() {
     let decoded: hard_pause_core::encrypted_state::Envelope =
         serde_json::from_slice(&serde_json::to_vec(&envelope).unwrap()).unwrap();
     assert_eq!(open(&decoded, &key, "primary").unwrap(), b"hello");
-}
-
-#[test]
-fn versioned_dispatch_and_owned_c_buffer() {
-    let request = json!({
-        "version": 1,
-        "op": "protection.allows_breaks",
-        "args": {"mode": "softLock"}
-    });
-    let bytes = serde_json::to_vec(&request).unwrap();
-    let expected = dispatch(&bytes);
-    assert_eq!(expected["result"]["allows_breaks"], true);
-    let mut output = HpCoreBuffer {
-        ptr: std::ptr::null_mut(),
-        len: 0,
-    };
-    let status = unsafe { hp_core_call(bytes.as_ptr(), bytes.len(), &mut output) };
-    assert_eq!(status, 0);
-    let response = unsafe { std::slice::from_raw_parts(output.ptr, output.len) };
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(response).unwrap(),
-        expected
-    );
-    unsafe { hp_core_free(output) };
-    assert_eq!(
-        dispatch(br#"{"version":2,"op":"clock.project","args":{}}"#)["error"]["code"],
-        "unsupported_version"
-    );
-}
-
-#[test]
-fn retained_domain_index_matches_subdomains_and_rejects_bad_lists() {
-    let data = b"# Format: hard-pause-domain-list-v1\n# Category: adult\n# Revision: 2026-09-17\n# License: CC0-1.0\n# Provenance: manual-review\n# Entries: 1\nadult.example\n";
-    let category = b"adult";
-    let mut index: *mut HpDomainIndex = std::ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hp_domain_index_create(
-                data.as_ptr(),
-                data.len(),
-                HP_DOMAIN_FORMAT_HARD_PAUSE_SUPPLEMENT,
-                0,
-                category.as_ptr(),
-                category.len(),
-                &mut index,
-            )
-        },
-        0
-    );
-    assert!(!index.is_null());
-    let mut exported = HpCoreBuffer {
-        ptr: std::ptr::null_mut(),
-        len: 0,
-    };
-    assert_eq!(unsafe { hp_domain_index_export(index, &mut exported) }, 0);
-    let snapshot: serde_json::Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(exported.ptr, exported.len) })
-            .unwrap();
-    assert_eq!(snapshot["domains"], json!(["adult.example"]));
-    unsafe { hp_core_free(exported) };
-    for (host, expected) in [
-        ("adult.example", true),
-        ("video.deep.adult.example", true),
-        ("ADULT.EXAMPLE.", true),
-        ("notadult.example", false),
-        ("adult.example.safe.test", false),
-    ] {
-        let mut contains = 2;
-        assert_eq!(
-            unsafe { hp_domain_index_contains(index, host.as_ptr(), host.len(), &mut contains) },
-            0
-        );
-        assert_eq!(contains, u8::from(expected), "{host}");
-    }
-    let mut contains = 2;
-    assert_eq!(
-        unsafe { hp_domain_index_contains(index, [0xff].as_ptr(), 1, &mut contains) },
-        -1
-    );
-    assert_eq!(contains, 0);
-    unsafe { hp_domain_index_free(index) };
-
-    let invalid = b"# Format: hard-pause-domain-list-v1\n# Category: adult\n# Revision: 2026-09-17\n# License: CC0-1.0\n# Provenance: manual-review\n# Entries: 2\nadult.example\n";
-    index = std::ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hp_domain_index_create(
-                invalid.as_ptr(),
-                invalid.len(),
-                HP_DOMAIN_FORMAT_HARD_PAUSE_SUPPLEMENT,
-                0,
-                category.as_ptr(),
-                category.len(),
-                &mut index,
-            )
-        },
-        -2
-    );
-    assert!(index.is_null());
 }

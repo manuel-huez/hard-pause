@@ -51,7 +51,7 @@ import { screenTimeDialog, screenTimeProgress } from './views/screen-time.ts';
 import { browserProtectionSetup, settingsPane } from './views/settings.ts';
 import { checkingScreen, setupScreen, sidebar } from './views/shell.ts';
 
-// The app's state machine (specs/app-worker-cli.md 1.2): "Checking protection…",
+// The app's state machine: "Checking protection…",
 // mandatory setup, then the workspace. All host work goes through `Call`, one
 // request at a time.
 

@@ -11,7 +11,7 @@ import {
 } from '../status.ts';
 import { button, type H, heading, icon, type IconName, muted, spinner } from './common.ts';
 
-// The "Checking protection…" screen, mandatory setup (specs/app-worker-cli.md 1.3)
+// The "Checking protection…" screen, mandatory setup
 // and the workspace sidebar (1.4).
 
 export const checkingScreen = (h: H) =>

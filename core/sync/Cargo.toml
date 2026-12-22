@@ -7,8 +7,6 @@ publish = false
 
 [lib]
 name = "hard_pause_sync"
-# The Mac service links the static library, which also contains the portable core.
-crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 base64 = "0.22"

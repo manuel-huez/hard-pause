@@ -4,7 +4,7 @@ import { type Backend, BackendError, type BackendEvent, HardPauseBackend } from 
 
 // An in-memory stand-in for the service and the Tauri host, for `npm run dev`
 // in a normal browser and for tests. It answers with the same JSON as the real
-// service, follows the plan lifecycle in specs/service.md, and runs on the
+// service, follows the plan lifecycle in core/rust/src/lifecycle.rs, and runs on the
 // Effect Clock, so tests can move time with TestClock.
 
 export interface MockOptions {
