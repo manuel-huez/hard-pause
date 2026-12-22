@@ -20,7 +20,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hard_pause_agent::{Agent, AgentEvent, AgentHandle, BrowserRules, Readiness, UrlPolicy};
+use hard_pause_agent::{
+    Agent, AgentEvent, AgentHandle, BrowserRules, Lockout, Readiness, UrlPolicy,
+};
 use hard_pause_engine::model::Snapshot;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -64,7 +66,7 @@ impl AppState {
             Some(agent) => agent.readiness(),
             None => Readiness {
                 observed_at: 0,
-                supported: false,
+                access: None,
                 running: false,
                 pause_page_ready: false,
                 pause_page_url: None,
@@ -104,10 +106,17 @@ fn show_window(app: &AppHandle) {
 
 /// Shows the message about an unreadable browser in the center of the screen, above other
 /// windows and without taking focus. Call it off the main thread.
-fn show_notice(app: &AppHandle, browser: &str, closes: bool) {
+fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("notice", browser)
-        .append_pair("closes", if closes { "true" } else { "false" })
+        .append_pair(
+            "lockout",
+            match lockout {
+                None => "",
+                Some(Lockout::Administrator) => "administrator",
+                Some(Lockout::Accessibility) => "accessibility",
+            },
+        )
         .finish();
     if let Some(window) = app.get_webview_window(NOTICE) {
         if let Ok(mut url) = window.url() {
@@ -251,8 +260,8 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
                     let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
                     update_tray(&handle);
                 }
-                AgentEvent::BrowserUnreadable { name, closes } => {
-                    show_notice(&handle, &name, closes);
+                AgentEvent::BrowserUnreadable { name, lockout } => {
+                    show_notice(&handle, &name, lockout);
                 }
                 AgentEvent::BrowsersClosedForUnreadable(_) => navigate(&handle, Navigate::SETTINGS),
             }

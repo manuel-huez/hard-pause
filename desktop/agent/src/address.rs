@@ -16,6 +16,7 @@ const ADDRESS_WORDS: &[&str] = &[
 ///
 /// Chromium hides the scheme in its address bar, so a value that starts with a host gets
 /// `https://`. Other schemes, search text and empty values return `None`.
+#[cfg(any(windows, test))]
 pub(crate) fn normalize(value: &str) -> Option<String> {
     let text = value.trim();
     if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -30,6 +31,7 @@ pub(crate) fn normalize(value: &str) -> Option<String> {
     looks_like_host(authority).then(|| format!("https://{text}"))
 }
 
+#[cfg(any(windows, test))]
 fn looks_like_host(authority: &str) -> bool {
     if authority.starts_with('[') {
         return authority.contains(']');

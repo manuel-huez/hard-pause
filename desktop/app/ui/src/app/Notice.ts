@@ -17,7 +17,17 @@ class Close extends Command.Service<Close>()('hardpause/CloseNotice', { success:
   );
 }
 
-export const Notice = (browser: string, closes: boolean) =>
+const details = {
+  administrator:
+    'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.',
+  accessibility:
+    'Hard Pause has no Accessibility access, so it closes this browser after 30 seconds. Allow Hard Pause in System Settings, Privacy & Security, Accessibility.',
+};
+const unreadable =
+  'Some website rules may not work there. Your plan is still active. Use another browser.';
+
+/** `lockout`: why Hard Pause cannot read the browser at all, or empty. */
+export const Notice = (browser: string, lockout: string) =>
   Html.component({ name: 'BrowserNotice', model: Schema.Struct({}), message: Message })
     .make({
       init: ($) => $.set({}),
@@ -35,9 +45,7 @@ export const Notice = (browser: string, closes: boolean) =>
           h.p
             .class('muted')
             .children(
-              closes
-                ? 'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.'
-                : 'Some website rules may not work there. Your plan is still active. Use another browser.',
+              lockout in details ? details[lockout as keyof typeof details] : unreadable,
             ),
           h.button
             .attr('type', 'button')

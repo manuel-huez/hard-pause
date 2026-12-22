@@ -164,7 +164,7 @@ mod tests {
     fn readiness(running: bool, warning: Option<&str>) -> Readiness {
         Readiness {
             observed_at: 0,
-            supported: true,
+            access: None,
             running,
             pause_page_ready: running,
             pause_page_url: running.then(|| "http://127.0.0.1:1/BlockedPage/index.html".to_owned()),

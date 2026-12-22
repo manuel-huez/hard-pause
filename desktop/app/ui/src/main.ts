@@ -22,6 +22,6 @@ const browser = query.get('notice');
 const Main =
   browser === null
     ? BrowserHost.mount(App, {}, root).pipe(Layer.provide(backend))
-    : BrowserHost.mount(Notice(browser, query.get('closes') === 'true'), {}, root);
+    : BrowserHost.mount(Notice(browser, query.get('lockout') ?? ''), {}, root);
 
 Layer.launch(Main).pipe(Effect.runFork);

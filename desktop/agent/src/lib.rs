@@ -1,12 +1,8 @@
-//! Browser protection for Hard Pause on Windows.
+//! Browser protection for Hard Pause.
 //!
-//! The agent reads the current tab of the foreground browser with UI Automation, asks the
-//! injected [`UrlPolicy`] whether to block it, and sends blocked tabs to a local pause
-//! page. It never logs or stores URLs. On other systems [`Agent::start`] returns an agent
-//! that reports `supported: false`.
-
-// The pure modules are used only by the Windows runtime and by tests.
-#![cfg_attr(not(windows), allow(dead_code))]
+//! The agent reads the current tab of the browser in front, asks the injected [`UrlPolicy`]
+//! whether to block it, and sends blocked tabs to a local pause page. It never logs or
+//! stores URLs. `checker` holds the behavior; `mac` and `win` read and control browsers.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
@@ -16,7 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 mod address;
+#[cfg(any(windows, test))]
 mod browsers;
+mod checker;
+#[cfg(windows)]
 pub use browsers::known_browser_name;
 mod guard;
 mod notice;
@@ -24,8 +23,15 @@ pub mod pause_server;
 mod recovery;
 mod schedule;
 
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(windows)]
 mod win;
+
+#[cfg(target_os = "macos")]
+type System = mac::Mac;
+#[cfg(windows)]
+type System = win::Windows;
 
 /// The key of the browser status in [`Readiness::browser_statuses`].
 pub const BROWSER_STATUS_KEY: &str = "browsers";
@@ -61,6 +67,15 @@ pub trait UrlPolicy: Send + Sync {
     fn close_unreadable(&self, process: &ProcessIdentity) -> bool;
 }
 
+/// Why Hard Pause cannot read a browser at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lockout {
+    /// The browser runs with higher rights (Windows).
+    Administrator,
+    /// The user has not allowed Hard Pause in Accessibility (Mac).
+    Accessibility,
+}
+
 /// A process, identified so that a reused process ID never matches.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,10 +92,12 @@ pub enum AgentEvent {
     /// Readiness changed (ignoring `observedAt`).
     Readiness(Readiness),
     /// The browser in front cannot be read while rules apply. Sent each time the user
-    /// switches to it and every 5 minutes while they stay. `closes`: it runs with higher
-    /// rights, so it closes after 30 s.
-    BrowserUnreadable { name: String, closes: bool },
-    /// Browsers closed because they stayed unreadable with higher rights while rules applied.
+    /// switches to it and every 5 minutes while they stay. A `lockout` closes it after 30 s.
+    BrowserUnreadable {
+        name: String,
+        lockout: Option<Lockout>,
+    },
+    /// Browsers closed after a [`Lockout`] of 30 s while rules applied.
     BrowsersClosedForUnreadable(Vec<String>),
 }
 
@@ -90,8 +107,9 @@ pub enum AgentEvent {
 pub struct Readiness {
     /// Milliseconds since the Unix epoch.
     pub observed_at: u64,
-    /// False when browser checks do not exist on this system.
-    pub supported: bool,
+    /// Whether the user gave the access that checks need. Absent when none is needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<bool>,
     pub running: bool,
     pub pause_page_ready: bool,
     #[serde(rename = "pausePageURL")]
@@ -102,11 +120,11 @@ pub struct Readiness {
 }
 
 impl Readiness {
-    fn new(supported: bool, status: &str) -> Self {
+    fn new(running: bool, status: &str) -> Self {
         Self {
             observed_at: now_millis(),
-            supported,
-            running: supported,
+            access: None,
+            running,
             pause_page_ready: false,
             pause_page_url: None,
             browser_statuses: BTreeMap::from([(
@@ -142,14 +160,14 @@ impl Agent {
     /// Starts the agent threads. Events go to `events`; a closed receiver is ignored.
     pub fn start(policy: Arc<dyn UrlPolicy>, events: Sender<AgentEvent>) -> AgentHandle {
         AgentHandle {
-            runtime: imp::Runtime::start(policy, events),
+            runtime: checker::Runtime::start(policy, events),
         }
     }
 }
 
 /// Controls a running agent. Dropping it stops the agent.
 pub struct AgentHandle {
-    runtime: imp::Runtime,
+    runtime: checker::Runtime<System>,
 }
 
 impl AgentHandle {
@@ -166,28 +184,6 @@ impl AgentHandle {
 
     /// Stops the threads and the pause page server.
     pub fn stop(self) {}
-}
-
-#[cfg(windows)]
-use win as imp;
-
-#[cfg(not(windows))]
-mod imp {
-    use super::*;
-
-    pub(crate) struct Runtime;
-
-    impl Runtime {
-        pub(crate) fn start(_: Arc<dyn UrlPolicy>, _: Sender<AgentEvent>) -> Self {
-            Self
-        }
-
-        pub(crate) fn trigger_check(&self) {}
-
-        pub(crate) fn readiness(&self) -> Readiness {
-            Readiness::new(false, "Browser checks are not supported on this system.")
-        }
-    }
 }
 
 #[cfg(test)]
@@ -216,37 +212,10 @@ mod tests {
                 "pausePageReady",
                 "pausePageURL",
                 "running",
-                "supported",
             ]
         );
         let mut later = readiness.clone();
         later.observed_at = 2;
         assert!(readiness.same_state(&later));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn other_systems_report_unsupported() {
-        let (sender, _receiver) = std::sync::mpsc::channel();
-        struct Never;
-        impl UrlPolicy for Never {
-            fn should_block(&self, _: &str) -> Decision {
-                Decision::Allow
-            }
-            fn browser_rules(&self) -> BrowserRules {
-                BrowserRules::None
-            }
-            fn live_enforcing(&self) -> bool {
-                false
-            }
-            fn close_unreadable(&self, _: &ProcessIdentity) -> bool {
-                false
-            }
-        }
-        let handle = Agent::start(Arc::new(Never), sender);
-        handle.trigger_check();
-        let readiness = handle.readiness();
-        assert!(!readiness.supported && !readiness.running);
-        handle.stop();
     }
 }
