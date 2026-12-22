@@ -51,7 +51,7 @@ The Screen Time code has no Apple Account recovery: setup skips Apple's recovery
 
 The daemon accepts the enrolled user's effective UID and pinned signed-code requirements for the GUI and installed CLI. Re-enrollment is explicit. Request and aggregate response payloads are bounded. A mutation must be rejected before commit if the resulting complete service snapshot cannot fit the XPC response limit.
 
-Elapsed time uses a continuous clock tied to the current boot. A restart or unavailable clock cannot reduce a wait. A lost checkpoint can extend a delay, but it cannot grant early access.
+Elapsed time uses a continuous clock tied to the current boot. A restart or unavailable clock cannot reduce a wait. [Signed internet time](core/sync/README.md#signed-time) can add time that really passed. A lost checkpoint can extend a delay, but it cannot grant early access.
 
 ## Release checks
 
@@ -60,6 +60,6 @@ Elapsed time uses a continuous clock tied to the current boot. A restart or unav
 - Mixed transitions apply new restrictions before commit and release old restrictions only after a durable commit, including state-write failures.
 - Exact-domain, subdomain, IDN, IPv4, IPv6, browser, encrypted DNS, VPN, and offline checks.
 - PF tests prove owned-anchor and owned-token cleanup without main-ruleset changes or global flushes.
-- Audit CPU, memory, disk writes, and runtime network traffic. The app must not start external service requests.
+- Audit CPU, memory, disk writes, and runtime network traffic. The only automatic external requests are the adult-site list, adult-label checks of visited pages, update checks and, while a plan is active, [signed time](core/sync/README.md#signed-time).
 - Validate VoiceOver, keyboard navigation, Dynamic Type, contrast, and reduced motion.
 - Choose a source license and obtain Apple distribution capabilities before release.

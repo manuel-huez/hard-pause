@@ -19,7 +19,8 @@ and waiting periods.
 
 - **Separate plans, shared protection.** If two plans block the same site, both must allow access before it opens.
 - **A commitment that stays fixed.** Starting a plan fixes its name and timing. You can add rules while a plan is active, but you cannot remove existing rules.
-- **Local by design.** No account, telemetry, hosted API, or browsing-history uploads. Mac adult-site lists download over HTTPS; matching stays on the device.
+- **Local by design.** No account, telemetry, hosted API, or browsing-history uploads. Mac adult-site lists download over HTTPS; matching stays on the device. While a plan is active, the service asks public time servers for the time.
+- **In sync on your network.** Pair a Mac and a PC to keep plans and unlock requests the same on both. [They talk directly](core/sync/README.md), without a server.
 
 ## Start here
 
@@ -42,9 +43,9 @@ For browser checks, run `npx playwright install chromium` then
 `npm run test:browser`. Run `scripts/check-native.sh` for the full native checks.
 These checks do not install the Mac service or enable real blocks.
 
-| Folder              | Contents                                             |
-| ------------------- | ---------------------------------------------------- |
-| [macos](macos/)     | Mac app, root service, command-line client           |
-| [windows](windows/) | Windows app, service, command-line client            |
-| [core](core/)       | Shared lifecycle, elapsed clock, and storage helpers |
-| [web](web/)         | Product website and shared mascot renderer           |
+| Folder              | Contents                                          |
+| ------------------- | ------------------------------------------------- |
+| [macos](macos/)     | Mac app, root service, command-line client        |
+| [windows](windows/) | Windows app, service, command-line client         |
+| [core](core/)       | Shared lifecycle, clocks, storage and device sync |
+| [web](web/)         | Product website and shared mascot renderer        |
