@@ -31,21 +31,21 @@ use windows::Win32::System::Threading::{
 use windows_registry::LOCAL_MACHINE;
 
 use super::files::UPDATES_DIR;
-use super::runtime::Runtime;
 use super::{authenticode, log, owned};
 use crate::enrollment::same_path;
+use crate::runtime::Runtime;
 use crate::update_check::{self, MAXIMUM_INSTALLER_BYTES};
 
 const PROFILE_LIST: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
 
-pub fn handle(runtime: &Arc<Runtime>, request: &[u8]) -> Vec<u8> {
+pub fn handle(runtime: &Arc<Runtime>, sid: &str, request: &[u8]) -> Vec<u8> {
     let reply = match UpdateRequest::decode(request) {
         Err(error) => UpdateReply::failure(&error),
         Ok(UpdateRequest::InstallationStatus) => UpdateReply {
             status: Some(runtime.installation_status()),
             ..UpdateReply::default()
         },
-        Ok(UpdateRequest::RequestUpdate(request)) => match install(runtime, &request) {
+        Ok(UpdateRequest::RequestUpdate(request)) => match install(runtime, sid, &request) {
             Ok(ticket) => UpdateReply {
                 ticket: Some(ticket),
                 ..UpdateReply::default()
@@ -56,7 +56,7 @@ pub fn handle(runtime: &Arc<Runtime>, request: &[u8]) -> Vec<u8> {
     reply.encode_for_wire()
 }
 
-fn install(runtime: &Arc<Runtime>, request: &RequestUpdate) -> Result<String, Error> {
+fn install(runtime: &Arc<Runtime>, sid: &str, request: &RequestUpdate) -> Result<String, Error> {
     let key = update_check::PUBLIC_KEY.ok_or_else(|| {
         Error::Invalid("Updates are turned off in this build: it has no update key.".to_owned())
     })?;
@@ -66,10 +66,7 @@ fn install(runtime: &Arc<Runtime>, request: &RequestUpdate) -> Result<String, Er
         .and_then(|name| name.to_str())
         .filter(|name| update_check::installer_version(name).is_some())
         .ok_or_else(unreadable)?;
-    let folder = runtime
-        .enrolled_sid()
-        .and_then(updates_folder)
-        .ok_or_else(unreadable)?;
+    let folder = updates_folder(sid).ok_or_else(unreadable)?;
     if !source
         .parent()
         .is_some_and(|parent| same_path(&parent.to_string_lossy(), &folder.to_string_lossy()))

@@ -17,11 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hard_pause_desktop::names::{
-    control, ADMIN_PIPE_NAME, CALL_TIMEOUT, PIPE_NAME, UPDATES_PIPE_NAME,
+    control, ADMIN_ENDPOINT, APP_ENDPOINT, CALL_TIMEOUT, SERVICE_ENDPOINT,
 };
 use hard_pause_desktop::pipe::{PipeConnection, PipeError, CLIENT_ACCESS};
 use hard_pause_desktop::security::SecurityDescriptor;
-use hard_pause_engine::ipc::{self, Reply, Request};
+use hard_pause_engine::browser::rules_from;
+use hard_pause_engine::ipc::{BrowserProcessRequest, Reply, Request};
 use hard_pause_engine::Error;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE, WAIT_OBJECT_0};
@@ -36,10 +37,10 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
 use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
-use super::process::Process;
-use super::runtime::Runtime;
+use super::process::{self, Process};
 use super::{authenticode, log, owned, updater};
 use crate::enrollment::{same_path, Enrollment};
+use crate::runtime::Runtime;
 
 const MAXIMUM_CONNECTIONS: usize = 16;
 const BUFFER_BYTES: u32 = 64 * 1024;
@@ -151,21 +152,22 @@ pub fn serve(runtime: Arc<Runtime>, check: Arc<ClientCheck>) {
     // Never `FILE_CREATE_PIPE_INSTANCE` for the user, so the user cannot serve this name.
     let sddl = format!("O:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x{CLIENT_ACCESS:x};;;{sid})");
     let main = runtime.clone();
+    let (user, updating_user) = (sid.clone(), sid);
     let any_client = check.clone();
     spawn_listener(
-        PIPE_NAME,
+        SERVICE_ENDPOINT,
         sddl.clone(),
         Arc::new(move |pipe| any_client.check(pipe).map(drop)),
-        Arc::new(move |request: &[u8]| handle_main(&main, request).into()),
+        Arc::new(move |request: &[u8]| handle_main(&main, &user, request).into()),
     );
     spawn_listener(
-        UPDATES_PIPE_NAME,
+        APP_ENDPOINT,
         sddl,
         Arc::new(move |pipe| match check.check(pipe)? {
             0 => Ok(()),
             _ => Err("update pipe: only the app may connect".to_owned()),
         }),
-        Arc::new(move |request: &[u8]| updater::handle(&runtime, request).into()),
+        Arc::new(move |request: &[u8]| updater::handle(&runtime, &updating_user, request).into()),
     );
 }
 
@@ -178,7 +180,7 @@ pub fn serve_admin(
     let exe = exe.to_string_lossy().into_owned();
     let sddl = format!("O:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x{CLIENT_ACCESS:x};;;BA)");
     spawn_listener(
-        ADMIN_PIPE_NAME,
+        ADMIN_ENDPOINT,
         sddl,
         Arc::new(move |pipe| {
             if same_path(&client_image(pipe)?, &exe) {
@@ -206,19 +208,45 @@ pub fn serve_admin(
     Ok(())
 }
 
-fn handle_main(runtime: &Runtime, request: &[u8]) -> Vec<u8> {
+fn handle_main(runtime: &Runtime, sid: &str, request: &[u8]) -> Vec<u8> {
     match Request::decode(request) {
         Err(error) => Reply::failure(&error).encode_for_wire(),
-        Ok(Request::Protected(request)) => runtime.perform(&request).encode_for_wire(),
-        Ok(Request::BrowserProtection(request)) => runtime.browser_protection(&request),
-        Ok(Request::ScreenTime(_)) => Reply::failure(&Error::InvalidRequest(
-            "Screen Time protection is only available on a Mac.".to_owned(),
-        ))
-        .encode_for_wire(),
-        Ok(Request::Sync(request)) => ipc::encode(&runtime.sync(&request)).unwrap_or_default(),
         Ok(Request::CloseUnreadableBrowser(request)) => {
-            runtime.close_unreadable_browser(&request).encode_for_wire()
+            close_unreadable_browser(runtime, sid, &request).encode_for_wire()
         }
+        Ok(request) => runtime.handle(&request),
+    }
+}
+
+/// Closes an unreadable browser for the agent, only while browser rules apply and only in
+/// the enrolled user's console session. It runs outside the runtime lock: it waits for the
+/// browser to end.
+fn close_unreadable_browser(
+    runtime: &Runtime,
+    sid: &str,
+    request: &BrowserProcessRequest,
+) -> Reply {
+    let snapshot = match runtime.snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Reply::failure(&error),
+    };
+    if rules_from(&snapshot).is_empty() {
+        return Reply::failure(&Error::Invalid(
+            "Browser rules are not active, so Hard Pause does not close browsers.".to_owned(),
+        ));
+    }
+    let session = process::console_user().and_then(|(session, token)| {
+        let user = process::token_user_sid(HANDLE(token.as_raw_handle()))?;
+        user.eq_ignore_ascii_case(sid).then_some(session)
+    });
+    let Some(session) = session else {
+        return Reply::failure(&Error::Invalid(
+            "The enrolled user is not signed in at the console.".to_owned(),
+        ));
+    };
+    match process::close_browser(request, session, sid) {
+        Ok(()) => Reply::success(snapshot),
+        Err(error) => Reply::failure(&error),
     }
 }
 

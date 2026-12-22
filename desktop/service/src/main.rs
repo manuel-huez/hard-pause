@@ -1,16 +1,29 @@
-//! `hard-pause-service.exe`: the Hard Pause protected Windows service and its
-//! administrator modes. See `args::usage`.
-
-// The pure modules are used only by the Windows glue and by tests.
-#![cfg_attr(not(windows), allow(dead_code))]
+//! The Hard Pause protected service. The portable rules are in `hard-pause-engine`; this
+//! program adds the storage, enforcement and transport of Windows or macOS.
 
 mod args;
+#[cfg(any(windows, test))]
 mod enrollment;
 mod hosts_text;
+#[cfg(target_os = "macos")]
+mod mac;
 mod recovery;
+mod runtime;
+mod storage;
 mod update_check;
+mod wake;
 #[cfg(windows)]
 mod win;
+
+#[cfg(target_os = "macos")]
+use mac as system;
+#[cfg(windows)]
+use win as system;
+
+#[cfg(target_os = "macos")]
+use mac::install as platform;
+#[cfg(windows)]
+use win::admin as platform;
 
 use std::process::ExitCode;
 
@@ -74,47 +87,52 @@ fn run(mode: args::Mode) -> Result<(), Failure> {
             }
             platform::recover()
         }
-        other => platform::run(other),
-    }
-}
-
-#[cfg(windows)]
-mod platform {
-    use super::{args::Mode, win, Failure};
-
-    pub fn recover() -> Result<(), Failure> {
-        win::admin::recover()
-    }
-
-    pub fn run(mode: Mode) -> Result<(), Failure> {
-        match mode {
-            Mode::Run => win::service::run().map_err(Failure::Unavailable),
-            Mode::Install(arguments) => win::admin::install(&arguments),
-            Mode::StopForUpdate => win::admin::stop_for_update(),
-            Mode::Uninstall => {
-                eprint!("{}", hard_pause_desktop::guidance::installed_for_output());
-                win::admin::uninstall()
-            }
-            Mode::Recover { .. } | Mode::Version | Mode::Help | Mode::AgentGuidance => Ok(()),
+        Mode::Uninstall => {
+            eprint!("{}", guidance::installed_for_output());
+            platform::uninstall()
         }
+        Mode::Run => system::service::run().map_err(Failure::Unavailable),
+        #[cfg(windows)]
+        Mode::Install(arguments) => platform::install(&arguments),
+        #[cfg(windows)]
+        Mode::StopForUpdate => platform::stop_for_update(),
+        #[cfg(target_os = "macos")]
+        Mode::Install { uid } => platform::install(uid),
+        #[cfg(target_os = "macos")]
+        Mode::CheckState => platform::check_state(),
     }
 }
 
-#[cfg(not(windows))]
-mod platform {
-    use super::{args::Mode, Failure};
-
-    fn windows_only() -> Result<(), Failure> {
-        Err(Failure::Unavailable(
-            "The Hard Pause service runs only on Windows.".to_owned(),
-        ))
-    }
-
-    pub fn recover() -> Result<(), Failure> {
-        windows_only()
-    }
-
-    pub fn run(_mode: Mode) -> Result<(), Failure> {
-        windows_only()
-    }
+/// Explains the service's answer to an administrator request.
+fn explain(result: u32) -> Result<(), Failure> {
+    use hard_pause_desktop::names::control;
+    Err(match result {
+        0 => return Ok(()),
+        control::BLOCKED_BY_ACTIVE_PROTECTION => Failure::Blocked(
+            "Protection is still active. Run `hard-pause can-uninstall` as the enrolled user for \
+             details."
+                .to_owned(),
+        ),
+        control::STATE_UNREADABLE => Failure::Unavailable(
+            "The protected state cannot be read. Uninstall is not possible; see `recover \
+             --corrupt-state`."
+                .to_owned(),
+        ),
+        control::STATE_READABLE => Failure::Blocked(
+            "The protected state is readable, so recovery is not needed. Use the normal full \
+             unlock."
+                .to_owned(),
+        ),
+        control::STATE_ACCESS_FAILED => Failure::Unavailable(
+            "The protected state could not be read because a file or a stored key is locked or \
+             has unexpected permissions. It is not proven damaged, so recovery is refused. Fix \
+             the access problem or restart the computer; the service loads the state again every \
+             5 seconds."
+                .to_owned(),
+        ),
+        control::CLEANUP_FAILED => Failure::Unavailable(
+            "Hard Pause could not remove its rules. Nothing was deleted; try again.".to_owned(),
+        ),
+        _ => Failure::Unavailable(format!("The Hard Pause service refused: {result:#x}")),
+    })
 }

@@ -1912,6 +1912,7 @@ dependencies = [
 name = "hard-pause-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "hard-pause-engine",
  "serde",
  "serde_json",
@@ -1945,13 +1946,19 @@ name = "hard-pause-service"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "core-foundation",
  "hard-pause-agent",
+ "hard-pause-core",
  "hard-pause-desktop",
  "hard-pause-engine",
  "hard-pause-policies",
  "hard-pause-sync",
  "idna 0.5.0",
+ "libc",
  "minisign-verify",
+ "plist",
+ "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "uuid",

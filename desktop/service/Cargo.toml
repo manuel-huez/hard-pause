@@ -3,7 +3,7 @@ name = "hard-pause-service"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "The Hard Pause protected Windows service."
+description = "The Hard Pause protected service."
 
 [[bin]]
 name = "hard-pause-service"
@@ -11,7 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 hard-pause-engine.workspace = true
-hard-pause-policies.workspace = true
 hard-pause-sync.workspace = true
 hard-pause-desktop.workspace = true
 base64 = "0.22"
@@ -23,6 +22,7 @@ uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 hard-pause-agent = { path = "../agent" }
+hard-pause-policies.workspace = true
 windows-registry.workspace = true
 windows-link = "0.101"
 windows-service = "0.8"
@@ -52,3 +52,11 @@ windows = { workspace = true, features = [
     "Win32_System_SystemServices",
     "Win32_System_WindowsProgramming",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hard-pause-core = { path = "../../core/rust" }
+core-foundation = "0.10"
+libc = "0.2"
+plist = "1.11"
+security-framework = "3.7"
+security-framework-sys = "2.17"

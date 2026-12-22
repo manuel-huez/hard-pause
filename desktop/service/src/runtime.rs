@@ -1,4 +1,5 @@
-//! The running service: one lock around the protected engine and browser protection.
+//! The running service: one lock around the protected engine and the protection that its
+//! strictest plans need (browser policies on Windows, Screen Time on Mac).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,49 +10,29 @@ use hard_pause_desktop::names::control;
 use hard_pause_desktop::release;
 use hard_pause_desktop::update::InstallationStatus;
 use hard_pause_engine::browser::rules_from;
-use hard_pause_engine::browser_protection::SealedBrowserProtectionStore;
-use hard_pause_engine::ipc::{
-    BrowserProcessRequest, BrowserProtectionRequest, ProtectedRequest, Reply, SERVICE_VERSION,
-};
+use hard_pause_engine::ipc::{self, ProtectedRequest, Reply, Request, SERVICE_VERSION};
 use hard_pause_engine::store::{
     require_safe_uninstall, ProtectedFile, SecretItem, StateStore, MAXIMUM_FILE_BYTES,
 };
 use hard_pause_engine::sync::{SyncReply, SyncRequest};
 use hard_pause_engine::{CompositeEnforcer, Engine, EngineConfig, Error, Snapshot};
-use hard_pause_policies::BrowserProtection;
 use hard_pause_sync::node::{Exchange, Node, NodeConfig};
 use hard_pause_sync::time::Roughtime;
 
-use super::clock::SystemClock;
-use super::files::{
-    self, DataFiles, PolicyStateFile, BACKUPS_DIR, DATA_DIR_SDDL, PRIVATE_DIR_SDDL, SYNC_DIR,
-    SYNC_FILE, UPDATES_DIR,
-};
-use super::hosts::HostsFile;
-use super::secrets::RegistrySecrets;
-use super::signal::{RulesChanged, Wake};
-use super::wfp::{self, WfpRules};
-use super::{firewall, log, process};
 use crate::recovery::Captured;
+use crate::storage::DataFiles;
+use crate::system::{
+    self, files, log, AddressFilter, HostsFile, Protection, RulesChanged, Secrets, SystemClock,
+};
 use crate::update_check;
-
-/// Creates the data folders with their ACLs and the secrets key.
-pub fn prepare_storage(data_dir: &Path) -> Result<(), Error> {
-    files::prepare_dir(data_dir, DATA_DIR_SDDL)?;
-    files::prepare_dir(&data_dir.join(BACKUPS_DIR), DATA_DIR_SDDL)?;
-    files::prepare_dir(&data_dir.join(UPDATES_DIR), PRIVATE_DIR_SDDL)?;
-    files::prepare_dir(&data_dir.join(SYNC_DIR), PRIVATE_DIR_SDDL)?;
-    RegistrySecrets::prepare()
-}
+use crate::wake::Wake;
 
 pub type ProtectedEngine = Engine<
-    StateStore<RegistrySecrets, DataFiles>,
-    CompositeEnforcer<HostsFile, WfpRules>,
+    StateStore<Secrets, DataFiles>,
+    CompositeEnforcer<HostsFile, AddressFilter>,
     SystemClock,
     RulesChanged,
 >;
-pub type Policies =
-    BrowserProtection<SealedBrowserProtectionStore<RegistrySecrets, PolicyStateFile>, SystemClock>;
 
 /// How often an unreadable state is loaded again, like launchd restarting the Mac service.
 const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
@@ -59,7 +40,7 @@ const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 struct Core {
     /// `Err` holds why the protected state cannot be read. Existing OS rules stay.
     engine: Result<ProtectedEngine, String>,
-    policies: Policies,
+    protection: Protection,
     last_load: Instant,
     update_in_progress: bool,
     /// Uninstall removed the rules; nothing may apply them again.
@@ -73,7 +54,6 @@ pub struct Runtime {
     rules_dirty: Arc<AtomicBool>,
     /// One event for every engine this service loads.
     notifier: RulesChanged,
-    enrolled_sid: Option<String>,
     sync: Option<Node>,
 }
 
@@ -81,14 +61,11 @@ pub struct Runtime {
 const MAXIMUM_SYNC_BYTES: usize = 256 * 1024;
 
 fn start_sync(data_dir: &Path) -> Option<Node> {
-    if let Err(error) = firewall::allow_local_network() {
-        log(&format!("other devices may not reach this one: {error}"));
-    }
-    let saved = files::read_protected(&sync_path(data_dir), MAXIMUM_SYNC_BYTES);
+    let saved = files::read_protected(&system::sync_path(data_dir), MAXIMUM_SYNC_BYTES);
     let node = saved.map_err(|error| error.to_string()).and_then(|saved| {
         let config = NodeConfig {
-            name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_owned()),
-            platform: "windows".to_owned(),
+            name: system::device_name(),
+            platform: system::PLATFORM.to_owned(),
             saved,
             discovery: true,
             log: Box::new(log),
@@ -99,18 +76,13 @@ fn start_sync(data_dir: &Path) -> Option<Node> {
         .ok()
 }
 
-fn sync_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(SYNC_DIR).join(SYNC_FILE)
-}
-
 impl Runtime {
-    /// Loads both states. Call [`prepare_storage`] first. An unreadable protected state
+    /// Loads both states. Call `system::prepare_storage` first. An unreadable protected state
     /// does not stop the service; see [`Self::tick`].
     pub fn start(
         data_dir: PathBuf,
         hosts_path: PathBuf,
         keeper: Arc<Wake>,
-        enrolled_sid: Option<String>,
     ) -> Result<Arc<Self>, Error> {
         let rules_dirty = Arc::new(AtomicBool::new(false));
         let sync = start_sync(&data_dir);
@@ -118,13 +90,7 @@ impl Runtime {
         let mut runtime = Self {
             core: Mutex::new(Core {
                 engine: Err(String::new()),
-                policies: BrowserProtection::new(
-                    SealedBrowserProtectionStore::new(
-                        RegistrySecrets,
-                        PolicyStateFile::new(&data_dir),
-                    ),
-                    SystemClock,
-                ),
+                protection: Protection::new(&data_dir),
                 last_load: Instant::now(),
                 update_in_progress: false,
                 removed: false,
@@ -133,7 +99,6 @@ impl Runtime {
             hosts_path,
             rules_dirty,
             notifier,
-            enrolled_sid,
             sync,
         };
         let engine = runtime.load_engine();
@@ -147,10 +112,13 @@ impl Runtime {
     /// Call only under the lock, so that two engines never exist at once.
     fn load_engine(&self) -> Result<ProtectedEngine, String> {
         Engine::new(
-            StateStore::new(RegistrySecrets, DataFiles::new(self.data_dir.clone())),
+            StateStore::new(
+                system::state_secrets(),
+                DataFiles::new(self.data_dir.clone()),
+            ),
             CompositeEnforcer {
                 hosts: HostsFile::new(self.hosts_path.clone()),
-                addresses: WfpRules::default(),
+                addresses: AddressFilter::new(&self.data_dir),
             },
             SystemClock,
             self.notifier.clone(),
@@ -168,7 +136,7 @@ impl Runtime {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Runs `work` under the one lock, then tells browser protection about rule changes.
+    /// Runs `work` under the one lock, then tells the protection about rule changes.
     fn with_core<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
         let mut core = self.lock();
         let result = work(&mut core);
@@ -176,13 +144,13 @@ impl Runtime {
             let core = &mut *core;
             if let Ok(engine) = &mut core.engine {
                 let snapshot = engine.list();
-                core.policies.rules_changed(&snapshot);
+                core.protection.rules_changed(&snapshot);
             }
         }
         result
     }
 
-    pub fn perform(&self, request: &ProtectedRequest) -> Reply {
+    fn perform(&self, request: &ProtectedRequest) -> Reply {
         self.with_core(|core| {
             let engine = match &mut core.engine {
                 Ok(engine) => engine,
@@ -192,16 +160,16 @@ impl Runtime {
             if changes && (core.update_in_progress || core.removed) {
                 return Reply::failure(&Error::UpdateInProgress);
             }
-            if matches!(request, ProtectedRequest::Activate(_)) && core.policies.blocks_activation()
-            {
-                return Reply::failure(&Error::ProtectionNotActive);
+            if let Some(refusal) = core.protection.refuses(request) {
+                return refusal;
             }
-            let lockdown_allowed = core.policies.is_active_for_lockdown();
+            let lockdown_allowed = core.protection.is_active_for_lockdown();
             Reply::from_result(engine.perform(request, lockdown_allowed))
         })
     }
 
-    pub fn browser_protection(&self, request: &BrowserProtectionRequest) -> Vec<u8> {
+    /// Runs one operation of the system's own protection.
+    fn protect(&self, request: &Request) -> Vec<u8> {
         self.with_core(|core| {
             let engine = match &mut core.engine {
                 Ok(engine) => engine,
@@ -210,60 +178,28 @@ impl Runtime {
                         .encode_for_wire()
                 }
             };
-            let changes = !matches!(request, BrowserProtectionRequest::Status);
-            if changes && (core.update_in_progress || core.removed) {
+            if !system::only_reads(request) && (core.update_in_progress || core.removed) {
                 return Reply::failure(&Error::UpdateInProgress).encode_for_wire();
             }
             let snapshot = engine.list();
-            core.policies.handle(request, &snapshot).encode_for_wire()
+            core.protection.handle(request, &snapshot)
         })
     }
 
-    /// Closes an unreadable browser for the agent, only while browser rules apply and
-    /// only in the enrolled user's console session.
-    pub fn close_unreadable_browser(&self, request: &BrowserProcessRequest) -> Reply {
-        let snapshot = match self.snapshot() {
-            Ok(snapshot) => snapshot,
-            Err(error) => return Reply::failure(&error),
-        };
-        if rules_from(&snapshot).is_empty() {
-            return Reply::failure(&Error::Invalid(
-                "Browser rules are not active, so Hard Pause does not close browsers.".to_owned(),
-            ));
-        }
-        let (Some(sid), Some(session)) = (
-            self.enrolled_sid.as_deref(),
-            self.enrolled_console_session(),
-        ) else {
-            return Reply::failure(&Error::Invalid(
-                "The enrolled user is not signed in at the console.".to_owned(),
-            ));
-        };
-        match process::close_browser(request, session, sid) {
-            Ok(()) => Reply::success(snapshot),
-            Err(error) => Reply::failure(&error),
+    /// Runs one request from an approved client and encodes the reply.
+    pub fn handle(&self, request: &Request) -> Vec<u8> {
+        match request {
+            Request::Protected(request) => self.perform(request).encode_for_wire(),
+            Request::Sync(request) => ipc::encode(&self.sync(request)).unwrap_or_default(),
+            _ => self.protect(request),
         }
     }
 
-    fn snapshot(&self) -> Result<Snapshot, Error> {
+    pub fn snapshot(&self) -> Result<Snapshot, Error> {
         self.with_core(|core| match &mut core.engine {
             Ok(engine) => Ok(engine.list()),
             Err(detail) => Err(Error::UnreadableState(detail.clone())),
         })
-    }
-
-    pub fn enrolled_sid(&self) -> Option<&str> {
-        self.enrolled_sid.as_deref()
-    }
-
-    /// The console session when the enrolled user is signed in there.
-    pub fn enrolled_console_session(&self) -> Option<u32> {
-        let sid = self.enrolled_sid.as_deref()?;
-        let (session, token) = process::console_user()?;
-        use std::os::windows::io::AsRawHandle;
-        let user =
-            process::token_user_sid(windows::Win32::Foundation::HANDLE(token.as_raw_handle()))?;
-        user.eq_ignore_ascii_case(sid).then_some(session)
     }
 
     /// True while any block that is not inactive or on a break has rules.
@@ -287,38 +223,38 @@ impl Runtime {
                 engine.tick();
                 // Rules must not change while the installer replaces the service, and no
                 // plan may start while browser protection is being released.
-                if !core.update_in_progress && !core.policies.blocks_activation() {
-                    self.synchronize(engine, &mut core.policies);
+                if !core.update_in_progress && core.protection.allows_sync() {
+                    self.synchronize(engine, &mut core.protection);
                 }
                 let snapshot = engine.list();
-                core.policies.tick(&snapshot);
+                core.protection.tick(&snapshot);
             }
         });
     }
 
     /// Shares the state with paired devices, and takes their changes and signed time.
-    fn synchronize(&self, engine: &mut ProtectedEngine, policies: &mut Policies) {
+    fn synchronize(&self, engine: &mut ProtectedEngine, protection: &mut Protection) {
         let Some(node) = &self.sync else { return };
         let mut result = Exchange::default();
         let committed = engine.synchronize(|state, reading| {
-            result = node.exchange(state, reading, policies.engine().is_waiting());
+            result = node.exchange(state, reading, protection.is_waiting());
             result.state.take()
         });
         if let Err(error) = committed {
             log(&format!("synced changes were not saved: {error}"));
         }
         if let Some(sample) = &result.sample {
-            policies.engine_mut().credit(sample);
+            protection.credit(sample);
         }
         if let Some(save) = &result.save {
-            match files::write_atomic(&sync_path(&self.data_dir), save) {
+            match files::write_atomic(&system::sync_path(&self.data_dir), save) {
                 Ok(()) => node.saved(),
                 Err(error) => log(&format!("paired devices were not saved: {error}")),
             }
         }
     }
 
-    pub fn sync(&self, request: &SyncRequest) -> SyncReply {
+    fn sync(&self, request: &SyncRequest) -> SyncReply {
         match &self.sync {
             Some(node) => node.reply(request),
             None => SyncReply::failure("Sync is not available on this device."),
@@ -362,9 +298,21 @@ impl Runtime {
             if !healthy {
                 return Err(Error::UpdateUnavailable);
             }
-            core.policies.require_safe_maintenance()?;
+            core.protection.require_safe_update()?;
             core.update_in_progress = true;
             Ok(())
+        })
+    }
+
+    /// True while the state is readable and its rules are in force.
+    #[cfg(target_os = "macos")]
+    pub fn is_healthy(&self) -> bool {
+        self.with_core(|core| {
+            core.protection.is_readable()
+                && core
+                    .engine
+                    .as_mut()
+                    .is_ok_and(|engine| engine.list().protection.is_enforcing)
         })
     }
 
@@ -384,7 +332,7 @@ impl Runtime {
                 .map_err(|_| control::STATE_UNREADABLE)?;
             engine.list();
             let safe = require_safe_uninstall(engine.state()).is_ok()
-                && core.policies.require_safe_maintenance().is_ok()
+                && core.protection.require_safe_removal().is_ok()
                 && !core.update_in_progress;
             if !safe {
                 return Err(control::BLOCKED_BY_ACTIVE_PROTECTION);
@@ -393,12 +341,11 @@ impl Runtime {
             let result = engine
                 .enforcer_mut()
                 .remove_owned_rules()
-                .and_then(|()| wfp::remove_provider())
-                .and_then(|()| firewall::remove())
+                .and_then(|()| system::remove_system_rules())
                 .and_then(|()| files::remove_data_dir(&self.data_dir))
-                .and_then(|()| RegistrySecrets::delete_all())
+                .and_then(|()| Secrets::delete_all())
                 .map_err(|error| error.to_string())
-                .and_then(|()| super::admin::delete_own_service());
+                .and_then(|()| system::delete_own_service());
             result.map_err(|error| {
                 log(&format!("uninstall cleanup failed: {error}"));
                 core.removed = false;
@@ -462,7 +409,7 @@ impl Runtime {
             SecretItem::CommittedMarker,
             SecretItem::Anchor,
         ] {
-            if let Some(value) = RegistrySecrets::read_classified(item.name())?.transpose() {
+            if let Some(value) = Secrets::read_classified(item.name())?.transpose() {
                 captured.secrets.insert(item, value);
             }
         }
@@ -489,11 +436,11 @@ impl Runtime {
                     .map_err(|error| Error::StateWriteFailed(error.to_string()))?;
             }
         }
-        RegistrySecrets::delete(SecretItem::Anchor.name())?;
-        RegistrySecrets::delete(SecretItem::CommittedMarker.name())?;
+        Secrets::delete(SecretItem::Anchor.name())?;
+        Secrets::delete(SecretItem::CommittedMarker.name())?;
         CompositeEnforcer {
             hosts: HostsFile::new(self.hosts_path.clone()),
-            addresses: WfpRules::default(),
+            addresses: AddressFilter::new(&self.data_dir),
         }
         .remove_owned_rules()
     }

@@ -14,9 +14,9 @@ use windows::Win32::System::Threading::{
 };
 
 use super::process::{console_user, runs_in_session, token_user_sid};
-use super::runtime::Runtime;
-use super::signal::Wake;
 use super::{log, owned};
+use crate::runtime::Runtime;
+use crate::wake::Wake;
 
 const INTERVAL: Duration = Duration::from_secs(10);
 

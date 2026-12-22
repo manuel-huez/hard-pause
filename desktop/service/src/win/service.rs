@@ -14,12 +14,13 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 
 use super::files;
-use super::runtime::{self, Runtime};
 use super::server::{self, ClientCheck};
-use super::signal::{Wake, WriterFence};
+use super::signal::WriterFence;
 use super::{admin, authenticode, keeper, log};
 use crate::args::{self, EnrollmentArgs};
 use crate::enrollment::{is_inside, ApprovedClient, Enrollment};
+use crate::runtime::Runtime;
+use crate::wake::Wake;
 
 const TICK: Duration = Duration::from_secs(1);
 /// The exit code after a stop request. It counts as a failure, so the SCM failure
@@ -143,7 +144,7 @@ fn start(
         log(&format!("restart actions unchanged: {error}"));
     }
     let dir = data_dir();
-    runtime::prepare_storage(&dir).map_err(|error| error.to_string())?;
+    super::prepare_storage(&dir).map_err(|error| error.to_string())?;
     // Arguments after the service name come from `install`.
     let arguments: Vec<String> = arguments
         .iter()
@@ -166,13 +167,8 @@ fn start(
         log(&format!("no client can connect: {error}"));
     }
     let enrollment = enrollment.ok();
-    let runtime = Runtime::start(
-        dir,
-        hosts_path(),
-        wake.clone(),
-        enrollment.as_ref().map(|value| value.enrolled_sid.clone()),
-    )
-    .map_err(|error| error.to_string())?;
+    let runtime =
+        Runtime::start(dir, hosts_path(), wake.clone()).map_err(|error| error.to_string())?;
 
     let repair = runtime.clone();
     super::hosts::watch(hosts_path(), move || repair.repair_hosts());

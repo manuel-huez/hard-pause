@@ -2,8 +2,7 @@
 
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use hard_pause_desktop::names::{RULES_CHANGED_EVENT, STATE_WRITER_MUTEX, STATE_WRITER_NAMESPACE};
 use hard_pause_desktop::security::{is_owned_by_system, SecurityDescriptor};
@@ -21,40 +20,11 @@ use windows::Win32::System::Threading::{
 };
 
 use super::{log, owned};
+use crate::wake::Wake;
 
 /// SYSTEM full access; signed-in users may only wait and read the owner.
 const EVENT_SDDL: &str = "O:SYD:P(A;;GA;;;SY)(A;;0x00120000;;;AU)";
 const SYSTEM_ONLY_SDDL: &str = "O:SYD:P(A;;GA;;;SY)";
-
-/// Wakes a waiting thread early, such as the agent keeper.
-#[derive(Default)]
-pub struct Wake {
-    pending: Mutex<bool>,
-    condvar: Condvar,
-}
-
-impl Wake {
-    pub fn notify(&self) {
-        if let Ok(mut pending) = self.pending.lock() {
-            *pending = true;
-            self.condvar.notify_all();
-        }
-    }
-
-    /// Waits for a notification or `timeout`, then clears the notification.
-    pub fn wait(&self, timeout: Duration) {
-        let Ok(pending) = self.pending.lock() else {
-            std::thread::sleep(timeout);
-            return;
-        };
-        if let Ok((mut pending, _)) = self
-            .condvar
-            .wait_timeout_while(pending, timeout, |pending| !*pending)
-        {
-            *pending = false;
-        }
-    }
-}
 
 /// Pulses `Global\HardPause.RulesChanged`, marks the rules dirty for browser protection
 /// and wakes the agent keeper. Clones share one event.

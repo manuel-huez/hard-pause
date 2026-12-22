@@ -3,7 +3,7 @@ name = "hard-pause-desktop"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "Names, paths and the pipe client shared by the Hard Pause Windows service, CLI and app."
+description = "Names, paths and the service client shared by the Hard Pause service, CLI and app."
 
 [dependencies]
 hard-pause-engine.workspace = true
@@ -17,3 +17,6 @@ windows = { workspace = true, features = [
     "Win32_System_IO",
     "Win32_System_Pipes",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"

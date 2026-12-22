@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use hard_pause_desktop::names::{
-    control, data_dir, install_dir, ADMIN_PIPE_NAME, ENROLLMENT_FILE, SERVICE_DESCRIPTION,
+    control, data_dir, install_dir, ADMIN_ENDPOINT, ENROLLMENT_FILE, SERVICE_DESCRIPTION,
     SERVICE_DISPLAY_NAME, SERVICE_NAME,
 };
 use hard_pause_desktop::pipe;
@@ -280,41 +280,14 @@ fn running_service() -> Result<Option<Service>, Failure> {
 
 /// Sends one request on the admin pipe and maps the service's result code.
 fn send(code: u32) -> Result<(), Failure> {
-    let reply = pipe::call(ADMIN_PIPE_NAME, &code.to_le_bytes(), WAIT)
+    let reply = pipe::call(ADMIN_ENDPOINT, &code.to_le_bytes(), WAIT)
         .map_err(|error| Failure::Unavailable(error.to_string()))?;
     let Ok(result) = <[u8; 4]>::try_from(reply.as_slice()).map(u32::from_le_bytes) else {
         return Err(Failure::Unavailable(
             "The Hard Pause service returned an invalid response.".to_owned(),
         ));
     };
-    match result {
-        0 => Ok(()),
-        result => Err(match Some(result) {
-            Some(control::BLOCKED_BY_ACTIVE_PROTECTION) => Failure::Blocked(
-                "Protection is still active. Run `hard-pause can-uninstall` as the enrolled user for details."
-                    .to_owned(),
-            ),
-            Some(control::STATE_UNREADABLE) => Failure::Unavailable(
-                "The protected state cannot be read. Uninstall is not possible; see `recover --corrupt-state`."
-                    .to_owned(),
-            ),
-            Some(control::STATE_READABLE) => Failure::Blocked(
-                "The protected state is readable, so recovery is not needed. Use the normal full unlock."
-                    .to_owned(),
-            ),
-            Some(control::STATE_ACCESS_FAILED) => Failure::Unavailable(
-                "The protected state could not be read because a file or registry value is \
-                 locked or has unexpected permissions. It is not proven damaged, so recovery \
-                 is refused. Fix the access problem or restart Windows; the service loads the \
-                 state again every 5 seconds."
-                    .to_owned(),
-            ),
-            Some(control::CLEANUP_FAILED) => Failure::Unavailable(
-                "Hard Pause could not remove its rules. Nothing was deleted; try again.".to_owned(),
-            ),
-            _ => Failure::Unavailable(format!("The Hard Pause service refused: {result:#x}")),
-        }),
-    }
+    crate::explain(result)
 }
 
 /// Asks the service to remove itself. It does so only when every block and browser

@@ -43,6 +43,12 @@ pub struct WfpRules {
     applied: BTreeSet<IpAddr>,
 }
 
+impl WfpRules {
+    pub fn new(_data_dir: &std::path::Path) -> Self {
+        Self::default()
+    }
+}
+
 impl AddressRules for WfpRules {
     fn apply(
         &mut self,

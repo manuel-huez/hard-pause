@@ -28,9 +28,13 @@ impl Version {
 }
 
 const INSTALLER_PREFIX: &str = "HardPause_";
+#[cfg(any(windows, test))]
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
+#[cfg(all(target_os = "macos", not(test)))]
+const INSTALLER_SUFFIX: &str = "_macos.zip";
 
-/// The version in a release installer name, `HardPause_<version>_x64-setup.exe`.
+/// The version in a release installer name, `HardPause_<version>_x64-setup.exe` or
+/// `HardPause_<version>_macos.zip`.
 pub fn installer_version(file_name: &str) -> Option<Version> {
     let version = file_name
         .strip_prefix(INSTALLER_PREFIX)?

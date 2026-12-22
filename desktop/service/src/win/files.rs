@@ -6,13 +6,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hard_pause_desktop::names::ENROLLMENT_FILE;
 use hard_pause_desktop::security::SecurityDescriptor;
 use hard_pause_engine::browser_protection::STATE_FILE_NAME;
-use hard_pause_engine::store::{ProtectedFile, ProtectedFiles, StateFile, BACKUP_PREFIX};
+use hard_pause_engine::store::BACKUP_PREFIX;
 use hard_pause_engine::Error;
+
+use crate::storage::{BACKUPS_DIR, PENDING_FILE, PRIMARY_FILE};
 use windows::core::HSTRING;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
@@ -34,9 +36,7 @@ use windows::Win32::Storage::FileSystem::{
 pub const DATA_DIR_SDDL: &str = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)";
 /// The device key and the paired devices. SYSTEM only.
 pub const SYNC_DIR: &str = "sync";
-pub const SYNC_FILE: &str = "devices-v1.json";
 pub const PRIVATE_DIR_SDDL: &str = "O:SYD:P(A;OICI;FA;;;SY)";
-pub const BACKUPS_DIR: &str = "backups";
 pub const UPDATES_DIR: &str = "updates";
 
 /// Rights that change a file or folder, its contents or its security.
@@ -59,8 +59,6 @@ const ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE: u8 = 12;
 const INHERIT_ONLY_ACE: u8 = 0x08;
 const FILE_GENERIC_WRITE: u32 = 0x0012_0116;
 const WRITE_OWNER: u32 = 0x0008_0000;
-const PRIMARY_FILE: &str = "state-v2.json";
-const PENDING_FILE: &str = "pending-state-v2.json";
 const TRUSTED_INSTALLER_SID: &str =
     "S-1-5-80-956008885-3418522649-1831038044-1847922859-2271614711";
 
@@ -76,7 +74,13 @@ enum Writers {
 fn is_own_entry(name: &str) -> bool {
     matches!(
         name,
-        PRIMARY_FILE | PENDING_FILE | STATE_FILE_NAME | ENROLLMENT_FILE | BACKUPS_DIR | UPDATES_DIR
+        PRIMARY_FILE
+            | PENDING_FILE
+            | STATE_FILE_NAME
+            | ENROLLMENT_FILE
+            | BACKUPS_DIR
+            | UPDATES_DIR
+            | SYNC_DIR
     ) || (name.starts_with('.') && name.ends_with(".tmp"))
         || [BACKUP_PREFIX, "recovered-", "HardPause-update-"]
             .iter()
@@ -301,7 +305,7 @@ pub fn remove_data_dir(dir: &Path) -> Result<(), Error> {
     }
 }
 
-fn delete_file(path: &Path) -> Result<(), Error> {
+pub fn delete_file(path: &Path) -> Result<(), Error> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -427,93 +431,6 @@ unsafe fn only_writers_can_change(dacl: *const ACL, writers: Writers) -> bool {
         }
     }
     true
-}
-
-/// The protected state files.
-pub struct DataFiles {
-    dir: PathBuf,
-}
-
-impl DataFiles {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
-    }
-
-    pub fn path(&self, file: ProtectedFile) -> PathBuf {
-        self.dir.join(match file {
-            ProtectedFile::Primary => PRIMARY_FILE,
-            ProtectedFile::Pending => PENDING_FILE,
-        })
-    }
-
-    pub fn backups_dir(&self) -> PathBuf {
-        self.dir.join(BACKUPS_DIR)
-    }
-
-    fn backup_path(&self, name: &str) -> Result<PathBuf, Error> {
-        if name.is_empty() || name.contains(['\\', '/', ':']) || name.starts_with('.') {
-            return Err(failed("the backup name is invalid".to_owned()));
-        }
-        Ok(self.backups_dir().join(name))
-    }
-}
-
-impl ProtectedFiles for DataFiles {
-    fn read(&self, file: ProtectedFile, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
-        read_protected(&self.path(file), maximum_bytes)
-    }
-
-    fn write_atomic(&mut self, file: ProtectedFile, data: &[u8]) -> Result<(), Error> {
-        write_atomic(&self.path(file), data)
-    }
-
-    fn delete(&mut self, file: ProtectedFile) -> Result<(), Error> {
-        delete_file(&self.path(file))
-    }
-
-    fn write_backup(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        write_atomic(&self.backup_path(name)?, data)
-    }
-
-    fn list_backups(&self) -> Result<Vec<String>, Error> {
-        let entries = match fs::read_dir(self.backups_dir()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(failed(error.to_string())),
-        };
-        Ok(entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.starts_with('.'))
-            .collect())
-    }
-
-    fn delete_backup(&mut self, name: &str) -> Result<(), Error> {
-        delete_file(&self.backup_path(name)?)
-    }
-}
-
-/// `browser-protection-v1.json`, with the same checks as the protected state.
-pub struct PolicyStateFile {
-    path: PathBuf,
-}
-
-impl PolicyStateFile {
-    pub fn new(dir: &Path) -> Self {
-        Self {
-            path: dir.join(STATE_FILE_NAME),
-        }
-    }
-}
-
-impl StateFile for PolicyStateFile {
-    fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
-        read_protected(&self.path, maximum_bytes)
-    }
-
-    fn write_atomic(&mut self, data: &[u8]) -> Result<(), Error> {
-        write_atomic(&self.path, data)
-    }
 }
 
 fn failed(detail: String) -> Error {

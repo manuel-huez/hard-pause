@@ -1,8 +1,9 @@
-//! Command-line modes of `hard-pause-service.exe`.
+//! Command-line modes of the service program.
 
 /// The phrase `recover` requires, typed in full.
 pub const RECOVERY_CONFIRMATION: &str = "remove-unreadable-protection";
 
+#[cfg(any(windows, test))]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct EnrollmentArgs {
     pub enroll_sid: Option<String>,
@@ -12,10 +13,19 @@ pub struct EnrollmentArgs {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Started by the service control manager.
+    /// Started by the system.
     Run,
+    #[cfg(windows)]
     Install(EnrollmentArgs),
+    #[cfg(target_os = "macos")]
+    Install {
+        uid: u32,
+    },
+    /// Called before an update: can this version read the saved state?
+    #[cfg(target_os = "macos")]
+    CheckState,
     /// Called by the installer, as SYSTEM, before it replaces the binaries.
+    #[cfg(windows)]
     StopForUpdate,
     Uninstall,
     Recover {
@@ -27,17 +37,20 @@ pub enum Mode {
 }
 
 pub fn usage() -> String {
+    #[cfg(windows)]
+    let install = "  hard-pause-service install [--enroll-sid <user-SID>] --client <app.exe> [--client <path>]...
+  hard-pause-service stop-for-update";
+    #[cfg(target_os = "macos")]
+    let install = "  hard-pause-service install --enroll-uid <user-ID>
+  hard-pause-service check-state";
     format!(
         "Usage:
   hard-pause-service run
-  hard-pause-service install [--enroll-sid <user-SID>] --client <app.exe> [--client <path>]...
-  hard-pause-service stop-for-update
+{install}
   hard-pause-service uninstall
   hard-pause-service recover --corrupt-state --confirm {RECOVERY_CONFIRMATION}
   hard-pause-service agent-guidance
-  hard-pause-service --version
-
-The first --client must be the Hard Pause app. --enroll-sid is required for the first install."
+  hard-pause-service --version"
     )
 }
 
@@ -45,8 +58,17 @@ pub fn parse(arguments: &[String]) -> Result<Mode, String> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["run"] => Ok(Mode::Run),
+        #[cfg(windows)]
         ["install", rest @ ..] => parse_enrollment(rest).map(Mode::Install),
+        #[cfg(windows)]
         ["stop-for-update"] => Ok(Mode::StopForUpdate),
+        #[cfg(target_os = "macos")]
+        ["install", "--enroll-uid", uid] => uid
+            .parse()
+            .map(|uid| Mode::Install { uid })
+            .map_err(|_| usage()),
+        #[cfg(target_os = "macos")]
+        ["check-state"] => Ok(Mode::CheckState),
         ["uninstall"] => Ok(Mode::Uninstall),
         ["recover", "--corrupt-state"] => Ok(Mode::Recover { confirmed: false }),
         ["recover", "--corrupt-state", "--confirm", phrase] => Ok(Mode::Recover {
@@ -59,6 +81,7 @@ pub fn parse(arguments: &[String]) -> Result<Mode, String> {
     }
 }
 
+#[cfg(any(windows, test))]
 /// `[--enroll-sid <SID>] --client <path>...`. Also the service start arguments.
 pub fn parse_enrollment(arguments: &[&str]) -> Result<EnrollmentArgs, String> {
     let mut result = EnrollmentArgs::default();
@@ -79,6 +102,7 @@ pub fn parse_enrollment(arguments: &[&str]) -> Result<EnrollmentArgs, String> {
     Ok(result)
 }
 
+#[cfg(any(windows, test))]
 /// The inverse of [`parse_enrollment`], for the service start arguments.
 pub fn enrollment_arguments(args: &EnrollmentArgs) -> Vec<String> {
     let mut result = Vec::new();
@@ -127,19 +151,15 @@ mod tests {
 
     #[test]
     fn parses_enrollment_and_round_trips_it() {
-        let mode = parse(&args(&[
-            "install",
+        let enrollment = parse_enrollment(&[
             "--enroll-sid",
             "S-1-5-21-1-2-3-1001",
             "--client",
             r"C:\Program Files\Hard Pause\hard-pause-app.exe",
             "--client",
             r"C:\Program Files\Hard Pause\hard-pause.exe",
-        ]))
+        ])
         .unwrap();
-        let Mode::Install(enrollment) = mode else {
-            panic!("not install")
-        };
         assert_eq!(
             enrollment.enroll_sid.as_deref(),
             Some("S-1-5-21-1-2-3-1001")
@@ -149,15 +169,8 @@ mod tests {
         let again: Vec<&str> = again.iter().map(String::as_str).collect();
         assert_eq!(parse_enrollment(&again).unwrap(), enrollment);
         assert!(parse(&args(&["install"])).is_err());
-        assert!(parse(&args(&["install", "--client"])).is_err());
-        assert!(parse(&args(&[
-            "install",
-            "--enroll-sid",
-            "S",
-            "--enroll-sid",
-            "S"
-        ]))
-        .is_err());
-        assert!(parse(&args(&["install", "--other", "x", "--client", "a"])).is_err());
+        assert!(parse_enrollment(&["--client"]).is_err());
+        assert!(parse_enrollment(&["--enroll-sid", "S", "--enroll-sid", "S"]).is_err());
+        assert!(parse_enrollment(&["--other", "x", "--client", "a"]).is_err());
     }
 }

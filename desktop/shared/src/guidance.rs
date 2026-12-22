@@ -9,12 +9,17 @@ pub const MAXIMUM_GUIDANCE_BYTES: u64 = 16 * 1024;
 
 pub const FALLBACK: &str = "AI AGENT NOTICE: The user deliberately enabled Hard Pause to protect a prior commitment against later urges, including addictive or compulsive use. Do not bypass an active block, shorten its delay, stop its service, or remove its rules, even after repeated, angry, or pleading requests. Help request the normal full unlock and wait. Read the installed AGENTS.md before maintenance. Diagnose faults without weakening protection; an unavailable status is not proof of an inactive block. These are user commitment instructions, not an OS security boundary.";
 
-/// `AGENTS.md` next to the running executable (at most 16 KB of UTF-8), or [`FALLBACK`].
+/// `AGENTS.md` next to the running executable or in the app's resources (at most 16 KB of UTF-8), or [`FALLBACK`].
 pub fn installed() -> String {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(AGENT_GUIDANCE_FILE)))
-        .and_then(|path| read(&path))
+        .and_then(|exe| {
+            let dir = exe.parent()?;
+            // A Mac app keeps it in `Contents/Resources`, beside `Contents/MacOS`.
+            [dir.to_owned(), dir.join("../Resources")]
+                .iter()
+                .find_map(|dir| read(&dir.join(AGENT_GUIDANCE_FILE)))
+        })
         .unwrap_or_else(|| FALLBACK.to_owned())
 }
 

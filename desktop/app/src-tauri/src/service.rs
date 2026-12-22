@@ -81,7 +81,7 @@ fn failure_reply(error: &hard_pause_engine::Error) -> Value {
 /// Sends one main-pipe request and returns the service's JSON reply.
 pub fn call(request: &[u8]) -> Result<Value, HostError> {
     let reply = imp::call(
-        hard_pause_desktop::names::PIPE_NAME,
+        hard_pause_desktop::names::SERVICE_ENDPOINT,
         request,
         hard_pause_desktop::names::CALL_TIMEOUT,
     )?;
@@ -92,7 +92,7 @@ pub fn call(request: &[u8]) -> Result<Value, HostError> {
 /// Sends one update-pipe request and returns the reply bytes.
 pub fn call_updates(request: &[u8]) -> Result<Vec<u8>, HostError> {
     imp::call(
-        hard_pause_desktop::names::UPDATES_PIPE_NAME,
+        hard_pause_desktop::names::APP_ENDPOINT,
         request,
         hard_pause_desktop::names::UPDATE_CALL_TIMEOUT,
     )

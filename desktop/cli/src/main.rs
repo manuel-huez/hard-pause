@@ -1,13 +1,12 @@
-//! `hard-pause.exe`: the Hard Pause command-line client. Same commands, output and exit
-//! codes as the Mac CLI, without the Mac-only update, standby and migration commands.
+//! `hard-pause`: the Hard Pause command-line client.
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
 use hard_pause_desktop::{guidance, release};
 use hard_pause_engine::ipc::{
-    self, BlockRequest, BrowserProtectionRequest, CreateRequest, ProtectedRequest, Reply, Request,
-    RevisionRequest, UpdateRequest, MAXIMUM_PAYLOAD_BYTES,
+    self, BlockRequest, CreateRequest, ProtectedRequest, Reply, Request, RevisionRequest,
+    UpdateRequest, MAXIMUM_PAYLOAD_BYTES,
 };
 use hard_pause_engine::{Id, Phase, Snapshot};
 use serde_json::Value;
@@ -16,9 +15,20 @@ const EX_USAGE: u8 = 64;
 const EX_UNAVAILABLE: u8 = 69;
 const EX_UNINSTALL_BLOCKED: u8 = 3;
 
-/// Where `browserProtectionStatus` replies report the browser protection phase.
-const BROWSER_PROTECTION_PHASE: &str = "/browserProtection/phase";
-const BROWSER_PROTECTION_NAME: &str = "Browser protection";
+/// The status request of the system's own protection, its name, and where the reply has
+/// the phase.
+#[cfg(not(target_os = "macos"))]
+const PROTECTION: (Request, &str, &str) = (
+    Request::BrowserProtection(ipc::BrowserProtectionRequest::Status),
+    "Browser protection",
+    "/browserProtection/phase",
+);
+#[cfg(target_os = "macos")]
+const PROTECTION: (Request, &str, &str) = (
+    Request::ScreenTime(hard_pause_engine::screen_time::ScreenTimeRequest::Status),
+    "Screen Time protection",
+    "/screenTime/phase",
+);
 
 #[derive(Debug, PartialEq)]
 enum CliError {
@@ -61,7 +71,7 @@ enum Command {
     Service(Box<Request>),
 }
 
-/// Sends one request to the main pipe and returns the reply bytes.
+/// Sends one request to the service and returns the reply bytes.
 trait Service {
     fn call(&self, request: &Request) -> Result<Vec<u8>, CliError>;
 }
@@ -166,7 +176,7 @@ fn pretty(snapshot: &Snapshot) -> Result<String, CliError> {
     Ok(format!("{text}\n"))
 }
 
-/// Fails with the names of blocks that are not inactive, then with browser protection.
+/// Fails with the names of blocks that are not inactive, then with the system's own protection.
 fn check_uninstall(service: &dyn Service) -> Result<(), CliError> {
     let snapshot = snapshot_from(&service.call(&Request::Protected(ProtectedRequest::List))?)?;
     let active: Vec<String> = snapshot
@@ -178,22 +188,16 @@ fn check_uninstall(service: &dyn Service) -> Result<(), CliError> {
     if !active.is_empty() {
         return Err(CliError::UninstallBlocked(active));
     }
-    let reply = service.call(&Request::BrowserProtection(
-        BrowserProtectionRequest::Status,
-    ))?;
+    let (request, name, phase) = PROTECTION;
+    let reply = service.call(&request)?;
     let reply: Value = ipc::decode(&reply).map_err(|_| CliError::failed(INVALID_REPLY))?;
     if let Some(error) = reply.get("error") {
         let message = error.get("message").and_then(Value::as_str);
         return Err(CliError::failed(message.unwrap_or(INVALID_REPLY)));
     }
-    match reply
-        .pointer(BROWSER_PROTECTION_PHASE)
-        .and_then(Value::as_str)
-    {
+    match reply.pointer(phase).and_then(Value::as_str) {
         Some("inactive") => Ok(()),
-        Some(_) => Err(CliError::UninstallBlocked(vec![
-            BROWSER_PROTECTION_NAME.to_owned()
-        ])),
+        Some(_) => Err(CliError::UninstallBlocked(vec![name.to_owned()])),
         None => Err(CliError::failed(INVALID_REPLY)),
     }
 }
@@ -213,30 +217,22 @@ fn run(arguments: &[String], service: &dyn Service) -> Result<String, CliError> 
     }
 }
 
-struct PipeService;
+struct InstalledService;
 
-impl Service for PipeService {
-    #[cfg(windows)]
+impl Service for InstalledService {
     fn call(&self, request: &Request) -> Result<Vec<u8>, CliError> {
-        use hard_pause_desktop::names::{CALL_TIMEOUT, PIPE_NAME};
+        use hard_pause_desktop::names::{CALL_TIMEOUT, SERVICE_ENDPOINT};
         let payload = request
             .encode()
             .map_err(|error| CliError::failed(error.to_string()))?;
-        hard_pause_desktop::pipe::call(PIPE_NAME, &payload, CALL_TIMEOUT)
+        hard_pause_desktop::channel::call(SERVICE_ENDPOINT, &payload, CALL_TIMEOUT)
             .map_err(|error| CliError::failed(error.to_string()))
-    }
-
-    #[cfg(not(windows))]
-    fn call(&self, _request: &Request) -> Result<Vec<u8>, CliError> {
-        Err(CliError::failed(
-            "The Hard Pause service runs only on Windows.",
-        ))
     }
 }
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match run(&arguments, &PipeService) {
+    match run(&arguments, &InstalledService) {
         Ok(output) => {
             let mut stdout = std::io::stdout().lock();
             if stdout
@@ -301,6 +297,11 @@ mod tests {
             "effectiveRestrictions": {"blockedDomains": [], "contributingBlockIDs": [], "blockedURLPatterns": []},
             "protection": {"serviceVersion": "19", "isEnforcing": true, "issues": []}
         }})
+    }
+
+    fn protection(phase: &str) -> Value {
+        let key = PROTECTION.2.split('/').nth(1).unwrap();
+        json!({ key: { "phase": phase } })
     }
 
     fn block(name: &str, phase: Value) -> Value {
@@ -379,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_is_blocked_by_active_blocks_and_browser_protection() {
+    fn uninstall_is_blocked_by_active_blocks_and_protection() {
         let active = FakeService::new(vec![snapshot(json!([
             block("Work", json!({"active": {}})),
             block("Old", json!({"inactive": {}})),
@@ -391,13 +392,11 @@ mod tests {
 
         let browser = FakeService::new(vec![
             snapshot(json!([block("Old", json!({"inactive": {}}))])),
-            json!({"browserProtection": {"phase": "waitingForFullUnlock"}}),
+            protection("waitingForFullUnlock"),
         ]);
         assert_eq!(
             check_uninstall(&browser),
-            Err(CliError::UninstallBlocked(vec![
-                "Browser protection".to_owned()
-            ]))
+            Err(CliError::UninstallBlocked(vec![PROTECTION.1.to_owned()]))
         );
 
         let unreadable = FakeService::new(vec![
@@ -409,10 +408,7 @@ mod tests {
             Err(CliError::failed("Browser protection cannot be read."))
         );
 
-        let inactive = FakeService::new(vec![
-            snapshot(json!([])),
-            json!({"browserProtection": {"phase": "inactive"}}),
-        ]);
+        let inactive = FakeService::new(vec![snapshot(json!([])), protection("inactive")]);
         assert_eq!(check_uninstall(&inactive), Ok(()));
 
         let unknown = FakeService::new(vec![snapshot(json!([])), json!({})]);
