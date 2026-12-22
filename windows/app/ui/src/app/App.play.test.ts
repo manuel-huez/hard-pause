@@ -64,6 +64,32 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
       yield* play.expect(Locator.text('This pause has ended.')).toBeAbsent();
     }),
   );
+
+  it.effect('pairs a device, shows its wait, and removes it', () =>
+    Effect.gen(function* () {
+      const play = yield* createAndStartFocusPlan;
+      yield* play.click(HtmlLocator.role('button', { name: 'Settings' }));
+      yield* play.expect(Locator.text('Not paired')).toExist();
+      yield* play.click('Add a device');
+      yield* play.click(HtmlLocator.role('button', { name: 'Pair with Studio MacBook' }));
+      yield* play.expect(Locator.text('482 913')).toExist();
+      yield* play.click('Codes match');
+      yield* play.expect(Locator.text('Waiting for you to confirm on Studio MacBook…')).toExist();
+      yield* TestClock.adjust('2 seconds');
+      yield* play.expect(Locator.text('Syncing is on')).toExist();
+
+      yield* play.click(HtmlLocator.role('button', { name: 'Plans' }));
+      yield* play.click(HtmlLocator.role('button', { name: 'Looking to unlock sooner?' }));
+      yield* play.click(HtmlLocator.role('button', { name: 'Request to end for plan Focus time' }));
+      yield* play.click(HtmlLocator.role('button', { name: 'Close unlock guidance' }));
+      yield* play.expect(Locator.text('Also waiting on Studio MacBook')).toExist();
+
+      yield* play.click(HtmlLocator.role('button', { name: 'Settings' }));
+      yield* play.click(HtmlLocator.role('button', { name: 'Remove Studio MacBook' }));
+      yield* play.click(HtmlLocator.role('button', { name: 'Remove' }));
+      yield* play.expect(Locator.text('Not paired')).toExist();
+    }),
+  );
 });
 
 it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, serviceInstalled: false })), {

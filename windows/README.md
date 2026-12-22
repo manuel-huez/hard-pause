@@ -14,7 +14,8 @@ installer still need testing on a real PC.
 | `agent`          | Browser checks (UI Automation) and the local pause page |
 | `app`            | Tauri app (`src-tauri`) and Effect UI frontend (`ui`)   |
 | `shared`         | Pipe client, names and paths                            |
-| `../core/engine` | Portable service logic shared with future platforms     |
+| `../core/engine` | Portable service logic                                  |
+| `../core/sync`   | Device sync and signed time, shared with the Mac app    |
 
 ## Browser protection policies
 
@@ -117,10 +118,10 @@ Limits:
   entries and IP filters stay in force while it is stopped.
 - Without the service, nobody repairs an edited hosts file.
 - Only IPv4 TCP connections to a newly blocked address are closed at once.
-- Protected time uses the interrupt time, which counts sleep and hibernation. After
-  hibernation, Windows computes the missed time from the hardware clock, which a
-  user can change in the firmware settings, so a hibernated computer can shorten a
-  waiting period.
+- Protected time counts only while the computer is awake. [Signed internet
+  time](../core/sync/README.md#signed-time) adds the time it was asleep or off.
+- [Device sync](../core/sync/README.md) needs a network that Windows treats as Private
+  or Domain; the service adds the firewall rule "Hard Pause device sync".
 
 ## Checks and release
 

@@ -600,6 +600,39 @@ select {
 .sheet::backdrop {
   background: rgb(10 10 20 / 55%);
 }
+.sync-line {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 40%, transparent);
+}
+.bullets {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 16px;
+  list-style: disc;
+}
+.pairing-code {
+  padding: 14px 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--accent);
+  font-size: 34px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .sheet.alert {
   width: min(420px, calc(100vw - 32px));
 }

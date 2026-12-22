@@ -25,6 +25,8 @@ const paths = {
   close: 'M6 6l12 12M18 6L6 18',
   more: 'M6 12h.5M12 12h.5M18 12h.5',
   power: 'M12 3v8M7 6a7 7 0 1010 0',
+  desktop: 'M4 5h16v11H4zM9 20h6M12 16v4',
+  laptop: 'M6 5h12v10H6zM3 19h18',
   list: 'M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5',
 } as const;
 

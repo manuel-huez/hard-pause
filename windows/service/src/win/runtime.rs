@@ -13,21 +13,25 @@ use hard_pause_engine::ipc::{
 use hard_pause_engine::store::{
     require_safe_uninstall, ProtectedFile, SecretItem, StateStore, MAXIMUM_FILE_BYTES,
 };
+use hard_pause_engine::sync::{SyncReply, SyncRequest};
 use hard_pause_engine::{CompositeEnforcer, Engine, EngineConfig, Error, Snapshot};
 use hard_pause_policies::BrowserProtection;
+use hard_pause_sync::node::{Exchange, Node, NodeConfig};
+use hard_pause_sync::time::Roughtime;
 use hard_pause_windows::names::control;
 use hard_pause_windows::release;
 use hard_pause_windows::update::InstallationStatus;
 
 use super::clock::SystemClock;
 use super::files::{
-    self, DataFiles, PolicyStateFile, BACKUPS_DIR, DATA_DIR_SDDL, PRIVATE_DIR_SDDL, UPDATES_DIR,
+    self, DataFiles, PolicyStateFile, BACKUPS_DIR, DATA_DIR_SDDL, PRIVATE_DIR_SDDL, SYNC_DIR,
+    SYNC_FILE, UPDATES_DIR,
 };
 use super::hosts::HostsFile;
 use super::secrets::RegistrySecrets;
 use super::signal::{RulesChanged, Wake};
 use super::wfp::{self, WfpRules};
-use super::{log, process};
+use super::{firewall, log, process};
 use crate::recovery::Captured;
 use crate::update_check;
 
@@ -36,6 +40,7 @@ pub fn prepare_storage(data_dir: &Path) -> Result<(), Error> {
     files::prepare_dir(data_dir, DATA_DIR_SDDL)?;
     files::prepare_dir(&data_dir.join(BACKUPS_DIR), DATA_DIR_SDDL)?;
     files::prepare_dir(&data_dir.join(UPDATES_DIR), PRIVATE_DIR_SDDL)?;
+    files::prepare_dir(&data_dir.join(SYNC_DIR), PRIVATE_DIR_SDDL)?;
     RegistrySecrets::prepare()
 }
 
@@ -69,6 +74,33 @@ pub struct Runtime {
     /// One event for every engine this service loads.
     notifier: RulesChanged,
     enrolled_sid: Option<String>,
+    sync: Option<Node>,
+}
+
+/// The largest saved device list.
+const MAXIMUM_SYNC_BYTES: usize = 256 * 1024;
+
+fn start_sync(data_dir: &Path) -> Option<Node> {
+    if let Err(error) = firewall::allow_local_network() {
+        log(&format!("other devices may not reach this one: {error}"));
+    }
+    let saved = files::read_protected(&sync_path(data_dir), MAXIMUM_SYNC_BYTES);
+    let node = saved.map_err(|error| error.to_string()).and_then(|saved| {
+        let config = NodeConfig {
+            name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_owned()),
+            platform: "windows".to_owned(),
+            saved,
+            discovery: true,
+            log: Box::new(log),
+        };
+        Node::start(config, Roughtime)
+    });
+    node.map_err(|error| log(&format!("device sync is off: {error}")))
+        .ok()
+}
+
+fn sync_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(SYNC_DIR).join(SYNC_FILE)
 }
 
 impl Runtime {
@@ -81,6 +113,7 @@ impl Runtime {
         enrolled_sid: Option<String>,
     ) -> Result<Arc<Self>, Error> {
         let rules_dirty = Arc::new(AtomicBool::new(false));
+        let sync = start_sync(&data_dir);
         let notifier = RulesChanged::create(keeper, rules_dirty.clone());
         let mut runtime = Self {
             core: Mutex::new(Core {
@@ -101,6 +134,7 @@ impl Runtime {
             rules_dirty,
             notifier,
             enrolled_sid,
+            sync,
         };
         let engine = runtime.load_engine();
         if let Err(error) = &engine {
@@ -251,10 +285,44 @@ impl Runtime {
             }
             if let Ok(engine) = &mut core.engine {
                 engine.tick();
+                // Rules must not change while the installer replaces the service, and no
+                // plan may start while browser protection is being released.
+                if !core.update_in_progress && !core.policies.blocks_activation() {
+                    self.synchronize(engine, &mut core.policies);
+                }
                 let snapshot = engine.list();
                 core.policies.tick(&snapshot);
             }
         });
+    }
+
+    /// Shares the state with paired devices, and takes their changes and signed time.
+    fn synchronize(&self, engine: &mut ProtectedEngine, policies: &mut Policies) {
+        let Some(node) = &self.sync else { return };
+        let mut result = Exchange::default();
+        let committed = engine.synchronize(|state, reading| {
+            result = node.exchange(state, reading, policies.engine().is_waiting());
+            result.state.take()
+        });
+        if let Err(error) = committed {
+            log(&format!("synced changes were not saved: {error}"));
+        }
+        if let Some(sample) = &result.sample {
+            policies.engine_mut().credit(sample);
+        }
+        if let Some(save) = &result.save {
+            match files::write_atomic(&sync_path(&self.data_dir), save) {
+                Ok(()) => node.saved(),
+                Err(error) => log(&format!("paired devices were not saved: {error}")),
+            }
+        }
+    }
+
+    pub fn sync(&self, request: &SyncRequest) -> SyncReply {
+        match &self.sync {
+            Some(node) => node.reply(request),
+            None => SyncReply::failure("Sync is not available on this device."),
+        }
     }
 
     pub fn repair_hosts(&self) {
@@ -326,6 +394,7 @@ impl Runtime {
                 .enforcer_mut()
                 .remove_owned_rules()
                 .and_then(|()| wfp::remove_provider())
+                .and_then(|()| firewall::remove())
                 .and_then(|()| files::remove_data_dir(&self.data_dir))
                 .and_then(|()| RegistrySecrets::delete_all())
                 .map_err(|error| error.to_string())

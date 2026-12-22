@@ -33,7 +33,7 @@ impl std::fmt::Display for HostError {
 }
 
 /// The ops the UI sends (`ui/src/app/commands.ts`). Others never reach the service.
-const UI_OPS: [&str; 12] = [
+const UI_OPS: [&str; 17] = [
     "list",
     "create",
     "update",
@@ -46,6 +46,11 @@ const UI_OPS: [&str; 12] = [
     "beginBrowserProtectionSetup",
     "requestBrowserProtectionEnd",
     "releaseBrowserProtection",
+    "syncStatus",
+    "beginPairing",
+    "confirmPairing",
+    "cancelPairing",
+    "removeDevice",
 ];
 
 /// `{op, payload}` from the UI as the service request `{"op", "request"}`. Only
@@ -142,6 +147,9 @@ mod tests {
             encoded("browserProtectionStatus", Some(json!({}))),
             json!({ "op": "browserProtectionStatus" })
         );
+        for op in ["confirmPairing", "cancelPairing"] {
+            assert_eq!(encoded(op, Some(json!({}))), json!({ "op": op }));
+        }
         assert_eq!(
             encoded(
                 "beginBrowserProtectionSetup",

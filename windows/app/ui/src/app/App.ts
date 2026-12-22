@@ -35,6 +35,7 @@ import {
   showsSetup,
 } from './status.ts';
 import type { H } from './views/common.ts';
+import { addDevice, confirmRemoveDevice, pairingSheet } from './views/devices.ts';
 import { editorSheet } from './views/editor.ts';
 import { guidance } from './views/guidance.ts';
 import {
@@ -53,6 +54,11 @@ import { checkingScreen, setupScreen, sidebar } from './views/shell.ts';
 // request at a time.
 
 const call = (request: Request) => Call.make({ request });
+
+const refresh = (model: Model) => call(Request.Refresh({ looking: model.pane === 'settings' }));
+
+const sync = (op: Extract<Request, { readonly _tag: 'Sync' }>['op'], id?: string) =>
+  call(Request.Sync({ op, id }));
 
 const isPane = Schema.is(Pane);
 
@@ -122,9 +128,15 @@ const pane = (h: H, model: Model) => {
 
 const dialog = (h: H, model: Model) => {
   const open = model.dialog;
+  if (open?.kind === 'alert') return alert(h, open.message);
+  if (model.sync?.pairing !== undefined) return pairingSheet(h, model, model.sync.pairing);
   switch (open?.kind) {
     case undefined:
       return false;
+    case 'addDevice':
+      return addDevice(h, model);
+    case 'confirmRemoveDevice':
+      return confirmRemoveDevice(h, model, open.id);
     case 'guidance':
       return guidance(h, model, open.id);
     case 'confirmBreak':
@@ -133,8 +145,6 @@ const dialog = (h: H, model: Model) => {
       return confirmStart(h, model, open.id);
     case 'confirmDelete':
       return confirmDelete(h, model, open.id);
-    case 'alert':
-      return alert(h, open.message);
     case 'browserProtectionSetup':
       return browserProtectionSetup(h, model, open.safeSearch, open.foreign);
   }
@@ -149,16 +159,16 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       setupCompleted: false,
       refreshing: true,
       pane: 'home',
-    }).run(call(Request.Refresh())),
+    }).run(call(Request.Refresh({ looking: false }))),
 
   update: {
     Ticked: ($, { now }) => $.evolve({ now }),
 
     PollDue: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(call(Request.Refresh())),
+      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     RulesChanged: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(call(Request.Refresh())),
+      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     AgentChanged: ($, { agent }) => {
       const next: Model = { ...$.model, agent };
@@ -196,6 +206,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         appInfo: reply.appInfo ?? $.model.appInfo,
         browserProtection: reply.browserProtection,
         adultDb: reply.adultDb ?? $.model.adultDb,
+        sync: reply.sync,
         setupCompleted: $.model.setupCompleted || reply.setupCompleted,
       };
       return !next.setupCompleted && setupReady(next)
@@ -223,9 +234,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ...editor,
         submitting: false,
       }));
-      return $.set(message === undefined ? next : alerted(next, message)).run(
-        call(Request.Refresh()),
-      );
+      return $.set(message === undefined ? next : alerted(next, message)).run(refresh($.model));
     },
 
     AutostartChanged: ($, { enabled }) => $.evolve({ autostart: enabled, busy: undefined }),
@@ -246,6 +255,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
           foreign,
         }),
       }),
+
+    SyncChanged: ($, { value }) => $.evolve({ sync: value, busy: undefined }),
 
     AdultListChanged: ($, { value }) => $.evolve({ adultDb: value, busy: undefined }),
 
@@ -270,10 +281,10 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
     ClosedDialog: ($) => $.evolve({ dialog: undefined }),
 
     ClickedRetry: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(call(Request.Refresh())),
+      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     ClickedRetryBrowsers: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(call(Request.Refresh())),
+      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     ClickedInstallService: ($) =>
       $.model.busy !== undefined
@@ -493,6 +504,28 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
               }),
             ),
           ),
+
+    // Devices
+
+    ClickedAddDevice: ($) => $.evolve({ dialog: { kind: 'addDevice' } }),
+
+    ClickedPair: ($, { id }) =>
+      $.model.busy !== undefined
+        ? $.model
+        : $.evolve({ busy: 'sync', dialog: undefined }).run(sync('beginPairing', id)),
+
+    ClickedCodesMatch: ($) =>
+      $.model.busy !== undefined ? $.model : $.evolve({ busy: 'sync' }).run(sync('confirmPairing')),
+
+    ClickedCancelPairing: ($) =>
+      $.model.busy !== undefined ? $.model : $.evolve({ busy: 'sync' }).run(sync('cancelPairing')),
+
+    ClickedRemoveDevice: ($, { id }) => $.evolve({ dialog: { kind: 'confirmRemoveDevice', id } }),
+
+    ConfirmedRemoveDevice: ($, { id }) =>
+      $.model.busy !== undefined
+        ? $.evolve({ dialog: undefined })
+        : $.evolve({ dialog: undefined, busy: 'sync' }).run(sync('removeDevice', id)),
   },
 
   subscriptions: ({ model }) => [

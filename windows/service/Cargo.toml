@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 hard-pause-engine.workspace = true
 hard-pause-policies.workspace = true
+hard-pause-sync.workspace = true
 hard-pause-windows.workspace = true
 base64 = "0.22"
 idna = "0.5"
@@ -28,6 +29,7 @@ windows-service = "0.8"
 windows = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
+    "Win32_NetworkManagement_WindowsFirewall",
     "Win32_Networking_WinSock",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
@@ -40,11 +42,13 @@ windows = { workspace = true, features = [
     "Win32_System_Environment",
     "Win32_System_EventLog",
     "Win32_System_IO",
+    "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Rpc",
     "Win32_System_Services",
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_WindowsProgramming",
 ] }

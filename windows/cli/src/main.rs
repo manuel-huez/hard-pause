@@ -299,7 +299,7 @@ mod tests {
         json!({"snapshot": {
             "blocks": blocks,
             "effectiveRestrictions": {"blockedDomains": [], "contributingBlockIDs": [], "blockedURLPatterns": []},
-            "protection": {"serviceVersion": "18", "isEnforcing": true, "issues": []}
+            "protection": {"serviceVersion": "19", "isEnforcing": true, "issues": []}
         }})
     }
 

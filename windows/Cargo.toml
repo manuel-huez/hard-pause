@@ -8,6 +8,7 @@ publish = false
 
 [workspace.dependencies]
 hard-pause-engine = { path = "../core/engine" }
+hard-pause-sync = { path = "../core/sync" }
 hard-pause-policies = { path = "policies" }
 hard-pause-windows = { path = "shared" }
 serde = { version = "1", features = ["derive"] }

@@ -33,6 +33,7 @@ import {
   panel,
   summaryLine,
 } from './common.ts';
+import { alsoWaiting } from './devices.ts';
 import { statusCard } from './status.ts';
 
 export const statusPanel = (h: H, model: Model, block: Block, guidance: boolean) => {
@@ -60,6 +61,7 @@ export const statusPanel = (h: H, model: Model, block: Block, guidance: boolean)
         ),
     ),
     detail !== undefined && h.p.class('muted small').children(detail),
+    alsoWaiting(h, model, block),
   );
 };
 
@@ -155,13 +157,17 @@ export const homePane = (h: H, model: Model) => {
       .class('privacy')
       .attr(
         'title',
-        'Hard Pause stores plans on this PC. Browser protection policies stay on this PC. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history.',
+        'Hard Pause stores plans on this PC. Paired devices get plans directly over your network. Public time servers prove how long a wait took; they get no plan data. Browser protection policies stay on this PC. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history.',
       )
       .children(
         icon(h, 'lock'),
         h.div.children(
           h.p.class('small strong').children('Private on this PC'),
-          h.p.class('small').children('No account. No tracking. Checks stay on this PC.'),
+          h.p
+            .class('small')
+            .children(
+              'No account. No tracking. Checks stay on this PC. Paired devices sync directly.',
+            ),
         ),
       ),
   );

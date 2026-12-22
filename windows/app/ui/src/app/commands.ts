@@ -7,6 +7,7 @@ import {
   decodeAppInfo,
   decodeBrowserProtectionReply,
   decodeSnapshotReply,
+  decodeSyncReply,
   decodeUpdateCheck,
   encodeDraft,
 } from '../backend/wire.ts';
@@ -67,9 +68,18 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
       const optional = <A>(effect: Effect.Effect<A, BackendError>) =>
         Effect.map(Effect.option(effect), Option.getOrUndefined);
 
-      const refresh = Effect.gen(function* () {
-        const [list, agent, autostart, appInfo, browserProtection, adultDb, setupCompleted] =
-          yield* Effect.all(
+      const refresh = (looking: boolean) =>
+        Effect.gen(function* () {
+          const [
+            list,
+            agent,
+            autostart,
+            appInfo,
+            browserProtection,
+            adultDb,
+            sync,
+            setupCompleted,
+          ] = yield* Effect.all(
             [
               Effect.result(service('list')),
               optional(Effect.flatMap(backend.agentStatus, decodeAgentStatus)),
@@ -81,25 +91,31 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
                   .pipe(Effect.flatMap(decodeBrowserProtectionReply)),
               ),
               optional(Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase)),
+              optional(
+                backend
+                  .serviceCall('syncStatus', { looking })
+                  .pipe(Effect.flatMap(decodeSyncReply)),
+              ),
               backend.setupCompleted,
             ],
             { concurrency: 'unbounded' },
           );
-        const at = yield* Clock.currentTimeMillis;
-        const state = list._tag === 'Success' ? 'ready' : serviceState(list.failure);
-        return Message.Refreshed({
-          at,
-          service: state,
-          serviceMessage: list._tag === 'Success' ? undefined : list.failure.message,
-          snapshot: list._tag === 'Success' ? list.success : undefined,
-          agent,
-          autostart,
-          appInfo,
-          browserProtection,
-          adultDb,
-          setupCompleted,
+          const at = yield* Clock.currentTimeMillis;
+          const state = list._tag === 'Success' ? 'ready' : serviceState(list.failure);
+          return Message.Refreshed({
+            at,
+            service: state,
+            serviceMessage: list._tag === 'Success' ? undefined : list.failure.message,
+            snapshot: list._tag === 'Success' ? list.success : undefined,
+            agent,
+            autostart,
+            appInfo,
+            browserProtection,
+            adultDb,
+            sync,
+            setupCompleted,
+          });
         });
-      });
 
       /** Creates the plan, finds it in the reply, and starts it with its revision. */
       const createAndStart = (draft: Draft) =>
@@ -173,7 +189,7 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
       return ({ request }: { readonly request: Request }): Effect.Effect<Message> => {
         switch (request._tag) {
           case 'Refresh':
-            return refresh;
+            return refresh(request.looking);
           case 'Create':
             return service('create', { draft: encodeDraft(request.draft) }).pipe(
               Effect.flatMap((snapshot) => mutated(snapshot, true)),
@@ -213,6 +229,16 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             );
           case 'BrowserProtection':
             return browserProtection(request);
+          case 'Sync':
+            return backend
+              .serviceCall(request.op, request.id === undefined ? {} : { id: request.id })
+              .pipe(
+                Effect.flatMap(decodeSyncReply),
+                Effect.map((value) => Message.SyncChanged({ value })),
+                Effect.catch((error: BackendError) =>
+                  Effect.succeed(Message.HostDone({ message: messageOf(error) })),
+                ),
+              );
           case 'RefreshAdultList':
             return backend.adultDbRefresh.pipe(
               Effect.flatMap(decodeAdultDatabase),

@@ -1,10 +1,14 @@
-//! Protected time: interrupt time (includes sleep) and the boot ID.
+//! Protected time: unbiased interrupt time and the boot ID.
+//!
+//! It counts only while Windows runs. After sleep or hibernation, Windows takes the missed
+//! time from the hardware clock, which a user can change in the firmware settings. Signed
+//! internet time adds the real missed time (`hard_pause_engine::signed_time`).
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hard_pause_engine::{AppleDate, Clock, ClockReading};
-use windows::Win32::System::WindowsProgramming::QueryInterruptTime;
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_registry::LOCAL_MACHINE;
 
 const BOOT_ID_KEY: &str =
@@ -14,15 +18,16 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn read(&self) -> ClockReading {
-        // SAFETY: plain Win32 call.
-        let interrupt_time = unsafe { QueryInterruptTime() };
+        let mut unbiased = 0u64;
+        // SAFETY: plain Win32 call. It fails only for a null pointer.
+        let _ = unsafe { QueryUnbiasedInterruptTime(&mut unbiased) };
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_secs_f64())
             .unwrap_or(0.0);
         ClockReading {
             wall_time: AppleDate::from_unix_seconds(unix),
-            continuous_time: interrupt_time as f64 / 10_000_000.0,
+            continuous_time: unbiased as f64 / 10_000_000.0,
             boot_identifier: boot_identifier(),
         }
     }

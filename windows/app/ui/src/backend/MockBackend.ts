@@ -99,6 +99,9 @@ export const makeMockBackend = (options: MockOptions = {}) =>
       phase: 'inactive' | 'active' | 'waitingForFullUnlock' | 'readyForRelease';
       safeSearch: boolean;
     } = { phase: 'inactive', safeSearch: false };
+    const otherDevice = { id: 'mock-mac', name: 'Studio MacBook', platform: 'mac' };
+    let paired = false;
+    let pairing: 'compare' | 'confirmed' | undefined;
     const listeners = new Set<(event: BackendEvent) => void>();
     const emit = (event: BackendEvent) => listeners.forEach((listener) => listener(event));
 
@@ -204,7 +207,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
             contributingBlockIDs: active.map((record) => record.id).sort(),
           },
           protection: {
-            serviceVersion: '18',
+            serviceVersion: '19',
             releaseVersion: '0.3.0',
             releaseBuild: '300',
             isEnforcing: true,
@@ -225,6 +228,28 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           { id: 'chrome', name: 'Google Chrome', applied: browserPolicies.phase !== 'inactive' },
         ],
         issues: [],
+      },
+    });
+
+    const sync = (at: number) => ({
+      sync: {
+        device: { id: 'mock-pc', name: 'DESKTOP-4K2', platform: 'windows' },
+        peers: paired
+          ? [
+              {
+                ...otherDevice,
+                state: 'synced',
+                lastSyncedAt: at / 1000,
+                waitingBlockIDs: records
+                  .filter((record) => record.activation?.pending?.kind === 'fullUnlock')
+                  .map((record) => record.id),
+              },
+            ]
+          : [],
+        nearby: paired ? [] : [otherDevice],
+        ...(pairing === undefined
+          ? {}
+          : { pairing: { device: otherDevice, stage: pairing, code: '482913' } }),
       },
     });
 
@@ -377,6 +402,24 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           }
           browserPolicies = { phase: 'inactive', safeSearch: false };
           return browserProtection();
+        case 'syncStatus':
+          if (pairing === 'confirmed') {
+            pairing = undefined;
+            paired = true;
+          }
+          return sync(at);
+        case 'beginPairing':
+          pairing = 'compare';
+          return sync(at);
+        case 'confirmPairing':
+          pairing = 'confirmed';
+          return sync(at);
+        case 'cancelPairing':
+          pairing = undefined;
+          return sync(at);
+        case 'removeDevice':
+          paired = false;
+          return sync(at);
         default:
           return fail('service_error', `Unknown operation ${op}.`);
       }
@@ -424,7 +467,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           autostart = enabled;
           return autostart;
         }),
-      appInfo: Effect.succeed({ version: '0.3.0', build: 300, serviceVersion: '18' }),
+      appInfo: Effect.succeed({ version: '0.3.0', build: 300, serviceVersion: '19' }),
       updateCheck: Effect.andThen(
         wait,
         Effect.succeed({

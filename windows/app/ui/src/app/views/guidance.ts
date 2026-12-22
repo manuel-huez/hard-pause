@@ -4,6 +4,7 @@ import { MountMascot } from '../Mascot.ts';
 import { Message, type Model } from '../model.ts';
 import { blocks, canRequestUnlock } from '../status.ts';
 import { button, type H, icon, muted } from './common.ts';
+import { waitAcrossDevices } from './devices.ts';
 import { sheet, statusPanel } from './plans.ts';
 
 // "Looking to unlock?" (specs/app-worker-cli.md 1.9, DESIGN.md). It explains
@@ -93,6 +94,7 @@ export const guidance = (h: H, model: Model, id: string) => {
       : [
           explains && h.div.class('panel').children(statusPanel(h, model, block, false)),
           ...action(h, model, block),
+          explains && waitAcrossDevices(h, model),
         ]),
     explains &&
       h.p

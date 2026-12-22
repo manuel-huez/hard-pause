@@ -2,6 +2,7 @@ import type { BrowserProtection, ForeignPolicy } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import { activeBlocks, isBusy, serviceHealthy } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, summaryLine, toggle } from './common.ts';
+import { deviceCards } from './devices.ts';
 import { sheet } from './plans.ts';
 import { statusCard } from './status.ts';
 
@@ -185,6 +186,7 @@ export const settingsPane = (h: H, model: Model) =>
     .children(
       heading(h, 1, 'Settings'),
       statusCard(h, model, true),
+      deviceCards(h, model),
       browserPolicyCard(h, model),
       adultDatabase(h, model),
       developerDetails(h, model),

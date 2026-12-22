@@ -8,6 +8,7 @@ import {
   ForeignPolicy,
   type Phase,
   type Snapshot,
+  SyncStatus,
   UpdateProgress,
 } from '../domain/model.ts';
 import { BackendError } from './Backend.ts';
@@ -74,6 +75,7 @@ const WireSnapshot = Schema.Struct({
 const WireReply = Schema.Struct({
   snapshot: Schema.optional(Schema.Unknown),
   browserProtection: Schema.optional(Schema.Unknown),
+  sync: Schema.optional(Schema.Unknown),
   error: Schema.optional(
     Schema.Struct({
       code: Schema.String,
@@ -188,6 +190,10 @@ export const decodeBrowserProtectionReply = (input: unknown) =>
       decode(BrowserProtection, 'browser protection')(value.browserProtection),
     ),
   );
+
+/** A device sync reply: `{sync}` or `{error}`. */
+export const decodeSyncReply = (input: unknown) =>
+  reply(input).pipe(Effect.flatMap((value) => decode(SyncStatus, 'device sync')(value.sync)));
 
 export const decodeAgentStatus = decode(AgentStatus, 'browser checks');
 export const decodeAppInfo = decode(AppInfo, 'app');

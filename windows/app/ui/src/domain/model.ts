@@ -102,7 +102,7 @@ export type AgentStatus = typeof AgentStatus.Type;
 export const AppInfo = Schema.Struct({
   version: Schema.String,
   build: Schema.Number,
-  /** The service contract version bundled with this app, such as "18". */
+  /** The service contract version bundled with this app, such as "19". */
   serviceVersion: Schema.String,
 });
 export type AppInfo = typeof AppInfo.Type;
@@ -142,6 +142,42 @@ export const BrowserProtection = Schema.Struct({
   issues: Schema.Array(Issue),
 });
 export type BrowserProtection = typeof BrowserProtection.Type;
+
+export const Device = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  platform: Schema.Literals(['mac', 'windows']),
+});
+export type Device = typeof Device.Type;
+
+export const Peer = Schema.Struct({
+  ...Device.fields,
+  state: Schema.Literals(['synced', 'syncing', 'away']),
+  /** Unix seconds. */
+  lastSyncedAt: Schema.optional(Schema.Number),
+  /** Plans that also wait for their end on that device. */
+  waitingBlockIDs: Schema.Array(Schema.String),
+});
+export type Peer = typeof Peer.Type;
+
+export const Pairing = Schema.Struct({
+  device: Device,
+  /** `confirmed` here; the other device must still confirm. */
+  stage: Schema.Literals(['connecting', 'compare', 'confirmed', 'failed']),
+  code: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+});
+export type Pairing = typeof Pairing.Type;
+
+export const SyncStatus = Schema.Struct({
+  device: Device,
+  peers: Schema.Array(Peer),
+  /** Devices on this network that can be paired. */
+  nearby: Schema.Array(Device),
+  pairing: Schema.optional(Pairing),
+  issue: Schema.optional(Schema.String),
+});
+export type SyncStatus = typeof SyncStatus.Type;
 
 export const UpdateStep = Schema.Literals(['prepare', 'download', 'install', 'restart']);
 export type UpdateStep = typeof UpdateStep.Type;

@@ -32,6 +32,9 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 pub const DATA_DIR_SDDL: &str = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)";
+/// The device key and the paired devices. SYSTEM only.
+pub const SYNC_DIR: &str = "sync";
+pub const SYNC_FILE: &str = "devices-v1.json";
 pub const PRIVATE_DIR_SDDL: &str = "O:SYD:P(A;OICI;FA;;;SY)";
 pub const BACKUPS_DIR: &str = "backups";
 pub const UPDATES_DIR: &str = "updates";

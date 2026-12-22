@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hard_pause_engine::ipc::{Reply, Request};
+use hard_pause_engine::ipc::{self, Reply, Request};
 use hard_pause_engine::Error;
 use hard_pause_windows::names::{
     control, ADMIN_PIPE_NAME, CALL_TIMEOUT, PIPE_NAME, UPDATES_PIPE_NAME,
@@ -211,6 +211,7 @@ fn handle_main(runtime: &Runtime, request: &[u8]) -> Vec<u8> {
         Err(error) => Reply::failure(&error).encode_for_wire(),
         Ok(Request::Protected(request)) => runtime.perform(&request).encode_for_wire(),
         Ok(Request::BrowserProtection(request)) => runtime.browser_protection(&request),
+        Ok(Request::Sync(request)) => ipc::encode(&runtime.sync(&request)).unwrap_or_default(),
         Ok(Request::CloseUnreadableBrowser(request)) => {
             runtime.close_unreadable_browser(&request).encode_for_wire()
         }

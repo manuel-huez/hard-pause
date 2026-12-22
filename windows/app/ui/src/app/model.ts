@@ -11,6 +11,7 @@ import {
   Pane,
   ProtectionMode,
   Snapshot,
+  SyncStatus,
   UpdateProgress,
 } from '../domain/model.ts';
 
@@ -24,6 +25,7 @@ export const Busy = Schema.Literals([
   'adultList',
   'browserProtection',
   'update',
+  'sync',
 ]);
 export type Busy = typeof Busy.Type;
 
@@ -32,6 +34,8 @@ export const Dialog = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('confirmBreak'), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('confirmStart'), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('confirmDelete'), id: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('addDevice') }),
+  Schema.Struct({ kind: Schema.Literal('confirmRemoveDevice'), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('alert'), message: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal('browserProtectionSetup'),
@@ -55,6 +59,7 @@ export const Model = Schema.Struct({
   appInfo: Schema.optional(AppInfo),
   browserProtection: Schema.optional(BrowserProtection),
   adultDb: Schema.optional(AdultDatabase),
+  sync: Schema.optional(SyncStatus),
   setupCompleted: Schema.Boolean,
   refreshing: Schema.Boolean,
   busy: Schema.optional(Busy),
@@ -77,7 +82,8 @@ export type MutationOp = typeof MutationOp.Type;
 
 /** Work for the host, run one at a time in order. */
 export const Request = UiSchema.TaggedEnum({
-  Refresh: {},
+  /** `looking` lets other devices find this one while Settings is open. */
+  Refresh: { looking: Schema.Boolean },
   Create: { draft: Draft },
   CreateAndStart: { draft: Draft },
   Mutate: {
@@ -92,6 +98,10 @@ export const Request = UiSchema.TaggedEnum({
     op: Schema.Literals(['begin', 'requestEnd', 'release']),
     replaceForeign: Schema.Boolean,
     safeSearch: Schema.Boolean,
+  },
+  Sync: {
+    op: Schema.Literals(['beginPairing', 'confirmPairing', 'cancelPairing', 'removeDevice']),
+    id: Schema.optional(Schema.String),
   },
   RefreshAdultList: {},
   MarkSetupCompleted: {},
@@ -118,6 +128,7 @@ export const Message = UiSchema.TaggedEnum({
     appInfo: Schema.optional(AppInfo),
     browserProtection: Schema.optional(BrowserProtection),
     adultDb: Schema.optional(AdultDatabase),
+    sync: Schema.optional(SyncStatus),
     setupCompleted: Schema.Boolean,
   },
   Mutated: {
@@ -130,6 +141,7 @@ export const Message = UiSchema.TaggedEnum({
   AutostartChanged: { enabled: Schema.Boolean },
   BrowserProtectionChanged: { value: BrowserProtection },
   BrowserProtectionConflict: { foreign: Schema.Array(ForeignPolicy) },
+  SyncChanged: { value: SyncStatus },
   AdultListChanged: { value: AdultDatabase },
   UpdateChecked: { available: Schema.Boolean },
   // Navigation and dialogs
@@ -180,5 +192,12 @@ export const Message = UiSchema.TaggedEnum({
   ConfirmedBrowserProtectionSetup: {},
   ClickedBrowserProtectionEnd: {},
   ClickedBrowserProtectionRelease: {},
+  // Devices
+  ClickedAddDevice: {},
+  ClickedPair: { id: Schema.String },
+  ClickedCodesMatch: {},
+  ClickedCancelPairing: {},
+  ClickedRemoveDevice: { id: Schema.String },
+  ConfirmedRemoveDevice: { id: Schema.String },
 });
 export type Message = typeof Message.Type;

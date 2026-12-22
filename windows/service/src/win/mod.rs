@@ -4,6 +4,7 @@ pub mod admin;
 pub mod authenticode;
 pub mod clock;
 pub mod files;
+pub mod firewall;
 pub mod hosts;
 pub mod keeper;
 pub mod process;

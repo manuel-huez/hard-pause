@@ -62,4 +62,6 @@ Browser protection policies (they replace Screen Time) use these ops. Each retur
 
 If another program already set a policy that Hard Pause needs, `beginBrowserProtectionSetup` without `replaceForeign` returns `{ error: { code: "foreign_policies", message, foreignPolicies: [{ browser, policy, value }] } }`. The UI lists them and asks before it sends `replaceForeign: true`.
 
+Device sync uses `syncStatus` `{ looking }`, `beginPairing` `{ id }`, `confirmPairing`, `cancelPairing` and `removeDevice` `{ id }`. Each returns `{ sync }`; `core/engine/src/sync.rs` defines it.
+
 The UI keeps "setup completed" in `localStorage` (`hard-pause.setup-completed`).

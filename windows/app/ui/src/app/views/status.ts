@@ -9,6 +9,7 @@ import {
   stillOn,
 } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, spinner } from './common.ts';
+import { syncLine } from './devices.ts';
 
 // ProtectionStatusCard (specs/app-worker-cli.md 1.11) for Home and Settings.
 
@@ -192,6 +193,7 @@ export const statusCard = (h: H, model: Model, showsAllActions: boolean) => {
       return card.children(
         heading(h, 2, readyTitle(model)),
         activeBlocks(model).length === 0 && muted(h, 'No plans are active.'),
+        syncLine(h, model),
       );
     case 'needsAction': {
       const [first] = status.actions;
