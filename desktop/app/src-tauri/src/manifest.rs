@@ -1,12 +1,16 @@
 //! The release `latest.json` (Tauri updater format) and the URLs updates may come from.
 
+use hard_pause_desktop::update::INSTALLER_SUFFIX;
 use serde::Deserialize;
 use std::collections::HashMap;
 use url::Url;
 
 pub const MANIFEST_URL: &str =
     "https://github.com/manuel-huez/hard-pause/releases/latest/download/latest.json";
-pub const PLATFORM: &str = "windows-x86_64";
+#[cfg(windows)]
+const PLATFORM: &str = "windows-x86_64";
+#[cfg(target_os = "macos")]
+const PLATFORM: &str = "darwin-universal";
 pub const MAXIMUM_MANIFEST_BYTES: usize = 256 * 1024;
 /// The service accepts installers up to this size.
 pub const MAXIMUM_INSTALLER_BYTES: usize = 256 * 1024 * 1024;
@@ -35,8 +39,7 @@ struct Platform {
 pub struct Release {
     pub version: String,
     pub url: Url,
-    /// The installer file name, `HardPause_<version>_x64-setup.exe`. The service accepts
-    /// only this name.
+    /// `HardPause_<version>` and the platform's suffix. The service accepts only this name.
     pub file_name: String,
     pub signature: String,
 }
@@ -72,14 +75,14 @@ pub fn parse(data: &[u8], installed: &str) -> Result<Option<Release>, ManifestEr
     let platform = manifest
         .platforms
         .get(PLATFORM)
-        .ok_or(ManifestError::Invalid("no Windows installer"))?;
+        .ok_or(ManifestError::Invalid("no installer for this computer"))?;
     let signature = platform.signature.trim();
     if signature.is_empty() || signature.len() > MAXIMUM_SIGNATURE_BYTES {
         return Err(ManifestError::Invalid("bad signature"));
     }
     let url = Url::parse(&platform.url).map_err(|_| ManifestError::Invalid("bad URL"))?;
     let file_name = installer_file_name(&url).ok_or(ManifestError::Invalid("bad URL"))?;
-    if file_name != format!("HardPause_{offered}_x64-setup.exe") {
+    if file_name != format!("HardPause_{offered}{INSTALLER_SUFFIX}") {
         return Err(ManifestError::Invalid(
             "the installer name or version is unexpected",
         ));
@@ -136,40 +139,46 @@ mod tests {
             "notes": "",
             "pub_date": "2026-12-01T00:00:00Z",
             "platforms": {
-                "windows-x86_64": { "signature": "c2ln", "url": url },
-                "darwin-aarch64": { "signature": "x", "url": "https://example.com/x" }
+                PLATFORM: { "signature": "c2ln", "url": url },
+                "other": { "signature": "x", "url": "https://example.com/x" }
             }
         })
         .to_string()
         .into_bytes()
     }
 
-    const URL: &str = "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64-setup.exe";
+    fn release_url(name: &str) -> String {
+        format!("https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/{name}{INSTALLER_SUFFIX}")
+    }
 
     #[test]
     fn offers_only_newer_releases() {
-        let release = parse(&manifest("v0.3.0", URL), "0.2.41").unwrap().unwrap();
+        let url = &release_url("HardPause_0.3.0");
+        let release = parse(&manifest("v0.3.0", url), "0.2.41").unwrap().unwrap();
         assert_eq!(release.version, "0.3.0");
-        assert_eq!(release.file_name, "HardPause_0.3.0_x64-setup.exe");
+        assert_eq!(
+            release.file_name,
+            format!("HardPause_0.3.0{INSTALLER_SUFFIX}")
+        );
         assert_eq!(release.signature, "c2ln");
-        assert_eq!(parse(&manifest("0.3.0", URL), "0.3.0"), Ok(None));
-        assert_eq!(parse(&manifest("0.2.0", URL), "0.3.0"), Ok(None));
+        assert_eq!(parse(&manifest("0.3.0", url), "0.3.0"), Ok(None));
+        assert_eq!(parse(&manifest("0.2.0", url), "0.3.0"), Ok(None));
     }
 
     #[test]
     fn rejects_unexpected_installers() {
+        let good = release_url("HardPause_0.3.0");
         for url in [
-            "http://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64-setup.exe",
-            "https://github.com/other/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64-setup.exe",
-            "https://example.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64-setup.exe",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64.msi",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_x64-setup.exe?x=1",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.4.0_x64-setup.exe",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/Hard.Pause_0.3.0_x64-setup.exe",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/Other_0.3.0_x64-setup.exe",
-            "https://github.com/manuel-huez/hard-pause/releases/download/v0.3.0/HardPause_0.3.0_arm64-setup.exe",
+            good.replace("https:", "http:"),
+            good.replace("/manuel-huez/", "/other/"),
+            good.replace("github.com", "example.com"),
+            good.replace(INSTALLER_SUFFIX, ".msi"),
+            format!("{good}?x=1"),
+            release_url("HardPause_0.4.0"),
+            release_url("Hard.Pause_0.3.0"),
+            release_url("Other_0.3.0"),
         ] {
-            assert!(parse(&manifest("0.3.0", url), "0.2.41").is_err(), "{url}");
+            assert!(parse(&manifest("0.3.0", &url), "0.2.41").is_err(), "{url}");
         }
         assert!(parse(b"{}", "0.2.41").is_err());
         assert!(parse(&vec![b' '; MAXIMUM_MANIFEST_BYTES + 1], "0.2.41").is_err());

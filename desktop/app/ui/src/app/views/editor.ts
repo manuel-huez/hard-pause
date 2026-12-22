@@ -19,7 +19,7 @@ import { websiteRows } from '../../domain/rules.ts';
 import type { View } from 'effect/ui';
 import { MountMascot } from '../Mascot.ts';
 import { Message, type Model } from '../model.ts';
-import { browserProtectionReady, canChangeBlocks, canRequestUnlock, isBusy } from '../status.ts';
+import { isMac, lockdownReady, canChangeBlocks, canRequestUnlock, isBusy } from '../status.ts';
 import {
   button,
   type H,
@@ -204,7 +204,7 @@ const adultInfo = (h: H) =>
       h.p.children(
         icon(h, 'list'),
         h.span(
-          'Downloads The Block List Project’s adult website list daily. Checks domains and their subdomains on this PC.',
+          'Downloads The Block List Project’s adult website list daily. Checks domains and their subdomains on this computer.',
         ),
       ),
       h.p.children(
@@ -337,28 +337,45 @@ const modeCard = (h: H, editor: Editor, mode: 'softLock' | 'lockdown') => {
     );
 };
 
-const browserPolicyPanel = (h: H, model: Model, editor: Editor) => {
-  const ready = browserProtectionReady(model);
+/** Stronger website rules: Screen Time on Mac, browser policies on Windows. */
+const protectionPanel = (h: H, model: Model, editor: Editor) => {
+  const ready = lockdownReady(model);
+  const mac = isMac(model);
+  const name = mac ? 'Screen Time protection' : 'Browser protection policies';
+  const phase = mac ? model.screenTime?.phase : model.browserProtection?.phase;
+  const ending =
+    phase === 'waitingForFullUnlock' ||
+    phase === 'readyForRelease' ||
+    phase === 'releaseInProgress';
   return h.div.class('policy-panel').children(
     h.div.class('summary-line').children(
-      h.span.class('strong').children(icon(h, 'shield'), h.span('Browser protection policies')),
+      h.span.class('strong').children(icon(h, 'shield'), h.span(name)),
       ready
         ? h.span.class('accent').children(icon(h, 'check'), h.span('Ready'))
-        : model.browserProtection?.phase === 'inactive' &&
-            button(h, 'Turn on', Message.ClickedBrowserProtectionSetup(), {
-              primary: editor.protectionMode === 'lockdown',
-              compact: true,
-              label: 'Turn on browser protection policies',
-            }),
+        : (phase === 'inactive' || phase === 'pendingSetup') &&
+            button(
+              h,
+              mac ? 'Set up' : 'Turn on',
+              mac ? Message.ClickedScreenTimeSetup() : Message.ClickedBrowserProtectionSetup(),
+              {
+                primary: editor.protectionMode === 'lockdown',
+                compact: true,
+                label: mac ? 'Set up Screen Time' : 'Turn on browser protection policies',
+              },
+            ),
     ),
-    muted(h, 'Browsers follow your plans’ website rules and keep private windows off.'),
+    muted(
+      h,
+      mac
+        ? 'Apple’s website restrictions, with a private code kept by Hard Pause.'
+        : 'Browsers follow your plans’ website rules and keep private windows off.',
+    ),
     !ready &&
       h.p
         .class('small strong')
         .children(
-          model.browserProtection?.phase === 'waitingForFullUnlock' ||
-            model.browserProtection?.phase === 'readyForRelease'
-            ? 'Wait for browser protection policies to finish ending before starting this plan.'
+          ending
+            ? `Wait for ${mac ? name : 'browser protection policies'} to finish ending before starting this plan.`
             : editor.protectionMode === 'softLock'
               ? 'Optional for this plan.'
               : 'Required for Hard Pause.',
@@ -409,7 +426,7 @@ const commitmentStep = (h: H, model: Model, editor: Editor) => {
         .attrs({ role: 'radiogroup', 'aria-labelledby': 'plan-type' })
         .children(modeCard(h, editor, 'softLock'), modeCard(h, editor, 'lockdown')),
     ),
-    browserPolicyPanel(h, model, editor),
+    protectionPanel(h, model, editor),
     h.hr,
     breaks &&
       durationPicker(

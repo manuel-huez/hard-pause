@@ -1,19 +1,30 @@
-//! The Hard Pause Windows app: the window, the tray and the browser checks agent.
+//! The Hard Pause app: the window, the tray and the browser checks agent.
 //! The command and event contract is in `../ui/README.md`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adult;
+#[cfg(target_os = "macos")]
+mod backup;
+#[cfg(target_os = "macos")]
+mod mac;
 mod manifest;
 mod net;
 mod policy;
 mod rating;
 mod routes;
+#[cfg(target_os = "macos")]
+mod screen_time;
 mod service;
 mod tray;
 mod updates;
 #[cfg(windows)]
 mod win;
+
+#[cfg(target_os = "macos")]
+use mac as system;
+#[cfg(windows)]
+use win as system;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -26,6 +37,7 @@ use hard_pause_agent::{
 use hard_pause_engine::model::Snapshot;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(windows)]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 
@@ -39,6 +51,17 @@ use crate::tray::Tray;
 const BACKGROUND: &str = "--background";
 const MAIN: &str = "main";
 const NOTICE: &str = "notice";
+#[cfg(target_os = "macos")]
+const REMINDER: &str = "reminder";
+
+/// False in a downloaded copy on Mac, which only installs the protected copy or hands over
+/// to it.
+fn is_protected() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::is_installed_copy();
+    #[cfg(windows)]
+    return true;
+}
 
 /// What the service last said, for the tray and for change detection.
 #[derive(Default)]
@@ -57,6 +80,8 @@ struct AppState {
     /// A link that arrived before the UI could listen.
     pending_route: Mutex<Option<Navigate>>,
     update: tokio::sync::Mutex<()>,
+    #[cfg(target_os = "macos")]
+    screen_time: screen_time::Host,
 }
 
 impl AppState {
@@ -98,14 +123,25 @@ fn local_data(app: &AppHandle) -> PathBuf {
 
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
+        // The Dock shows the app only while its window is open.
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
-/// Shows the message about an unreadable browser in the center of the screen, above other
-/// windows and without taking focus. Call it off the main thread.
+/// Hides to the tray; browser checks keep running.
+fn hide_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.hide();
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+}
+
+/// Shows the message about an unreadable browser.
 fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("notice", browser)
@@ -118,15 +154,23 @@ fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
             },
         )
         .finish();
-    if let Some(window) = app.get_webview_window(NOTICE) {
+    show_message(app, NOTICE, &query);
+}
+
+/// Shows a message in the center of the screen, above other windows and without taking
+/// focus. Call it off the main thread.
+fn show_message(app: &AppHandle, label: &str, query: &str) {
+    if let Some(window) = app.get_webview_window(label) {
         if let Ok(mut url) = window.url() {
-            url.set_query(Some(&query));
-            let _ = window.navigate(url);
+            if url.query() != Some(query) {
+                url.set_query(Some(query));
+                let _ = window.navigate(url);
+            }
         }
         return;
     }
     let page = WebviewUrl::App(format!("index.html?{query}").into());
-    let _ = WebviewWindowBuilder::new(app, NOTICE, page)
+    let _ = WebviewWindowBuilder::new(app, label, page)
         .title("Hard Pause")
         .inner_size(520.0, 380.0)
         .center()
@@ -139,12 +183,16 @@ fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
         .build();
 }
 
-#[tauri::command]
-fn close_notice(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(NOTICE) {
+fn close_message(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
         // `close` only hides windows here.
         let _ = window.destroy();
     }
+}
+
+#[tauri::command]
+fn close_notice(app: AppHandle) {
+    close_message(&app, NOTICE);
 }
 
 fn navigate(app: &AppHandle, route: Navigate) {
@@ -167,23 +215,13 @@ fn update_tray(app: &AppHandle) {
             live.snapshot.as_ref(),
             &readiness,
             state.policy.browser_rules() == BrowserRules::Apply,
-            light_taskbar(),
+            system::light_taskbar(),
         )
     };
     let mut tray = state.tray.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(tray) = tray.as_mut() {
         tray.show(view);
     }
-}
-
-#[cfg(windows)]
-fn light_taskbar() -> bool {
-    win::light_taskbar()
-}
-
-#[cfg(not(windows))]
-fn light_taskbar() -> bool {
-    false
 }
 
 /// Uses a service reply: a snapshot updates the cached rules. Returns true if the rules
@@ -209,7 +247,36 @@ fn refresh(app: &AppHandle, announce: bool) {
         app.state::<AppState>().trigger_check();
         let _ = app.emit("rules-changed", ());
     }
+    #[cfg(target_os = "macos")]
+    refresh_screen_time(app);
     update_tray(app);
+}
+
+/// Tells the UI about Screen Time, and shows the message while its protection is gone.
+#[cfg(target_os = "macos")]
+fn refresh_screen_time(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(status) = screen_time_status_now(&state) else {
+        return;
+    };
+    if state.screen_time.must_remind(&status) {
+        show_message(app, REMINDER, "reminder=screen-time");
+    } else {
+        close_message(app, REMINDER);
+    }
+    let _ = app.emit("screen-time", status);
+}
+
+#[cfg(target_os = "macos")]
+fn screen_time_status_now(state: &AppState) -> Result<screen_time::Status, HostError> {
+    let plans = state
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .snapshot
+        .clone()
+        .ok_or_else(|| HostError::unavailable("The plans are not available."))?;
+    state.screen_time.status(&plans)
 }
 
 fn spawn_loop(name: &str, body: impl FnOnce() + Send + 'static) {
@@ -230,13 +297,10 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
         std::thread::sleep(Duration::from_secs(if visible { 2 } else { 10 }));
     });
 
-    #[cfg(windows)]
-    {
-        let handle = app.clone();
-        spawn_loop("rules-changed", move || {
-            win::watch_rules_changed(|| refresh(&handle, true))
-        });
-    }
+    let handle = app.clone();
+    spawn_loop("rules-changed", move || {
+        system::watch_rules_changed(|| refresh(&handle, true))
+    });
 
     let handle = app.clone();
     spawn_loop("adult-list", move || {
@@ -255,7 +319,7 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
             match event {
                 AgentEvent::Readiness(readiness) => {
                     if readiness.browser_read_warning.is_none() {
-                        close_notice(handle.clone());
+                        close_message(&handle, NOTICE);
                     }
                     let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
                     update_tray(&handle);
@@ -301,10 +365,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         tray::QUIT => {
             // Browser checks must keep running while blocks have browser rules, or while
             // the rules are unknown.
-            if app.state::<AppState>().policy.browser_rules() != BrowserRules::None {
-                if let Some(window) = app.get_webview_window(MAIN) {
-                    let _ = window.hide();
-                }
+            if is_protected()
+                && app.state::<AppState>().policy.browser_rules() != BrowserRules::None
+            {
+                hide_window(app);
             } else {
                 app.exit(0);
             }
@@ -313,7 +377,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
-// Commands. Each runs off the main thread; pipe calls block for up to 5 s.
+// Commands. Each runs off the main thread; service calls block for up to 5 s.
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
@@ -329,11 +393,24 @@ async fn service_call(
     op: String,
     payload: Option<Value>,
 ) -> Result<Value, HostError> {
+    #[cfg(target_os = "macos")]
+    let ended = (op == "requestEnd")
+        .then(|| payload.as_ref()?.get("id")?.as_str()?.parse().ok())
+        .flatten();
     let request = match service::encode_ui_request(&op, payload) {
         Ok(request) => request,
         Err(reply) => return Ok(reply),
     };
     let reply = blocking(move || service::call(&request)).await??;
+    #[cfg(target_os = "macos")]
+    if let (Some(id), Some(snapshot)) = (ended, reply.get("snapshot").cloned()) {
+        let handle = app.clone();
+        blocking(move || {
+            let host = &handle.state::<AppState>().screen_time;
+            host.plan_end_requested(id, snapshot);
+        })
+        .await?;
+    }
     if reply.get("snapshot").is_some() && take_reply(&app, &reply) {
         app.state::<AppState>().trigger_check();
     }
@@ -366,40 +443,31 @@ fn agent_json(state: &AppState) -> Value {
     if let Some(warning) = readiness.browser_read_warning {
         reply["browserReadWarning"] = json!(warning);
     }
+    if let Some(access) = readiness.access {
+        reply["access"] = json!(access);
+    }
     if let Some(url) = readiness.pause_page_url {
         reply["pausePageURL"] = json!(url);
     }
     reply
 }
 
+/// On Mac this copy then ends, and the protected copy shows its window.
 #[tauri::command]
 async fn install_service(app: AppHandle) -> Result<(), HostError> {
-    #[cfg(windows)]
-    {
-        use hard_pause_desktop::names::{CLI_EXECUTABLE, SERVICE_EXECUTABLE};
-        let exe = std::env::current_exe()
-            .map_err(|error| HostError::new("install_failed", error.to_string()))?;
-        let folder = exe.parent().map(PathBuf::from).unwrap_or_default();
-        blocking(move || {
-            win::install_service(
-                &folder.join(SERVICE_EXECUTABLE),
-                &exe,
-                &folder.join(CLI_EXECUTABLE),
-            )
+    blocking(system::install_service).await??;
+    #[cfg(target_os = "macos")]
+    if !is_protected() {
+        return blocking(move || {
+            mac::hand_over(&[]);
+            app.exit(0);
         })
-        .await??;
-        blocking(move || refresh(&app, true)).await?;
-        Ok(())
+        .await;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Err(HostError::unavailable(
-            "The Hard Pause service runs only on Windows.",
-        ))
-    }
+    blocking(move || refresh(&app, true)).await
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn autostart_get(app: AppHandle) -> Result<bool, HostError> {
     app.autolaunch()
@@ -407,6 +475,7 @@ fn autostart_get(app: AppHandle) -> Result<bool, HostError> {
         .map_err(|error| HostError::new("autostart_failed", error.to_string()))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, HostError> {
     let autostart = app.autolaunch();
@@ -420,12 +489,81 @@ fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, HostError> {
         .map_err(|error| HostError::new("autostart_failed", error.to_string()))
 }
 
+/// On Mac the protection starts the app at each login.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn autostart_get() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn autostart_set() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn open_access_settings() {
+    hard_pause_agent::screen_time::open_access_settings();
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn screen_time_status(app: AppHandle) -> Result<screen_time::Status, HostError> {
+    blocking(move || screen_time_status_now(&app.state::<AppState>())).await?
+}
+
+/// Runs one Screen Time operation. It works in System Settings for up to some minutes.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn screen_time_run(
+    app: AppHandle,
+    operation: screen_time::Operation,
+) -> Result<screen_time::Outcome, HostError> {
+    close_message(&app, REMINDER);
+    let handle = app.clone();
+    let result = blocking(move || {
+        let result = handle.state::<AppState>().screen_time.run(operation);
+        refresh(&handle, true);
+        result
+    })
+    .await?;
+    show_window(&app);
+    result
+}
+
+/// Shows the report about the last Screen Time problem in Finder.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn screen_time_show_report(state: tauri::State<'_, AppState>) {
+    if let Some(report) = state.screen_time.report() {
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(report)
+            .status();
+    }
+}
+
+/// The answer to the message about removed Screen Time protection.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn screen_time_answer(app: AppHandle, restore: bool) {
+    if restore {
+        navigate(&app, Navigate::RESTORE_SCREEN_TIME);
+    } else {
+        app.state::<AppState>().screen_time.snooze();
+    }
+    close_message(&app, REMINDER);
+}
+
 #[tauri::command]
 fn app_info() -> Value {
     json!({
         "version": hard_pause_desktop::release::VERSION,
         "build": hard_pause_desktop::release::BUILD.parse::<u64>().unwrap_or(0),
         "serviceVersion": hard_pause_engine::ipc::SERVICE_VERSION,
+        "platform": if cfg!(target_os = "macos") { "mac" } else { "windows" },
     })
 }
 
@@ -443,6 +581,13 @@ async fn update_install(app: AppHandle) -> Result<(), HostError> {
             "An update is already running.",
         ));
     };
+    #[cfg(target_os = "macos")]
+    if state.screen_time.is_running() {
+        return Err(HostError::new(
+            "update_in_progress",
+            "Wait until the Screen Time change finishes, then update.",
+        ));
+    }
     updates::install(app.clone(), local_data(&app).join("updates")).await
 }
 
@@ -467,24 +612,66 @@ async fn adult_db_refresh(app: AppHandle) -> Result<adult::Status, HostError> {
     .await
 }
 
+/// A downloaded copy opens the protected copy when that is current, and else its own window
+/// to install or update it.
+#[cfg(target_os = "macos")]
+fn start_downloaded_copy(app: &AppHandle) {
+    if !mac::installed_is_current() {
+        show_window(app);
+        return;
+    }
+    let handle = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        let links: Vec<String> = event.urls().into_iter().map(String::from).collect();
+        mac::hand_over(&links);
+        handle.exit(0);
+    });
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // A link that started this copy arrives just after the start.
+        std::thread::sleep(Duration::from_secs(1));
+        mac::hand_over(&[]);
+        handle.exit(0);
+    });
+}
+
 fn main() {
     let background = std::env::args().any(|argument| argument == BACKGROUND);
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-            // Links are forwarded to the deep-link plugin by the "deep-link" feature.
-            let link = argv
+    let mut builder = tauri::Builder::default();
+    if is_protected() {
+        #[cfg(target_os = "macos")]
+        if !background {
+            mac::start_job();
+        }
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            let links: Vec<String> = argv
                 .iter()
-                .any(|argument| argument.starts_with("hardpause:"));
-            if !link && !argv.iter().any(|argument| argument == BACKGROUND) {
+                .filter(|argument| argument.starts_with("hardpause:"))
+                .cloned()
+                .collect();
+            if !links.is_empty() {
+                // On Windows the "deep-link" feature forwards them.
+                #[cfg(target_os = "macos")]
+                open_links(app, links);
+            } else if !argv.iter().any(|argument| argument == BACKGROUND) {
                 show_window(app);
             }
-        }))
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(
+        }));
+    }
+    #[cfg(windows)]
+    {
+        builder = builder.plugin(
             tauri_plugin_autostart::Builder::new()
                 .args([BACKGROUND])
                 .build(),
-        )
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(mac::app_menu);
+    }
+    let app = builder
+        .plugin(tauri_plugin_deep_link::init())
         .setup(move |app| {
             let handle = app.handle().clone();
             let data = local_data(&handle);
@@ -519,7 +706,15 @@ fn main() {
                 tray: Mutex::new(None),
                 pending_route: Mutex::new(None),
                 update: tokio::sync::Mutex::new(()),
+                #[cfg(target_os = "macos")]
+                screen_time: screen_time::Host::default(),
             });
+
+            #[cfg(target_os = "macos")]
+            if !is_protected() {
+                start_downloaded_copy(&handle);
+                return Ok(());
+            }
 
             let tray = Tray::build(&handle, on_menu, show_window)?;
             *app.state::<AppState>()
@@ -571,9 +766,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // Closing hides to the tray; browser checks keep running.
-                api.prevent_close();
-                let _ = window.hide();
+                if is_protected() {
+                    api.prevent_close();
+                    hide_window(window.app_handle());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -588,10 +784,24 @@ fn main() {
             adult_db_status,
             adult_db_refresh,
             close_notice,
+            #[cfg(target_os = "macos")]
+            open_access_settings,
+            #[cfg(target_os = "macos")]
+            screen_time_status,
+            #[cfg(target_os = "macos")]
+            screen_time_run,
+            #[cfg(target_os = "macos")]
+            screen_time_show_report,
+            #[cfg(target_os = "macos")]
+            screen_time_answer,
         ])
         .build(tauri::generate_context!())
         .expect("Hard Pause could not start");
     app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            show_window(app);
+        }
         if let RunEvent::Exit = event {
             if let Some(agent) = app
                 .state::<AppState>()

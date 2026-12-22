@@ -2,7 +2,7 @@ import { Clock, Effect, Schema, Stream } from 'effect';
 import { Component, Subscription } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { type BackendEvent, HardPauseBackend } from '../backend/Backend.ts';
-import { decodeAgentStatus, decodeUpdateProgress } from '../backend/wire.ts';
+import { decodeAgentStatus, decodeScreenTime, decodeUpdateProgress } from '../backend/wire.ts';
 import {
   addAllowed,
   addPreset,
@@ -21,14 +21,15 @@ import {
   submitAdded,
   toggleSubdomains,
 } from '../domain/editor.ts';
-import { Pane } from '../domain/model.ts';
-import { Call, RunUpdate } from './commands.ts';
+import { Pane, type ScreenTimeOperation } from '../domain/model.ts';
+import { Call, RunScreenTime, RunUpdate } from './commands.ts';
 import { Message, Model, Request } from './model.ts';
 import {
   blocks,
-  browserProtectionReady,
   canChangeBlocks,
   checking,
+  isMac,
+  lockdownReady,
   needsAppUpdate,
   serviceVersion,
   setupReady,
@@ -46,6 +47,7 @@ import {
   homePane,
   plansPane,
 } from './views/plans.ts';
+import { screenTimeDialog, screenTimeProgress } from './views/screen-time.ts';
 import { browserProtectionSetup, settingsPane } from './views/settings.ts';
 import { checkingScreen, setupScreen, sidebar } from './views/shell.ts';
 
@@ -72,14 +74,39 @@ const alerted = (model: Model, message: string): Model => ({
   dialog: { kind: 'alert', message },
 });
 
-/** A Hard Pause plan needs browser protection policies first; offer to turn them on. */
-const needsPolicies = (model: Model, mode: string) =>
-  mode === 'lockdown' && !browserProtectionReady(model);
+/** A Hard Pause plan needs Screen Time or browser policies first; offer to turn them on. */
+const needsStrongerRules = (model: Model, mode: string) =>
+  mode === 'lockdown' && !lockdownReady(model);
 
-const policySetup = (model: Model): Model => ({
+const strongerRulesSetup = (model: Model): Model => ({
   ...model,
-  dialog: { kind: 'browserProtectionSetup', safeSearch: false, foreign: [] },
+  dialog: isMac(model)
+    ? { kind: 'screenTimeSetup', filter: true, needsCode: false, code: '' }
+    : { kind: 'browserProtectionSetup', safeSearch: false, foreign: [] },
 });
+
+/** Offers a newly needed Screen Time step once, when nothing else is open. */
+const offerScreenTime = (model: Model): Model => {
+  const needed = model.screenTime?.needed;
+  if (needed === undefined) {
+    return {
+      ...model,
+      offered: undefined,
+      dialog: model.dialog?.kind === 'screenTimeUpdate' ? undefined : model.dialog,
+    };
+  }
+  return model.offered === needed ||
+    model.busy !== undefined ||
+    model.update !== undefined ||
+    model.dialog !== undefined ||
+    model.editor !== undefined
+    ? model
+    : { ...model, offered: needed, dialog: { kind: 'screenTimeUpdate' } };
+};
+
+const working = (model: Model): Model => ({ ...model, busy: 'screenTime', dialog: undefined });
+
+const run = (operation: ScreenTimeOperation) => RunScreenTime.make({ operation });
 
 const eventMessages = (event: BackendEvent): Effect.Effect<ReadonlyArray<Message>> => {
   switch (event.type) {
@@ -88,6 +115,11 @@ const eventMessages = (event: BackendEvent): Effect.Effect<ReadonlyArray<Message
     case 'agent-status':
       return decodeAgentStatus(event.status).pipe(
         Effect.map((agent) => [Message.AgentChanged({ agent })]),
+        Effect.orElseSucceed(() => []),
+      );
+    case 'screen-time':
+      return decodeScreenTime(event.status).pipe(
+        Effect.map((value) => [Message.ScreenTimeChanged({ value })]),
         Effect.orElseSucceed(() => []),
       );
     case 'navigate':
@@ -128,6 +160,7 @@ const pane = (h: H, model: Model) => {
 
 const dialog = (h: H, model: Model) => {
   const open = model.dialog;
+  if (model.busy === 'screenTime') return screenTimeProgress(h, model);
   if (open?.kind === 'alert') return alert(h, open.message);
   if (model.sync?.pairing !== undefined) return pairingSheet(h, model, model.sync.pairing);
   switch (open?.kind) {
@@ -147,6 +180,11 @@ const dialog = (h: H, model: Model) => {
       return confirmDelete(h, model, open.id);
     case 'browserProtectionSetup':
       return browserProtectionSetup(h, model, open.safeSearch, open.foreign);
+    case 'screenTimeSetup':
+    case 'screenTimeUpdate':
+    case 'screenTimeOverwrite':
+    case 'screenTimeResult':
+      return screenTimeDialog(h, model, open);
   }
 };
 
@@ -177,8 +215,13 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         : next;
     },
 
+    ScreenTimeChanged: ($, { value }) => offerScreenTime({ ...$.model, screenTime: value }),
+
     Navigated: ($, { pane, action }) => {
       const next = isPane(pane) ? { ...$.model, pane } : $.model;
+      if (action === 'restore-screen-time' && $.model.busy === undefined) {
+        return $.set(working(next)).run(run({ op: 'repair' }));
+      }
       return action === 'check-for-updates' && $.model.busy === undefined
         ? $.set({ ...next, pane: 'home', busy: 'update' }).run(call(Request.CheckForUpdate()))
         : next;
@@ -205,13 +248,14 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         autostart: reply.autostart,
         appInfo: reply.appInfo ?? $.model.appInfo,
         browserProtection: reply.browserProtection,
+        screenTime: reply.screenTime,
         adultDb: reply.adultDb ?? $.model.adultDb,
         sync: reply.sync,
         setupCompleted: $.model.setupCompleted || reply.setupCompleted,
       };
       return !next.setupCompleted && setupReady(next)
         ? $.set({ ...next, setupCompleted: true }).run(call(Request.MarkSetupCompleted()))
-        : next;
+        : offerScreenTime(next);
     },
 
     Mutated: ($, { at, snapshot, closeEditor, message }) => {
@@ -296,6 +340,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ? $.model
         : $.evolve({ busy: 'autostart' }).run(call(Request.SetAutostart({ enabled: true }))),
 
+    ClickedOpenAccessSettings: ($) => $.set($.model).run(call(Request.OpenAccessSettings())),
+
     ClickedGuidance: ($, { id }) => $.evolve({ dialog: { kind: 'guidance', id } }),
 
     // Plans
@@ -314,7 +360,9 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       const block = findBlock($.model, id);
       if (block === undefined) return $.model;
       if (!setupReady($.model)) return alerted($.model, 'Finish setup before starting a new plan.');
-      if (needsPolicies($.model, block.draft.protectionMode)) return policySetup($.model);
+      if (needsStrongerRules($.model, block.draft.protectionMode)) {
+        return strongerRulesSetup($.model);
+      }
       return $.evolve({ dialog: { kind: 'confirmStart', id } });
     },
 
@@ -407,8 +455,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       if (current === undefined || current.submitting || $.model.busy !== undefined) return $.model;
       const result = submit(current);
       if (result.kind === 'invalid') return $.evolve({ editor: result.editor });
-      if (startNow && needsPolicies($.model, result.draft.protectionMode)) {
-        return policySetup({ ...$.model, editor: result.editor });
+      if (startNow && needsStrongerRules($.model, result.draft.protectionMode)) {
+        return strongerRulesSetup({ ...$.model, editor: result.editor });
       }
       const request =
         current.mode === 'create'
@@ -455,7 +503,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ? $.model
         : $.evolve({ busy: 'update' }).run(call(Request.CheckForUpdate())),
 
-    ClickedBrowserProtectionSetup: ($) => policySetup($.model),
+    ClickedBrowserProtectionSetup: ($) => strongerRulesSetup($.model),
 
     ToggledSafeSearch: ($) =>
       $.evolve({
@@ -504,6 +552,91 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
               }),
             ),
           ),
+
+    // Screen Time
+
+    ClickedScreenTimeSetup: ($) => strongerRulesSetup($.model),
+
+    ToggledScreenTimeFilter: ($) =>
+      $.evolve({
+        dialog: (open) =>
+          open?.kind === 'screenTimeSetup' ? { ...open, filter: !open.filter } : open,
+      }),
+
+    ChangedScreenTimeCode: ($, { value }) =>
+      $.evolve({
+        dialog: (open) => (open?.kind === 'screenTimeSetup' ? { ...open, code: value } : open),
+      }),
+
+    ConfirmedScreenTimeSetup: ($) => {
+      const open = $.model.dialog;
+      if (open?.kind !== 'screenTimeSetup' || $.model.busy !== undefined) return $.model;
+      return $.set(working($.model)).run(
+        run({
+          op: 'setUp',
+          filterWebsites: open.filter,
+          currentCode: open.needsCode ? open.code : undefined,
+        }),
+      );
+    },
+
+    ClickedScreenTimeUpdate: ($) => $.evolve({ dialog: { kind: 'screenTimeUpdate' } }),
+
+    ConfirmedScreenTimeUpdate: ($) => {
+      const needed = $.model.screenTime?.needed;
+      return needed === undefined || $.model.busy !== undefined
+        ? $.evolve({ dialog: undefined })
+        : $.set(working($.model)).run(run({ op: needed }));
+    },
+
+    ClickedScreenTimeRemove: ($) =>
+      $.model.busy !== undefined ? $.model : $.set(working($.model)).run(run({ op: 'remove' })),
+
+    ConfirmedScreenTime: ($, { operation }) =>
+      $.model.busy !== undefined ? $.model : $.set(working($.model)).run(run(operation)),
+
+    ClickedLastScreenTimeCode: ($) =>
+      $.model.busy !== undefined ? $.model : $.set(working($.model)).run(run({ op: 'lastCode' })),
+
+    ClickedScreenTimeReport: ($) => $.set($.model).run(call(Request.ShowScreenTimeReport())),
+
+    ScreenTimeFinished: ($, { filter, outcome }) => {
+      const next: Model = { ...$.model, busy: undefined, refreshing: true };
+      if (outcome.needsCurrentCode) {
+        return $.set({
+          ...next,
+          dialog: { kind: 'screenTimeSetup', filter, needsCode: true, code: '' },
+        }).run(refresh(next));
+      }
+      if (outcome.overwrite !== undefined) {
+        return $.set({
+          ...next,
+          dialog: { kind: 'screenTimeOverwrite', found: outcome.overwrite },
+        }).run(refresh(next));
+      }
+      return $.set({
+        ...next,
+        dialog: {
+          kind: 'screenTimeResult',
+          message:
+            outcome.message ??
+            'Use this code ONLY on a device that still asks for it after protection was removed.',
+          failed: false,
+          hasReport: false,
+          lastCode: outcome.lastCode,
+        },
+      }).run(refresh(next));
+    },
+
+    ScreenTimeFailed: ($, { message, hasReport }) => {
+      const next: Model = {
+        ...$.model,
+        busy: undefined,
+        refreshing: true,
+        dialog: { kind: 'screenTimeResult', message, failed: true, hasReport },
+      };
+      return $.set(next).run(refresh(next));
+    },
 
     // Devices
 
@@ -554,4 +687,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
   },
 });
 
-export const App = AppNoDeps.pipe(Component.provide([Call.layer, RunUpdate.layer]));
+export const App = AppNoDeps.pipe(
+  Component.provide([Call.layer, RunUpdate.layer, RunScreenTime.layer]),
+);

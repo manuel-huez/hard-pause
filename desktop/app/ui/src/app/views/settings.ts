@@ -1,13 +1,14 @@
 import type { BrowserProtection, ForeignPolicy } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
-import { activeBlocks, isBusy, serviceHealthy } from '../status.ts';
+import { activeBlocks, isBusy, isMac, serviceHealthy } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, summaryLine, toggle } from './common.ts';
 import { deviceCards } from './devices.ts';
 import { sheet } from './plans.ts';
+import { screenTimeCard } from './screen-time.ts';
 import { statusCard } from './status.ts';
 
-// Settings (specs/app-worker-cli.md 1.10). The "Browser protection policies"
-// card replaces the Mac Screen Time card (specs/screen-time.md 3).
+// Settings (specs/app-worker-cli.md 1.10). Stronger website rules come from
+// Screen Time on Mac and from browser policies on Windows.
 
 const BENEFITS =
   'Browsers follow your plans’ website rules. Private windows and browser DNS settings that skip blocked domains are turned off.';
@@ -187,7 +188,7 @@ export const settingsPane = (h: H, model: Model) =>
       heading(h, 1, 'Settings'),
       statusCard(h, model, true),
       deviceCards(h, model),
-      browserPolicyCard(h, model),
+      isMac(model) ? screenTimeCard(h, model) : browserPolicyCard(h, model),
       adultDatabase(h, model),
       developerDetails(h, model),
     );

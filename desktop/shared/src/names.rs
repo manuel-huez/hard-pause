@@ -102,8 +102,6 @@ mod mac {
     pub const ADMIN_ENDPOINT: &str = "org.hardpause.service.admin";
     /// Posted after a plan starts, ends or changes. No data; fetch again.
     pub const RULES_CHANGED_NOTIFICATION: &str = "org.hardpause.service.rules-changed";
-    /// Posted by another copy of the app: the running app shows its window.
-    pub const SHOW_APP_NOTIFICATION: &str = "org.hardpause.app.show";
 
     /// The launchd job that keeps the app running for the enrolled user.
     pub const APP_AGENT: &str = "org.hardpause.app";

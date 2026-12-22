@@ -1,10 +1,16 @@
-//! Calls to the Hard Pause service over its pipes, and the errors the UI reads.
+//! Calls to the Hard Pause service, and the errors the UI reads.
 
 use std::time::Duration;
 
+use hard_pause_desktop::channel;
+use hard_pause_desktop::names::{
+    APP_ENDPOINT, CALL_TIMEOUT, SERVICE_ENDPOINT, UPDATE_CALL_TIMEOUT,
+};
 use hard_pause_engine::ipc::{self, Request};
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::system;
 
 /// A rejected command: `{ code, message }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -78,24 +84,27 @@ fn failure_reply(error: &hard_pause_engine::Error) -> Value {
     serde_json::to_value(ipc::Reply::failure(error)).unwrap_or(Value::Null)
 }
 
-/// Sends one main-pipe request and returns the service's JSON reply.
+/// Sends one request to the main endpoint and returns the service's JSON reply.
 pub fn call(request: &[u8]) -> Result<Value, HostError> {
-    let reply = imp::call(
-        hard_pause_desktop::names::SERVICE_ENDPOINT,
-        request,
-        hard_pause_desktop::names::CALL_TIMEOUT,
-    )?;
+    let reply = send(SERVICE_ENDPOINT, request, CALL_TIMEOUT)?;
     serde_json::from_slice(&reply)
         .map_err(|_| HostError::unavailable("The Hard Pause service returned an invalid response."))
 }
 
-/// Sends one update-pipe request and returns the reply bytes.
-pub fn call_updates(request: &[u8]) -> Result<Vec<u8>, HostError> {
-    imp::call(
-        hard_pause_desktop::names::APP_ENDPOINT,
-        request,
-        hard_pause_desktop::names::UPDATE_CALL_TIMEOUT,
-    )
+/// Sends one request to the endpoint that accepts only the app. Returns the reply bytes.
+pub fn call_app(request: &[u8]) -> Result<Vec<u8>, HostError> {
+    send(APP_ENDPOINT, request, UPDATE_CALL_TIMEOUT)
+}
+
+fn send(endpoint: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, HostError> {
+    if !system::service_installed() {
+        return Err(HostError::new(
+            "service_not_installed",
+            "Hard Pause protection is not installed.",
+        ));
+    }
+    channel::call(endpoint, request, timeout)
+        .map_err(|error| HostError::unavailable(error.to_string()))
 }
 
 /// The `list` request.
@@ -103,33 +112,6 @@ pub fn list_request() -> Vec<u8> {
     Request::Protected(ipc::ProtectedRequest::List)
         .encode()
         .unwrap_or_default()
-}
-
-#[cfg(windows)]
-mod imp {
-    use super::*;
-    use hard_pause_desktop::pipe::{self, PipeError};
-
-    pub fn call(name: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, HostError> {
-        pipe::call(name, request, timeout).map_err(|error| match error {
-            PipeError::Unavailable(_) if !crate::win::service_installed() => HostError::new(
-                "service_not_installed",
-                "Hard Pause protection is not installed.",
-            ),
-            error => HostError::unavailable(error.to_string()),
-        })
-    }
-}
-
-#[cfg(not(windows))]
-mod imp {
-    use super::*;
-
-    pub fn call(_: &str, _: &[u8], _: Duration) -> Result<Vec<u8>, HostError> {
-        Err(HostError::unavailable(
-            "The Hard Pause service runs only on Windows.",
-        ))
-    }
 }
 
 #[cfg(test)]

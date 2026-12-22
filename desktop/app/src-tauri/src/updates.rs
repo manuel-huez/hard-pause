@@ -1,5 +1,5 @@
-//! User-initiated updates. The app downloads the signed NSIS installer from the GitHub
-//! release; the service checks the signature and runs it.
+//! User-initiated updates. The app downloads the signed installer from the GitHub release;
+//! the service checks the signature and installs it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -110,7 +110,7 @@ async fn updates_call(request: UpdateRequest) -> Result<UpdateReply, HostError> 
     let bytes = request
         .encode()
         .map_err(|error| HostError::new("update_failed", error.to_string()))?;
-    let reply = tauri::async_runtime::spawn_blocking(move || service::call_updates(&bytes))
+    let reply = tauri::async_runtime::spawn_blocking(move || service::call_app(&bytes))
         .await
         .map_err(|error| HostError::unavailable(error.to_string()))??;
     let reply: UpdateReply = serde_json::from_slice(&reply).map_err(|_| {

@@ -112,6 +112,8 @@ const title = (action: ProtectionAction): string => {
       return 'Protection needs an update';
     case 'unreadableBrowser':
       return action.warning;
+    case 'allowAccess':
+      return 'Hard Pause cannot check browser pages';
     case 'retryBrowsers':
       return 'Browser checks could not be confirmed';
     case 'browserPolicies':
@@ -131,9 +133,11 @@ const detail = (model: Model, action: ProtectionAction): string => {
     case 'finishUpdate':
       return 'The protection service is newer than this app.';
     case 'updateProtection':
-      return 'This app has a newer protection service. One Windows administrator approval is needed.';
+      return 'This app has a newer protection service. One administrator approval is needed.';
     case 'unreadableBrowser':
       return 'Some website rules may not apply. Return to the browser and open a webpage. Hard Pause will check again.';
+    case 'allowAccess':
+      return 'Turn on Hard Pause in the Accessibility list in System Settings.';
     case 'retryBrowsers':
       return 'Hard Pause Browser Protection did not answer.';
     case 'browserPolicies':
@@ -163,6 +167,11 @@ const actionButton = (h: H, model: Model, action: ProtectionAction) => {
           });
     case 'unreadableBrowser':
       return false;
+    case 'allowAccess':
+      return button(h, 'Open Accessibility Settings', Message.ClickedOpenAccessSettings(), {
+        primary: true,
+        disabled,
+      });
     case 'retryBrowsers':
       return button(h, 'Retry browser checks', Message.ClickedRetryBrowsers(), { primary: true });
     case 'enableLogin':

@@ -70,6 +70,14 @@ pub struct Configuration {
 }
 
 impl Configuration {
+    /// True while `block` needs the code or the websites in Screen Time.
+    pub fn is_used_by(&self, block: &BlockSnapshot) -> bool {
+        !matches!(block.phase, Phase::Inactive {})
+            && (self.keeps_code_for_legacy_plans == Some(true)
+                || block.draft.protection_mode == ProtectionMode::Lockdown
+                || (self.enables_adult_filter && has_website_rules(&block.draft.rules)))
+    }
+
     fn validate(&self) -> Result<(), ScreenTimeError> {
         let delay = self.full_unlock_delay;
         if delay.is_finite() && (delay == 0.0 || (MINIMUM_DELAY..=MAXIMUM_DELAY).contains(&delay)) {
@@ -258,14 +266,9 @@ impl ScreenTimeState {
     }
 
     fn depends_on(&self, block: &BlockSnapshot) -> bool {
-        if matches!(block.phase, Phase::Inactive {}) {
-            return false;
-        }
         self.configuration
             .as_ref()
-            .is_some_and(|value| value.keeps_code_for_legacy_plans == Some(true))
-            || block.draft.protection_mode == ProtectionMode::Lockdown
-            || (self.filters_websites() && has_website_rules(&block.draft.rules))
+            .is_some_and(|configuration| configuration.is_used_by(block))
     }
 
     /// The code may leave Screen Time: nothing uses it and normal protection is healthy.

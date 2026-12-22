@@ -103,3 +103,24 @@ it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, serviceInst
     }),
   );
 });
+
+const MacTest = Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, platform: 'mac' }));
+
+it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
+  it.effect('sets up Screen Time and asks for the current code', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.expect(Locator.text('Protection is ready.')).toExist();
+      yield* play.click('Settings');
+      yield* play.click('Set up Screen Time');
+      yield* play.click('Continue');
+      yield* play.type(HtmlLocator.label('Current Screen Time code'), '1234');
+      yield* play.click('Continue');
+      yield* play.expect(Locator.text('The private Screen Time code is set.')).toExist();
+      yield* play.click('OK');
+      yield* play.expect(Locator.text('On')).toExist();
+      yield* play.click('Remove Screen Time protection');
+      yield* play.expect(Locator.text('The Screen Time code was removed.')).toExist();
+    }),
+  );
+});

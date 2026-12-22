@@ -2,12 +2,15 @@
 
 use std::ptr::{self, NonNull};
 
-use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement};
+use objc2_application_services::{
+    kAXTrustedCheckOptionPrompt, AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
+    AXUIElement,
+};
 use objc2_core_foundation::{
-    kCFBooleanTrue, CFArray, CFBoolean, CFEqual, CFHash, CFRetained, CFString, CFType, CFURL,
+    CFArray, CFBoolean, CFDictionary, CFEqual, CFHash, CFRetained, CFString, CFType, CFURL,
 };
 
-/// A browser that stops responding must not block every other check.
+/// An app that stops responding must not block every other check.
 const TIMEOUT_SECONDS: f32 = 1.0;
 
 #[derive(Clone)]
@@ -24,6 +27,18 @@ pub(crate) fn trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+/// Shows Apple's question about Accessibility access, once, and lists the app in System
+/// Settings.
+pub(crate) fn ask_for_trust() {
+    let options = CFDictionary::from_slices(
+        // SAFETY: the constant exists for the life of the process.
+        &[unsafe { kAXTrustedCheckOptionPrompt }],
+        &[CFBoolean::new(true)],
+    );
+    // SAFETY: the dictionary has the documented key and value.
+    unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) };
+}
+
 impl Element {
     pub(crate) fn application(pid: i32) -> Self {
         // SAFETY: any pid is allowed; calls on a wrong one fail.
@@ -32,6 +47,12 @@ impl Element {
             element.set_messaging_timeout(TIMEOUT_SECONDS);
             Self(element)
         }
+    }
+
+    /// The whole screen, for the element that has the keyboard focus.
+    pub(crate) fn system_wide() -> Self {
+        // SAFETY: plain call without arguments.
+        Self(unsafe { AXUIElement::new_system_wide() })
     }
 
     pub(crate) fn raw(&self) -> &AXUIElement {
@@ -65,23 +86,26 @@ impl Element {
     }
 
     pub(crate) fn element(&self, name: &str) -> Option<Self> {
-        self.get(name).ok()?.downcast().ok().map(Self)
+        self.get(name).ok().and_then(Self::from_value)
+    }
+
+    pub(crate) fn from_value(value: CFRetained<CFType>) -> Option<Self> {
+        value.downcast().ok().map(Self)
+    }
+
+    /// The elements of an array value; `None` when `value` is not an array.
+    pub(crate) fn list(value: CFRetained<CFType>) -> Option<Vec<Self>> {
+        let array = value.downcast::<CFArray>().ok()?;
+        // SAFETY: every Core Foundation array from Accessibility holds CF objects.
+        let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
+        Some(array.iter().filter_map(Self::from_value).collect())
     }
 
     pub(crate) fn children(&self) -> Vec<Self> {
-        let Some(array) = self
-            .get("AXChildren")
+        self.get("AXChildren")
             .ok()
-            .and_then(|value| value.downcast::<CFArray>().ok())
-        else {
-            return Vec::new();
-        };
-        // SAFETY: every Core Foundation array from Accessibility holds CF objects.
-        let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
-        array
-            .iter()
-            .filter_map(|child| child.downcast::<AXUIElement>().ok().map(Self))
-            .collect()
+            .and_then(Self::list)
+            .unwrap_or_default()
     }
 
     /// A string attribute. A URL gives its text.
@@ -108,8 +132,11 @@ impl Element {
     }
 
     pub(crate) fn enable(&self, name: &str) -> bool {
-        // SAFETY: the constant exists for the life of the process.
-        unsafe { kCFBooleanTrue }.is_some_and(|value| self.set(name, value.as_ref()))
+        self.set_flag(name, true)
+    }
+
+    pub(crate) fn set_flag(&self, name: &str, on: bool) -> bool {
+        self.set(name, CFBoolean::new(on).as_ref())
     }
 
     fn set(&self, name: &str, value: &CFType) -> bool {
@@ -125,6 +152,19 @@ impl Element {
                 .is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable))
         };
         result == AXError::Success && settable != 0
+    }
+
+    /// `None` when the attributes cannot be read.
+    pub(crate) fn has_attribute(&self, name: &str) -> Option<bool> {
+        let mut names: *const CFArray = ptr::null();
+        // SAFETY: the out pointer is valid, and a copied array is owned by the caller. It
+        // holds only strings.
+        unsafe {
+            let result = self.0.copy_attribute_names(NonNull::from(&mut names));
+            let names = CFRetained::from_raw(NonNull::new(names.cast_mut())?);
+            let names = CFRetained::cast_unchecked::<CFArray<CFString>>(names);
+            (result == AXError::Success).then(|| names.iter().any(|it| it.to_string() == name))
+        }
     }
 
     pub(crate) fn has_action(&self, name: &str) -> bool {

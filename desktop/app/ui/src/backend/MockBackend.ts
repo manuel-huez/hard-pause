@@ -8,6 +8,7 @@ import { type Backend, BackendError, type BackendEvent, HardPauseBackend } from 
 // Effect Clock, so tests can move time with TestClock.
 
 export interface MockOptions {
+  readonly platform?: 'mac' | 'windows';
   /** Start with the service installed, sign-in start on and setup completed. */
   readonly ready?: boolean;
   /** Real seconds per plan second; 60 makes a 5-minute wait last 5 seconds. */
@@ -88,6 +89,7 @@ const onlyGrows = (next: WireDraft, previous: WireDraft) =>
 
 export const makeMockBackend = (options: MockOptions = {}) =>
   Effect.gen(function* () {
+    const mac = options.platform === 'mac';
     const scale = options.timeScale ?? 1;
     const latency = options.latencyMs ?? 0;
     const records: Array<Record_> = [];
@@ -99,6 +101,10 @@ export const makeMockBackend = (options: MockOptions = {}) =>
       phase: 'inactive' | 'active' | 'waitingForFullUnlock' | 'readyForRelease';
       safeSearch: boolean;
     } = { phase: 'inactive', safeSearch: false };
+    let screenTime: { phase: 'inactive' | 'active'; filtersWebsites: boolean } = {
+      phase: 'inactive',
+      filtersWebsites: false,
+    };
     const otherDevice = { id: 'mock-mac', name: 'Studio MacBook', platform: 'mac' };
     let paired = false;
     let pairing: 'compare' | 'confirmed' | undefined;
@@ -329,10 +335,13 @@ export const makeMockBackend = (options: MockOptions = {}) =>
               'An active block can only gain rules. It cannot be weakened or deleted.',
             );
           }
-          if (record!.draft.protectionMode === 'lockdown' && browserPolicies.phase !== 'active') {
+          if (
+            record!.draft.protectionMode === 'lockdown' &&
+            (mac ? screenTime : browserPolicies).phase !== 'active'
+          ) {
             return fail(
               'service_error',
-              'Turn on browser protection policies before starting a Hard Pause plan.',
+              'Turn on stronger website rules before starting a Hard Pause plan.',
             );
           }
           record!.activation = { startedAt: at };
@@ -437,6 +446,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
             ),
       agentStatus: Effect.sync(() => ({
         running: true,
+        ...(mac ? { access: true } : {}),
         browsers: [
           {
             id: 'msedge',
@@ -461,13 +471,50 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           serviceInstalled = true;
         }),
       ),
-      autostartGet: Effect.sync(() => autostart),
+      autostartGet: Effect.sync(() => mac || autostart),
       autostartSet: (enabled) =>
         Effect.sync(() => {
           autostart = enabled;
           return autostart;
         }),
-      appInfo: Effect.succeed({ version: '0.3.0', build: 300, serviceVersion: '19' }),
+      appInfo: Effect.succeed({
+        version: '0.3.0',
+        build: 300,
+        serviceVersion: '19',
+        platform: mac ? 'mac' : 'windows',
+      }),
+      openAccessSettings: Effect.void,
+      screenTimeStatus: Effect.sync(() => ({
+        ...screenTime,
+        fullUnlockDelay: 0,
+        inUse: records.some(
+          (record) => record.activation && record.draft.protectionMode === 'lockdown',
+        ),
+        backup: screenTime.phase === 'active' ? { state: 'saved' } : undefined,
+      })),
+      screenTimeRun: (operation) =>
+        Effect.andThen(
+          wait,
+          Effect.sync(() => {
+            switch (operation.op) {
+              case 'setUp':
+                if (operation.currentCode === undefined) return { needsCurrentCode: true };
+                screenTime = { phase: 'active', filtersWebsites: operation.filterWebsites };
+                return { needsCurrentCode: false, message: 'The private Screen Time code is set.' };
+              case 'remove':
+                screenTime = { phase: 'inactive', filtersWebsites: false };
+                return { needsCurrentCode: false, message: 'The Screen Time code was removed.' };
+              case 'lastCode':
+                return { needsCurrentCode: false, lastCode: '4821' };
+              default:
+                return {
+                  needsCurrentCode: false,
+                  message: 'Screen Time website limits are up to date.',
+                };
+            }
+          }),
+        ),
+      screenTimeShowReport: Effect.void,
       updateCheck: Effect.andThen(
         wait,
         Effect.succeed({

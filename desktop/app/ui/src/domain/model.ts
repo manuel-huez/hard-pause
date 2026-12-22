@@ -90,12 +90,14 @@ export const AgentBrowser = Schema.Struct({
   status: Schema.String,
 });
 
-/** The tray agent that checks browser tabs (the Windows "browser worker"). */
+/** The part of the app that checks browser tabs. */
 export const AgentStatus = Schema.Struct({
   running: Schema.Boolean,
   browsers: Schema.Array(AgentBrowser),
   browserReadWarning: Schema.optional(Schema.String),
   pausePageURL: Schema.optional(Schema.String),
+  /** On Mac: whether the user allowed Hard Pause in Accessibility. */
+  access: Schema.optional(Schema.Boolean),
 });
 export type AgentStatus = typeof AgentStatus.Type;
 
@@ -104,6 +106,7 @@ export const AppInfo = Schema.Struct({
   build: Schema.Number,
   /** The service contract version bundled with this app, such as "19". */
   serviceVersion: Schema.String,
+  platform: Schema.Literals(['mac', 'windows']),
 });
 export type AppInfo = typeof AppInfo.Type;
 
@@ -129,7 +132,7 @@ export const ForeignPolicy = Schema.Struct({
 });
 export type ForeignPolicy = typeof ForeignPolicy.Type;
 
-/** Windows replacement for Screen Time protection: machine browser policies the service owns. */
+/** On Windows: browser policies that the service owns. */
 export const BrowserProtection = Schema.Struct({
   phase: BrowserProtectionPhase,
   /** 0 means protection ends with its last dependent plan. */
@@ -142,6 +145,54 @@ export const BrowserProtection = Schema.Struct({
   issues: Schema.Array(Issue),
 });
 export type BrowserProtection = typeof BrowserProtection.Type;
+
+export const WebsiteEntries = Schema.Struct({
+  restricted: Schema.Array(Schema.String),
+  allowed: Schema.Array(Schema.String),
+});
+export type WebsiteEntries = typeof WebsiteEntries.Type;
+
+/** On Mac: Screen Time with a private code that the service keeps. */
+export const ScreenTime = Schema.Struct({
+  phase: Schema.Literals(['pendingSetup', ...BrowserProtectionPhase.literals]),
+  /** 0 means protection ends with its last dependent plan. */
+  fullUnlockDelay: Schema.Number,
+  remainingDelay: Schema.optional(Schema.Number),
+  filtersWebsites: Schema.Boolean,
+  /** An active plan needs it. */
+  inUse: Schema.Boolean,
+  needed: Schema.optional(Schema.Literals(['repair', 'remove', 'syncWebsites'])),
+  backup: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(['saved', 'restorable', 'unavailable']),
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
+  /** The step that runs now in System Settings. */
+  activity: Schema.optional(Schema.String),
+});
+export type ScreenTime = typeof ScreenTime.Type;
+
+export const ScreenTimeOperation = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal('setUp'),
+    filterWebsites: Schema.Boolean,
+    currentCode: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({ op: Schema.Literal('syncWebsites'), replace: Schema.optional(WebsiteEntries) }),
+  Schema.Struct({ op: Schema.Literals(['repair', 'remove', 'restoreBackup', 'lastCode']) }),
+]);
+export type ScreenTimeOperation = typeof ScreenTimeOperation.Type;
+
+export const ScreenTimeOutcome = Schema.Struct({
+  message: Schema.optional(Schema.String),
+  /** Screen Time has another code: ask for it and run setup again. */
+  needsCurrentCode: Schema.Boolean,
+  /** Ask before these entries go, then sync again with them. */
+  overwrite: Schema.optional(WebsiteEntries),
+  lastCode: Schema.optional(Schema.String),
+});
+export type ScreenTimeOutcome = typeof ScreenTimeOutcome.Type;
 
 export const Device = Schema.Struct({
   id: Schema.String,

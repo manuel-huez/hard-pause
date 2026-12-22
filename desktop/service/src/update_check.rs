@@ -28,10 +28,11 @@ impl Version {
 }
 
 const INSTALLER_PREFIX: &str = "HardPause_";
-#[cfg(any(windows, test))]
+#[cfg(not(test))]
+use hard_pause_desktop::update::INSTALLER_SUFFIX;
+/// The signed test file has this name.
+#[cfg(test)]
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
-#[cfg(all(target_os = "macos", not(test)))]
-const INSTALLER_SUFFIX: &str = "_macos.zip";
 
 /// The version in a release installer name, `HardPause_<version>_x64-setup.exe` or
 /// `HardPause_<version>_macos.zip`.

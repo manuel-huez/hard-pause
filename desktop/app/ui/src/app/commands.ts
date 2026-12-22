@@ -6,12 +6,14 @@ import {
   decodeAgentStatus,
   decodeAppInfo,
   decodeBrowserProtectionReply,
+  decodeScreenTime,
+  decodeScreenTimeOutcome,
   decodeSnapshotReply,
   decodeSyncReply,
   decodeUpdateCheck,
   encodeDraft,
 } from '../backend/wire.ts';
-import type { Draft, Snapshot } from '../domain/model.ts';
+import { type Draft, ScreenTimeOperation, type Snapshot } from '../domain/model.ts';
 import { Message, Request, type ServiceState } from './model.ts';
 
 const serviceState = (error: BackendError): ServiceState =>
@@ -68,14 +70,21 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
       const optional = <A>(effect: Effect.Effect<A, BackendError>) =>
         Effect.map(Effect.option(effect), Option.getOrUndefined);
 
+      const appInfo = Effect.flatMap(backend.appInfo, decodeAppInfo);
+      const onlyOn = <A>(platform: 'mac' | 'windows', effect: Effect.Effect<A, BackendError>) =>
+        Effect.flatMap(optional(appInfo), (info) =>
+          info?.platform === platform ? optional(effect) : Effect.succeed(undefined),
+        );
+
       const refresh = (looking: boolean) =>
         Effect.gen(function* () {
           const [
             list,
             agent,
             autostart,
-            appInfo,
+            info,
             browserProtection,
+            screenTime,
             adultDb,
             sync,
             setupCompleted,
@@ -84,12 +93,14 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
               Effect.result(service('list')),
               optional(Effect.flatMap(backend.agentStatus, decodeAgentStatus)),
               optional(backend.autostartGet),
-              optional(Effect.flatMap(backend.appInfo, decodeAppInfo)),
-              optional(
+              optional(appInfo),
+              onlyOn(
+                'windows',
                 backend
                   .serviceCall('browserProtectionStatus')
                   .pipe(Effect.flatMap(decodeBrowserProtectionReply)),
               ),
+              onlyOn('mac', Effect.flatMap(backend.screenTimeStatus, decodeScreenTime)),
               optional(Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase)),
               optional(
                 backend
@@ -109,8 +120,9 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             snapshot: list._tag === 'Success' ? list.success : undefined,
             agent,
             autostart,
-            appInfo,
+            appInfo: info,
             browserProtection,
+            screenTime,
             adultDb,
             sync,
             setupCompleted,
@@ -212,7 +224,7 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             return backend.installService.pipe(
               Effect.as(Message.HostDone({})),
               Effect.catch((error: BackendError) =>
-                // A cancelled Windows approval is not an error.
+                // A cancelled approval is not an error.
                 Effect.succeed(
                   Message.HostDone({
                     message: error.code === 'cancelled' ? undefined : error.message,
@@ -239,6 +251,18 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
                   Effect.succeed(Message.HostDone({ message: messageOf(error) })),
                 ),
               );
+          case 'OpenAccessSettings':
+          case 'ShowScreenTimeReport':
+            return (
+              request._tag === 'OpenAccessSettings'
+                ? backend.openAccessSettings
+                : backend.screenTimeShowReport
+            ).pipe(
+              Effect.as(Message.HostDone({})),
+              Effect.catch((error: BackendError) =>
+                Effect.succeed(Message.HostDone({ message: error.message })),
+              ),
+            );
           case 'RefreshAdultList':
             return backend.adultDbRefresh.pipe(
               Effect.flatMap(decodeAdultDatabase),
@@ -278,6 +302,37 @@ export class RunUpdate extends Command.Service<RunUpdate>()('hardpause/RunUpdate
             Effect.succeed(
               Message.UpdateProgressed({
                 progress: { step: 'prepare', state: 'failed', message: error.message },
+              }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
+/** Runs one Screen Time operation beside `Call`, so that refreshes go on meanwhile. */
+export class RunScreenTime extends Command.Service<RunScreenTime>()('hardpause/RunScreenTime', {
+  args: { operation: ScreenTimeOperation },
+  success: Message,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const backend = yield* HardPauseBackend;
+      return ({ operation }: { readonly operation: ScreenTimeOperation }) =>
+        backend.screenTimeRun(operation).pipe(
+          Effect.flatMap(decodeScreenTimeOutcome),
+          Effect.map((outcome) =>
+            Message.ScreenTimeFinished({
+              filter: operation.op === 'setUp' && operation.filterWebsites,
+              outcome,
+            }),
+          ),
+          Effect.catch((error: BackendError) =>
+            Effect.succeed(
+              Message.ScreenTimeFailed({
+                message: error.message,
+                hasReport: error.code === 'screen_time_report',
               }),
             ),
           ),

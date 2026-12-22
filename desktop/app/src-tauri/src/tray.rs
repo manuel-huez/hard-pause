@@ -27,7 +27,8 @@ pub struct View {
     pub status: String,
     pub plans: String,
     pub icon: Icon,
-    /// Black icons for a light taskbar, white icons for a dark one.
+    /// Black icons for a light taskbar, white icons for a dark one. A Mac colors the black
+    /// ones itself.
     pub light_taskbar: bool,
     pub tooltip: String,
 }
@@ -119,10 +120,10 @@ impl Tray {
             ],
         )?;
         let icon = TrayIconBuilder::with_id("main")
-            .icon(image(Icon::Inactive, true))
+            .icon_templated(image(Icon::Inactive, true))
             .tooltip("Hard Pause")
             .menu(&menu)
-            .show_menu_on_left_click(false)
+            .show_menu_on_left_click(cfg!(target_os = "macos"))
             .on_menu_event(move |app, event| on_menu(app, event.id().as_ref()))
             .on_tray_icon_event(move |tray, event| {
                 if let TrayIconEvent::Click {
@@ -131,7 +132,10 @@ impl Tray {
                     ..
                 } = event
                 {
-                    on_click(tray.app_handle());
+                    // On Mac a click opens the menu.
+                    if cfg!(windows) {
+                        on_click(tray.app_handle());
+                    }
                 }
             })
             .build(app)?;
@@ -149,9 +153,8 @@ impl Tray {
         }
         let _ = self.status.set_text(&view.status);
         let _ = self.plans.set_text(&view.plans);
-        let _ = self
-            .icon
-            .set_icon(Some(image(view.icon, view.light_taskbar)));
+        let icon = Some(image(view.icon, view.light_taskbar));
+        let _ = self.icon.set_icon_templated(icon);
         let _ = self.icon.set_tooltip(Some(&view.tooltip));
         self.shown = Some(view);
     }

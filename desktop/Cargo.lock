@@ -1843,6 +1843,7 @@ name = "hard-pause-agent"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "hard-pause-core",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -1850,8 +1851,10 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
+ "plist",
  "serde",
  "serde_json",
+ "url",
  "windows 0.101.0",
  "windows-registry 0.101.0",
 ]
@@ -1865,8 +1868,13 @@ dependencies = [
  "hard-pause-core",
  "hard-pause-desktop",
  "hard-pause-engine",
+ "libc",
+ "objc2",
+ "objc2-foundation",
+ "plist",
  "psl",
  "reqwest",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

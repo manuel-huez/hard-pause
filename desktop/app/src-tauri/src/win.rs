@@ -2,10 +2,11 @@
 //! presence check, the rules-changed event and the taskbar theme.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
 use std::time::Duration;
 
-use hard_pause_desktop::names::{RULES_CHANGED_EVENT, SERVICE_NAME};
+use hard_pause_desktop::names::{
+    CLI_EXECUTABLE, RULES_CHANGED_EVENT, SERVICE_EXECUTABLE, SERVICE_NAME,
+};
 use hard_pause_desktop::security::is_owned_by_system;
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -101,8 +102,12 @@ const INSTALL_FAILED: &str =
 
 /// Runs `hard-pause-service.exe install --enroll-sid <user> --client <app> --client <cli>`
 /// with one administrator approval and waits for it. A declined approval is `cancelled`.
-pub fn install_service(service: &Path, app: &Path, cli: &Path) -> Result<(), HostError> {
-    for file in [service, app, cli] {
+pub fn install_service() -> Result<(), HostError> {
+    let app = std::env::current_exe()
+        .map_err(|error| HostError::new("install_failed", error.to_string()))?;
+    let service = app.with_file_name(SERVICE_EXECUTABLE);
+    let cli = app.with_file_name(CLI_EXECUTABLE);
+    for file in [&service, &app, &cli] {
         if !file.is_file() {
             return Err(HostError::new(
                 "installer_missing",

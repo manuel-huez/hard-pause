@@ -11,13 +11,19 @@ use hard_pause_engine::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The end of a release file name: `HardPause_<version>` and this.
+#[cfg(windows)]
+pub const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
+#[cfg(target_os = "macos")]
+pub const INSTALLER_SUFFIX: &str = "_macos.zip";
+
 pub const INSTALLATION_STATUS_OP: &str = "installationStatus";
 pub const REQUEST_UPDATE_OP: &str = "requestUpdate";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestUpdate {
-    /// The downloaded NSIS installer.
+    /// The downloaded installer (Windows) or zipped app (Mac).
     pub installer_path: String,
     pub signature: String,
 }

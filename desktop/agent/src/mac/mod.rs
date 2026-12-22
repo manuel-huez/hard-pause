@@ -5,6 +5,7 @@ mod ax;
 mod events;
 mod process;
 mod scan;
+pub mod screen_time;
 
 use std::collections::VecDeque;
 use std::process::Command;

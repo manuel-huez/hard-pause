@@ -25,6 +25,8 @@ mod schedule;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::screen_time;
 #[cfg(windows)]
 mod win;
 

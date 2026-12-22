@@ -12,13 +12,15 @@ pub struct Navigate {
 }
 
 impl Navigate {
-    pub const HOME: Self = Self {
-        pane: "home",
-        action: None,
-    };
     pub const CHECK_FOR_UPDATES: Self = Self {
         pane: "home",
         action: Some("check-for-updates"),
+    };
+    /// The UI asks first, then restores Screen Time.
+    #[cfg(target_os = "macos")]
+    pub const RESTORE_SCREEN_TIME: Self = Self {
+        pane: "home",
+        action: Some("restore-screen-time"),
     };
     pub const SETTINGS: Self = Self {
         pane: "settings",
@@ -30,7 +32,6 @@ impl Navigate {
 ///
 /// - `hardpause://check-for-updates`: Home, then check for updates.
 /// - `hardpause://browser-access/<id>`: Settings. No user, password, query or fragment.
-/// - `hardpause://restore-screen-time`: Home. Windows has no Screen Time.
 pub fn route(link: &str) -> Option<Navigate> {
     let url = Url::parse(link).ok()?;
     if url.scheme() != "hardpause"
@@ -49,7 +50,6 @@ pub fn route(link: &str) -> Option<Navigate> {
         .collect();
     match (url.host_str()?, path.as_slice()) {
         ("check-for-updates", []) => Some(Navigate::CHECK_FOR_UPDATES),
-        ("restore-screen-time", []) => Some(Navigate::HOME),
         ("browser-access", [id]) if !id.is_empty() => Some(Navigate::SETTINGS),
         _ => None,
     }
@@ -68,10 +68,6 @@ mod tests {
         assert_eq!(
             route("hardpause://browser-access/accessibility"),
             Some(Navigate::SETTINGS)
-        );
-        assert_eq!(
-            route("hardpause://restore-screen-time"),
-            Some(Navigate::HOME)
         );
         for rejected in [
             "hardpause://browser-access",

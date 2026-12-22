@@ -39,14 +39,17 @@ export const serviceHealthy = (model: Model): boolean =>
   model.snapshot.protection.isEnforcing &&
   model.snapshot.protection.issues.length === 0;
 
+export const isMac = (model: Model): boolean => model.appInfo?.platform === 'mac';
+
 /** Setup step 1: the healthy service at the bundled version. */
 export const setupServiceReady = (model: Model): boolean =>
   serviceHealthy(model) && serviceVersion(model) === 'current';
 
-/** Setup step 2: the tray agent runs, has its pause page, and can read every open browser. */
+/** Setup step 2: the browser checks run, may read other apps, have its pause page, and can read every open browser. */
 export const browserChecksReady = (model: Model): boolean =>
   model.agent !== undefined &&
   model.agent.running &&
+  model.agent.access !== false &&
   model.agent.pausePageURL !== undefined &&
   model.agent.browserReadWarning === undefined &&
   model.agent.browsers.every((browser) => !browser.running || browser.readable);
@@ -83,6 +86,7 @@ export type ProtectionAction =
   | { readonly kind: 'finishUpdate' }
   | { readonly kind: 'updateProtection' }
   | { readonly kind: 'unreadableBrowser'; readonly warning: string }
+  | { readonly kind: 'allowAccess' }
   | { readonly kind: 'retryBrowsers' }
   | { readonly kind: 'browserPolicies'; readonly message: string }
   | { readonly kind: 'enableLogin' };
@@ -107,7 +111,11 @@ export const protectionStatus = (model: Model): ProtectionStatus => {
   if (!browserChecksReady(model)) {
     const warning = model.agent?.browserReadWarning;
     actions.push(
-      warning === undefined ? { kind: 'retryBrowsers' } : { kind: 'unreadableBrowser', warning },
+      model.agent?.access === false
+        ? { kind: 'allowAccess' }
+        : warning === undefined
+          ? { kind: 'retryBrowsers' }
+          : { kind: 'unreadableBrowser', warning },
     );
   }
   if (model.autostart !== true) actions.push({ kind: 'enableLogin' });
@@ -124,8 +132,9 @@ export const stillOn = (model: Model): string | undefined => {
   return parts.length === 0 ? undefined : `Still on: ${parts.join(' and ')}.`;
 };
 
-/** A Hard Pause plan needs browser protection policies on, as the service checks on start. */
-export const browserProtectionReady = (model: Model): boolean => {
+/** A Hard Pause plan needs Screen Time or browser policies on, as the service checks on start. */
+export const lockdownReady = (model: Model): boolean => {
+  if (isMac(model)) return model.screenTime?.phase === 'active';
   const protection = model.browserProtection;
   return (
     protection !== undefined &&

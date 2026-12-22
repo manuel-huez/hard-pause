@@ -8,6 +8,8 @@ import {
   ForeignPolicy,
   type Phase,
   type Snapshot,
+  ScreenTime,
+  ScreenTimeOutcome,
   SyncStatus,
   UpdateProgress,
 } from '../domain/model.ts';
@@ -196,6 +198,8 @@ export const decodeSyncReply = (input: unknown) =>
   reply(input).pipe(Effect.flatMap((value) => decode(SyncStatus, 'device sync')(value.sync)));
 
 export const decodeAgentStatus = decode(AgentStatus, 'browser checks');
+export const decodeScreenTime = decode(ScreenTime, 'Screen Time');
+export const decodeScreenTimeOutcome = decode(ScreenTimeOutcome, 'Screen Time');
 export const decodeAppInfo = decode(AppInfo, 'app');
 export const decodeAdultDatabase = decode(AdultDatabase, 'adult website list');
 export const decodeUpdateProgress = decode(UpdateProgress, 'update');

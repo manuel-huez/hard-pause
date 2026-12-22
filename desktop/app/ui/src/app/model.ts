@@ -10,9 +10,13 @@ import {
   ForeignPolicy,
   Pane,
   ProtectionMode,
+  ScreenTime,
+  ScreenTimeOperation,
+  ScreenTimeOutcome,
   Snapshot,
   SyncStatus,
   UpdateProgress,
+  WebsiteEntries,
 } from '../domain/model.ts';
 
 export const ServiceState = Schema.Literals(['checking', 'ready', 'unavailable', 'notInstalled']);
@@ -24,6 +28,7 @@ export const Busy = Schema.Literals([
   'autostart',
   'adultList',
   'browserProtection',
+  'screenTime',
   'update',
   'sync',
 ]);
@@ -43,6 +48,21 @@ export const Dialog = Schema.Union([
     /** Policies another program set; non-empty once the service asked to replace them. */
     foreign: Schema.Array(ForeignPolicy),
   }),
+  Schema.Struct({
+    kind: Schema.Literal('screenTimeSetup'),
+    filter: Schema.Boolean,
+    needsCode: Schema.Boolean,
+    code: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal('screenTimeUpdate') }),
+  Schema.Struct({ kind: Schema.Literal('screenTimeOverwrite'), found: WebsiteEntries }),
+  Schema.Struct({
+    kind: Schema.Literal('screenTimeResult'),
+    message: Schema.String,
+    failed: Schema.Boolean,
+    hasReport: Schema.Boolean,
+    lastCode: Schema.optional(Schema.String),
+  }),
 ]);
 export type Dialog = typeof Dialog.Type;
 
@@ -58,6 +78,9 @@ export const Model = Schema.Struct({
   autostart: Schema.optional(Schema.Boolean),
   appInfo: Schema.optional(AppInfo),
   browserProtection: Schema.optional(BrowserProtection),
+  screenTime: Schema.optional(ScreenTime),
+  /** The needed step that the app already offered, so that "Not now" is respected. */
+  offered: Schema.optional(Schema.String),
   adultDb: Schema.optional(AdultDatabase),
   sync: Schema.optional(SyncStatus),
   setupCompleted: Schema.Boolean,
@@ -103,6 +126,8 @@ export const Request = UiSchema.TaggedEnum({
     op: Schema.Literals(['beginPairing', 'confirmPairing', 'cancelPairing', 'removeDevice']),
     id: Schema.optional(Schema.String),
   },
+  OpenAccessSettings: {},
+  ShowScreenTimeReport: {},
   RefreshAdultList: {},
   MarkSetupCompleted: {},
   CheckForUpdate: {},
@@ -115,6 +140,7 @@ export const Message = UiSchema.TaggedEnum({
   PollDue: {},
   RulesChanged: {},
   AgentChanged: { agent: AgentStatus },
+  ScreenTimeChanged: { value: ScreenTime },
   Navigated: { pane: Schema.String, action: Schema.optional(Schema.String) },
   UpdateProgressed: { progress: UpdateProgress },
   // Replies
@@ -127,6 +153,7 @@ export const Message = UiSchema.TaggedEnum({
     autostart: Schema.optional(Schema.Boolean),
     appInfo: Schema.optional(AppInfo),
     browserProtection: Schema.optional(BrowserProtection),
+    screenTime: Schema.optional(ScreenTime),
     adultDb: Schema.optional(AdultDatabase),
     sync: Schema.optional(SyncStatus),
     setupCompleted: Schema.Boolean,
@@ -141,6 +168,8 @@ export const Message = UiSchema.TaggedEnum({
   AutostartChanged: { enabled: Schema.Boolean },
   BrowserProtectionChanged: { value: BrowserProtection },
   BrowserProtectionConflict: { foreign: Schema.Array(ForeignPolicy) },
+  ScreenTimeFinished: { filter: Schema.Boolean, outcome: ScreenTimeOutcome },
+  ScreenTimeFailed: { message: Schema.String, hasReport: Schema.Boolean },
   SyncChanged: { value: SyncStatus },
   AdultListChanged: { value: AdultDatabase },
   UpdateChecked: { available: Schema.Boolean },
@@ -151,6 +180,7 @@ export const Message = UiSchema.TaggedEnum({
   ClickedInstallService: {},
   ClickedEnableAutostart: {},
   ClickedRetryBrowsers: {},
+  ClickedOpenAccessSettings: {},
   ClickedGuidance: { id: Schema.String },
   // Plans
   ClickedNewPlan: {},
@@ -192,6 +222,17 @@ export const Message = UiSchema.TaggedEnum({
   ConfirmedBrowserProtectionSetup: {},
   ClickedBrowserProtectionEnd: {},
   ClickedBrowserProtectionRelease: {},
+  // Screen Time
+  ClickedScreenTimeSetup: {},
+  ToggledScreenTimeFilter: {},
+  ChangedScreenTimeCode: { value: Schema.String },
+  ConfirmedScreenTimeSetup: {},
+  ClickedScreenTimeUpdate: {},
+  ConfirmedScreenTimeUpdate: {},
+  ClickedScreenTimeRemove: {},
+  ConfirmedScreenTime: { operation: ScreenTimeOperation },
+  ClickedLastScreenTimeCode: {},
+  ClickedScreenTimeReport: {},
   // Devices
   ClickedAddDevice: {},
   ClickedPair: { id: Schema.String },

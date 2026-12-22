@@ -1,17 +1,18 @@
 import { Effect, Layer } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { App } from './app/App.ts';
-import { Notice } from './app/Notice.ts';
+import { Notice, Reminder } from './app/Notice.ts';
 import { MockBackend } from './backend/MockBackend.ts';
 import { isTauri, TauriBackend } from './backend/TauriBackend.ts';
 import './styles.css';
 
 // Inside Tauri the host answers. In a normal browser (`npm run dev`) the
-// in-memory mock does, with waits 60 times faster; add `?ready` to skip setup.
+// in-memory mock does, with waits 60 times faster; add `?ready` to skip setup and `?mac` for the Mac screens.
 const backend = isTauri()
   ? TauriBackend
   : MockBackend({
       ready: new URLSearchParams(location.search).has('ready'),
+      platform: new URLSearchParams(location.search).has('mac') ? 'mac' : 'windows',
       timeScale: 60,
       latencyMs: 300,
     });
@@ -19,8 +20,9 @@ const backend = isTauri()
 const root = document.getElementById('root')!;
 const query = new URLSearchParams(location.search);
 const browser = query.get('notice');
-const Main =
-  browser === null
+const Main = query.has('reminder')
+  ? BrowserHost.mount(Reminder, {}, root)
+  : browser === null
     ? BrowserHost.mount(App, {}, root).pipe(Layer.provide(backend))
     : BrowserHost.mount(Notice(browser, query.get('lockout') ?? ''), {}, root);
 

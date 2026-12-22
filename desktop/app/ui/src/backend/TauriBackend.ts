@@ -51,6 +51,10 @@ export const tauriBackend: Backend = {
   installService: Effect.asVoid(call('install_service')),
   autostartGet: call<boolean>('autostart_get'),
   autostartSet: (enabled) => call<boolean>('autostart_set', { enabled }),
+  openAccessSettings: Effect.asVoid(call('open_access_settings')),
+  screenTimeStatus: call('screen_time_status'),
+  screenTimeRun: (operation) => call('screen_time_run', { operation }),
+  screenTimeShowReport: Effect.asVoid(call('screen_time_show_report')),
   appInfo: call('app_info'),
   updateCheck: call('update_check'),
   updateInstall: Effect.asVoid(call('update_install')),
@@ -62,6 +66,7 @@ export const tauriBackend: Backend = {
     [
       on('rules-changed', () => ({ type: 'rules-changed' })),
       on('agent-status', (status) => ({ type: 'agent-status', status })),
+      on('screen-time', (status) => ({ type: 'screen-time', status })),
       on('update-progress', (progress) => ({ type: 'update-progress', progress })),
       on('navigate', navigation),
     ],
