@@ -30,6 +30,7 @@ use crate::model::{
     utf8_prefix, AppleDate, BlockSnapshot, ClockReading, Phase, ProtectionIssue, ProtectionMode,
     Rules, Snapshot,
 };
+use crate::signed_time::{credit, SignedAnchor, SignedSample};
 use crate::store::{Anchor, SecretItem, SecretStore};
 use crate::Error;
 
@@ -849,6 +850,8 @@ pub struct BrowserProtectionState {
     pub requested_at_elapsed: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at_wall_time: Option<AppleDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_anchor: Option<SignedAnchor>,
     #[serde(default)]
     pub has_used_plan: bool,
     #[serde(default)]
@@ -869,6 +872,7 @@ impl Default for BrowserProtectionState {
             anchor_boot_identifier: None,
             requested_at_elapsed: None,
             requested_at_wall_time: None,
+            signed_anchor: None,
             has_used_plan: false,
             ownership: Ownership::default(),
             website_targets: WebsiteTargets::default(),
@@ -910,6 +914,7 @@ impl BrowserProtectionState {
                 self.requested_at_wall_time = Some(reading.wall_time);
                 self.anchor_continuous_time = Some(reading.continuous_time);
                 self.anchor_boot_identifier = reading.boot_identifier.clone();
+                self.signed_anchor = None;
                 Ok(())
             }
             StoredPhase::WaitingForFullUnlock => {
@@ -1883,13 +1888,42 @@ impl<S: BrowserProtectionStorage, C: Clock, R: PolicyRegistry> BrowserProtection
         self.state = Ok(candidate);
     }
 
+    /// True while a wait runs that signed time can move.
+    pub fn is_waiting(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_ok_and(|state| state.phase == StoredPhase::WaitingForFullUnlock)
+    }
+
+    /// Adds the time that a signed sample proves to the running wait.
+    pub fn credit(&mut self, sample: &SignedSample) {
+        let reading = self.clock.read();
+        self.checkpoint_with(&reading, |state| {
+            credit(
+                &mut state.signed_anchor,
+                &mut state.accumulated_elapsed,
+                &reading,
+                sample,
+            );
+        });
+    }
+
     fn checkpoint(&mut self, reading: &ClockReading) {
+        self.checkpoint_with(reading, |_| {});
+    }
+
+    fn checkpoint_with(
+        &mut self,
+        reading: &ClockReading,
+        change: impl FnOnce(&mut BrowserProtectionState),
+    ) {
         let Ok(state) = &self.state else { return };
         if state.phase != StoredPhase::WaitingForFullUnlock {
             return;
         }
         let mut candidate = state.clone();
         candidate.advance(reading);
+        change(&mut candidate);
         match self.store.save(&candidate) {
             Ok(()) => {
                 self.issues.remove(ISSUE_STATE_WRITE_FAILED);

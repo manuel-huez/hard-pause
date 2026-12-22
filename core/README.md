@@ -8,4 +8,8 @@ State envelope v1 is JSON with `format`, `purpose`, and base64 `nonce`, `ciphert
 
 ## Engine
 
-`core/engine` (`hard-pause-engine`) holds the portable protected-service logic for the Windows port: state and mutations, the IPC contract, the commit engine, journal recovery, the hosts section transform and browser URL rules. Platform code plugs in through traits. Run `cargo test --manifest-path core/engine/Cargo.toml --locked`.
+`core/engine` (`hard-pause-engine`) holds the portable protected-service logic: state and mutations, the IPC contract, the commit engine, journal recovery, the hosts section transform and browser URL rules. Platform code plugs in through traits. Run `cargo test --manifest-path core/engine/Cargo.toml --locked`.
+
+## Sync
+
+[`core/sync`](sync/README.md) pairs devices, syncs them on the local network and gets signed internet time. The Mac and Windows services both use it.

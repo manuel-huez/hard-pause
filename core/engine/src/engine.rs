@@ -289,6 +289,20 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         }
     }
 
+    /// Commits what `change` returns for the current state, such as a sync merge.
+    pub fn synchronize(
+        &mut self,
+        change: impl FnOnce(&State, &ClockReading) -> Option<State>,
+    ) -> Result<(), Error> {
+        let reading = self.clock.read();
+        self.resume_pending_commit(&reading)?;
+        self.reconcile(&reading, false)?;
+        match change(&self.state, &reading) {
+            Some(candidate) => self.commit(candidate, &reading, true),
+            None => Ok(()),
+        }
+    }
+
     fn refresh(&mut self) -> ClockReading {
         let reading = self.clock.read();
         let result = self

@@ -10,7 +10,12 @@ pub use hard_pause_core::protection::ProtectionMode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
+use crate::signed_time::{SignedAnchor, Stamp};
+
 pub const MAXIMUM_BLOCKS: usize = 128;
+pub const MAXIMUM_DELETED_BLOCKS: usize = 256;
+/// Activation and request IDs kept per block, for each list.
+pub const MAXIMUM_REMEMBERED_IDS: usize = 32;
 pub const SCHEMA_VERSION: i64 = 2;
 pub const MAXIMUM_BOOT_IDENTIFIER_LENGTH: usize = 256;
 
@@ -101,8 +106,10 @@ impl AppleDate {
     }
 }
 
-/// A clock sample. `continuous_time` must include sleep and stay monotonic within one boot.
-/// Without a boot identifier, protected time pauses.
+/// A clock sample. `continuous_time` must stay monotonic within one boot and must never
+/// run ahead of real time. A clock that a user can move during sleep must leave sleep out;
+/// signed time then adds it (see [`crate::signed_time`]). Without a boot identifier,
+/// protected time pauses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClockReading {
     pub wall_time: AppleDate,
@@ -260,15 +267,24 @@ impl Draft {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingRequest {
+    /// Names the request on every synced device. Missing in state from before sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
     pub kind: RequestKind,
     pub requested_at_elapsed: f64,
     pub requested_at_wall_time: AppleDate,
+    /// Signed proof that this request existed at a given time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
 }
 
 /// The fixed commitment of an active block. Time is counted in protected seconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Activation {
+    /// Names the activation on every synced device. Missing in state from before sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
     pub frozen_draft: Draft,
     pub activated_at: AppleDate,
     pub accumulated_elapsed: f64,
@@ -280,6 +296,21 @@ pub struct Activation {
     pub pending_request: Option<PendingRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub break_ends_at_elapsed: Option<f64>,
+    /// Signed proof that this activation existed at a given time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_anchor: Option<SignedAnchor>,
+    /// Requests this device already took, newest last, so that none runs twice.
+    #[serde(default, rename = "requestIDs", skip_serializing_if = "Vec::is_empty")]
+    pub request_ids: Vec<Id>,
+    /// Break requests the user cancelled, newest last.
+    #[serde(
+        default,
+        rename = "cancelledRequestIDs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub cancelled_request_ids: Vec<Id>,
 }
 
 /// Swift's synthesized enum shape: `{"active":{"naturalEndRemaining":12}}`, `{"inactive":{}}`.
@@ -380,6 +411,27 @@ pub struct Record {
     pub draft: Draft,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activation: Option<Activation>,
+    /// Activations that ended here, newest last. A device that is behind cannot start them again.
+    #[serde(
+        default,
+        rename = "endedActivationIDs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub ended_activation_ids: Vec<Id>,
+}
+
+/// A deleted block, kept so that a synced device that is behind does not bring it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedBlock {
+    pub id: Id,
+    pub revision: i64,
+    #[serde(
+        default,
+        rename = "endedActivationIDs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub ended_activation_ids: Vec<Id>,
 }
 
 /// Persisted protected state, schema 2.
@@ -388,6 +440,8 @@ pub struct Record {
 pub struct State {
     pub schema_version: i64,
     pub blocks: Vec<Record>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_blocks: Vec<DeletedBlock>,
 }
 
 impl Default for State {
@@ -395,6 +449,7 @@ impl Default for State {
         Self {
             schema_version: SCHEMA_VERSION,
             blocks: Vec::new(),
+            deleted_blocks: Vec::new(),
         }
     }
 }

@@ -9,15 +9,16 @@ use hard_pause_core::restrictions;
 use crate::ipc::{self, Reply, MAXIMUM_PAYLOAD_BYTES, STATUS_REPLY_RESERVE_BYTES};
 use crate::json;
 use crate::model::{
-    Activation, AppleDate, BlockSnapshot, ClockReading, Draft, EffectiveRestrictions, Id,
-    PendingRequest, Phase, ProtectionStatus, Record, Snapshot, State, MAXIMUM_BLOCKS,
-    MAXIMUM_BOOT_IDENTIFIER_LENGTH, SCHEMA_VERSION,
+    Activation, AppleDate, BlockSnapshot, ClockReading, DeletedBlock, Draft, EffectiveRestrictions,
+    Id, PendingRequest, Phase, ProtectionStatus, Record, Snapshot, State, MAXIMUM_BLOCKS,
+    MAXIMUM_BOOT_IDENTIFIER_LENGTH, MAXIMUM_DELETED_BLOCKS, MAXIMUM_REMEMBERED_IDS, SCHEMA_VERSION,
 };
 use crate::Error;
 
 impl Activation {
     pub fn new(draft: Draft, reading: &ClockReading) -> Self {
         Self {
+            id: Some(Id::new_random()),
             frozen_draft: draft,
             activated_at: reading.wall_time,
             accumulated_elapsed: 0.0,
@@ -25,6 +26,10 @@ impl Activation {
             anchor_boot_identifier: reading.boot_identifier.clone(),
             pending_request: None,
             break_ends_at_elapsed: None,
+            stamp: None,
+            signed_anchor: None,
+            request_ids: Vec::new(),
+            cancelled_request_ids: Vec::new(),
         }
     }
 
@@ -62,7 +67,11 @@ impl Activation {
         }
         .map_err(lifecycle_error)?;
         self.break_ends_at_elapsed = state.break_ends_at;
+        let id = Id::new_random();
+        remember(&mut self.request_ids, id);
         self.pending_request = Some(PendingRequest {
+            id: Some(id),
+            stamp: None,
             kind,
             requested_at_elapsed: now,
             requested_at_wall_time: reading.wall_time,
@@ -76,7 +85,9 @@ impl Activation {
         }
         let mut state = self.lifecycle_state();
         lifecycle::cancel_break(&mut state).map_err(lifecycle_error)?;
-        self.pending_request = None;
+        if let Some(id) = self.pending_request.take().and_then(|request| request.id) {
+            remember(&mut self.cancelled_request_ids, id);
+        }
         Ok(())
     }
 
@@ -174,6 +185,14 @@ impl Activation {
     }
 }
 
+/// Adds `id` as the newest one and drops the oldest over the limit.
+pub(crate) fn remember(ids: &mut Vec<Id>, id: Id) {
+    ids.retain(|known| *known != id);
+    ids.push(id);
+    let extra = ids.len().saturating_sub(MAXIMUM_REMEMBERED_IDS);
+    ids.drain(..extra);
+}
+
 fn lifecycle_error(error: LifecycleError) -> Error {
     match error {
         LifecycleError::Inactive => Error::Inactive,
@@ -191,6 +210,7 @@ impl Record {
             revision: 1,
             draft,
             activation: None,
+            ended_activation_ids: Vec::new(),
         }
     }
 
@@ -242,9 +262,15 @@ impl Record {
         if activation.advance(reading) {
             return true;
         }
-        self.activation = None;
-        self.revision += 1;
+        self.end();
         false
+    }
+
+    fn end(&mut self) {
+        if let Some(id) = self.activation.take().and_then(|activation| activation.id) {
+            remember(&mut self.ended_activation_ids, id);
+        }
+        self.revision += 1;
     }
 
     pub fn phase(&self) -> Phase {
@@ -284,8 +310,7 @@ impl Record {
                 Ok(())
             }
             Err(Error::Inactive) => {
-                self.activation = None;
-                self.revision += 1;
+                self.end();
                 Err(Error::Inactive)
             }
             Err(error) => Err(error),
@@ -324,8 +349,24 @@ impl State {
         if self.blocks[index].activation.is_some() {
             return Err(Error::ActiveBlockImmutable);
         }
-        self.blocks.remove(index);
+        let revision = self.blocks[index].revision + 1;
+        self.remove(index, revision);
         Ok(())
+    }
+
+    /// Removes an inactive block and remembers the deletion for synced devices.
+    pub(crate) fn remove(&mut self, index: usize, revision: i64) {
+        let block = self.blocks.remove(index);
+        self.deleted_blocks.push(DeletedBlock {
+            id: block.id,
+            revision,
+            ended_activation_ids: block.ended_activation_ids,
+        });
+        let extra = self
+            .deleted_blocks
+            .len()
+            .saturating_sub(MAXIMUM_DELETED_BLOCKS);
+        self.deleted_blocks.drain(..extra);
     }
 
     pub fn activate(
@@ -431,6 +472,11 @@ impl State {
                 "The protected state contains too many or duplicate blocks.".to_owned(),
             ));
         }
+        if self.deleted_blocks.len() > MAXIMUM_DELETED_BLOCKS {
+            return Err(Error::Invalid(
+                "The protected state contains too many deleted blocks.".to_owned(),
+            ));
+        }
         for block in &self.blocks {
             block.validate_for_persistence()?;
         }
@@ -473,7 +519,7 @@ impl State {
     }
 
     /// Applies `change` to a copy and keeps it only if the reply still fits.
-    fn change_checked(
+    pub(crate) fn change_checked(
         &mut self,
         change: impl FnOnce(&mut State) -> Result<(), Error>,
     ) -> Result<(), Error> {

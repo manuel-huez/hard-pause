@@ -11,10 +11,11 @@ use serde_json::{Map, Value};
 
 use crate::browser_protection::SetupRequest;
 use crate::model::{Draft, Id, Snapshot};
+use crate::sync::{SyncRequest, SYNC_OPS};
 use crate::Error;
 
 /// The IPC contract version, shared with the Mac service.
-pub const SERVICE_VERSION: &str = "18";
+pub const SERVICE_VERSION: &str = "19";
 pub const MAXIMUM_PAYLOAD_BYTES: usize = 1_048_576;
 /// Room kept in every reply for the protection status.
 pub const STATUS_REPLY_RESERVE_BYTES: usize = 64 * 1024;
@@ -142,6 +143,8 @@ pub enum Request {
     BrowserProtection(BrowserProtectionRequest),
     /// `closeUnreadableBrowser`, handled by the service outside the engine.
     CloseUnreadableBrowser(BrowserProcessRequest),
+    /// Device sync, handled by the sync node. Replies are [`crate::sync::SyncReply`].
+    Sync(SyncRequest),
 }
 
 #[derive(Deserialize)]
@@ -161,6 +164,15 @@ impl Request {
         if BROWSER_PROTECTION_OPS.contains(&op) {
             return BrowserProtectionRequest::decode(op, envelope.request)
                 .map(Self::BrowserProtection);
+        }
+        if SYNC_OPS.contains(&op) {
+            // Ops without a body ignore any body they get.
+            return match op {
+                "confirmPairing" => Ok(SyncRequest::ConfirmPairing),
+                "cancelPairing" => Ok(SyncRequest::CancelPairing),
+                _ => serde_json::from_slice(bytes).map_err(malformed),
+            }
+            .map(Self::Sync);
         }
         let body = envelope.request;
         if op == CLOSE_UNREADABLE_BROWSER_OP {
@@ -184,6 +196,7 @@ impl Request {
     /// Encodes the request the way clients send it.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let (op, body) = match self {
+            Self::Sync(request) => return encode(request),
             Self::Protected(request) => {
                 use ProtectedRequest as P;
                 let body = match request {

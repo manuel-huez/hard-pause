@@ -12,6 +12,8 @@ build/**
 dist/**
 core/rust/target/
 core/engine/target/
+core/sync/target/
+core/sync/tests/stamp.json
 windows/target/
 windows/app/src-tauri/gen/
 windows/app/src-tauri/binaries/

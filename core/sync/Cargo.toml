@@ -1,0 +1,30 @@
+[package]
+name = "hard-pause-sync"
+version = "0.1.0"
+edition = "2021"
+description = "Signed internet time, device pairing and local-network sync for the protected services."
+publish = false
+
+[lib]
+name = "hard_pause_sync"
+# The Mac service links the static library, which also contains the portable core.
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+base64 = "0.22"
+ed25519-dalek = "3"
+getrandom = "0.4"
+hard-pause-core = { path = "../rust" }
+hard-pause-engine = { path = "../engine" }
+mdns-sd = { version = "0.23", default-features = false }
+roughenough-protocol = "2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+snow = { version = "0.10", default-features = false, features = [
+    "std",
+    "use-blake2",
+    "use-chacha20poly1305",
+    "use-curve25519",
+    "use-getrandom",
+] }

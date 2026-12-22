@@ -10,7 +10,10 @@ pub mod ipc;
 pub mod json;
 pub mod model;
 mod mutations;
+pub mod replica;
+pub mod signed_time;
 pub mod store;
+pub mod sync;
 
 pub use engine::{
     AddressRules, Clock, CompositeEnforcer, Enforcer, Engine, EngineConfig, HostsRules, Notifier,

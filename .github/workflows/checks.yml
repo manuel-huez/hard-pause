@@ -25,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,11 +35,15 @@ jobs:
           workspaces: |
             core/rust
             core/engine
+            core/sync
           cache-bin: false
       - run: cargo test --manifest-path core/rust/Cargo.toml --locked
       - run: cargo test --manifest-path core/engine/Cargo.toml --locked
       - run: cargo clippy --manifest-path core/engine/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo fmt --manifest-path core/engine/Cargo.toml --check
+      - run: cargo test --manifest-path core/sync/Cargo.toml --locked
+      - run: cargo clippy --manifest-path core/sync/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo fmt --manifest-path core/sync/Cargo.toml --check
       - if: matrix.os == 'ubuntu-latest'
         run: |
           rustup target add aarch64-linux-android
