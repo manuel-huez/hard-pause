@@ -90,7 +90,7 @@ SYSTEM can open.
 Updates: the app downloads `HardPause_<version>_x64-setup.exe` into
 `%LOCALAPPDATA%\HardPause\updates` of the enrolled user and sends
 `requestUpdate{installerPath, signature}`. The service reads no other path. It needs an
-update key built in (`HARD_PAUSE_UPDATE_PUBKEY`, Tauri updater format), checks the
+update key built in (`HARD_PAUSE_UPDATE_PUBKEY`, minisign format), checks the
 minisign signature, that it names the same file, a newer version, and the same
 Authenticode signer subject, then runs the installer with `/S` as SYSTEM. Blocks may be
 active; browser protection must be inactive.
@@ -131,7 +131,8 @@ Release build, from `app/`:
    `src-tauri/binaries/hard-pause-service-x86_64-pc-windows-msvc.exe` and
    `src-tauri/binaries/hard-pause-x86_64-pc-windows-msvc.exe` (Tauri sidecars; the
    installer names them `hard-pause-service.exe` and `hard-pause.exe`).
-2. Set `HARD_PAUSE_UPDATE_PUBKEY` (without it, updates are off).
+2. Set `HARD_PAUSE_UPDATE_PUBKEY` to the text in `update-key.pub` (without it, updates are
+   off).
 3. Run `npm ci` in `ui/`, then `ui/node_modules/.bin/tauri build` (the CLI version in
    `ui/package-lock.json`). It builds the UI first.
 

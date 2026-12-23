@@ -10,7 +10,7 @@ Read [AGENTS.md](../../../AGENTS.md) before installed-app or service work. A rel
 Follow [the release steps](../../../desktop/README.md#release). NEVER print or commit credentials.
 
 - **Development signed Mac app:** the user accepted Apple Development signing while Developer ID credentials are unavailable. State that the download is not notarized: another Mac may need manual approval.
-- **Developer ID:** set `IDENTITY`, `PROFILE` and `NOTARY_PROFILE` for `release-mac.sh`.
+- **Developer ID:** set `IDENTITY`, `PROFILE` and `NOTARY_PROFILE` for `release.sh`.
 
 ## Before the tag
 

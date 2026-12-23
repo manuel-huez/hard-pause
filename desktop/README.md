@@ -44,20 +44,18 @@ developer signature. Then it installs the update and restarts. Plans stay active
 One version tag is one release for both systems. The version is in
 `app/src-tauri/tauri.conf.json`.
 
-1. Push the tag. Run `scripts/release-mac.sh <tag>` on the Mac with the signing identity.
-   It makes a draft release.
-2. Run the `Release` workflow for the tag. It adds the Windows installer, signs both
-   updates, writes `latest.json` and publishes.
+1. Push the tag.
+2. Run the `Release` workflow for the tag. It makes a draft release with the Windows
+   installer.
+3. Run `scripts/release.sh <tag>` on the Mac with the signing keys. It builds the Mac app,
+   signs both updates, writes `latest.json` and publishes.
 
-The GitHub environment `release` needs:
+The update key is in the login Keychain of that Mac: service `https://sparkle-project.org`,
+account `hard-pause`. Its public half is `update-key.pub`, which release builds contain. A
+lost key means that installed apps can NEVER update again.
 
-- Secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, from
-  `app/ui/node_modules/.bin/tauri signer generate`. A lost key means that installed apps
-  can NEVER update again.
-- Variable `HARD_PAUSE_UPDATE_PUBKEY`, the matching public key. Use the same value for
-  `release-mac.sh`.
-- Optional secrets `WINDOWS_CERTIFICATE` (base64 PFX) and `WINDOWS_CERTIFICATE_PASSWORD`.
-  Without them the Windows release is unsigned.
+The optional repository secrets `WINDOWS_CERTIFICATE` (base64 PFX) and
+`WINDOWS_CERTIFICATE_PASSWORD` sign the Windows release. Without them it is unsigned.
 
 ## Icons
 
