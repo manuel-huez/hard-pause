@@ -234,7 +234,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         : next;
     },
 
-    ScreenTimeChanged: ($, { value }) => offerScreenTime({ ...$.model, screenTime: value }),
+    ScreenTimeChanged: ($, { value }) =>
+      offerScreenTime({ ...$.model, screenTime: value, screenTimeError: undefined }),
 
     Navigated: ($, { pane, action }) => {
       const next = isPane(pane) ? { ...$.model, pane } : $.model;
@@ -268,6 +269,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         appInfo: reply.appInfo ?? $.model.appInfo,
         browserProtection: reply.browserProtection,
         screenTime: reply.screenTime,
+        screenTimeError: reply.screenTimeError,
         adultDb: reply.adultDb ?? $.model.adultDb,
         sync: reply.sync,
         setupCompleted: $.model.setupCompleted || reply.setupCompleted,

@@ -128,7 +128,7 @@ const backupText = (screenTime: ScreenTime) => {
 };
 
 export const screenTimeCard = (h: H, model: Model) => {
-  const screenTime = model.screenTime;
+  const { screenTime, screenTimeError: error } = model;
   if (screenTime === undefined && model.service !== 'ready') return false;
   const backup = screenTime === undefined ? undefined : backupText(screenTime);
   return panel(h).children(
@@ -137,10 +137,10 @@ export const screenTimeCard = (h: H, model: Model) => {
       .children(
         heading(h, 3, 'Screen Time protection'),
         h.span
-          .class('small strong', screenTime?.needed === 'repair' ? 'warn' : 'muted')
-          .children(stateLabel(screenTime)),
+          .class('small strong', error || screenTime?.needed === 'repair' ? 'warn' : 'muted')
+          .children(error ? 'Needs attention' : stateLabel(screenTime)),
       ),
-    muted(h, statusText(screenTime)),
+    error ? warningLine(h, error) : muted(h, statusText(screenTime)),
     actions(h, model, screenTime),
     h.details.class('disclosure small muted').children(
       h.summary('Details'),

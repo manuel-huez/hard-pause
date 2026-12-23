@@ -81,6 +81,8 @@ export const Model = Schema.Struct({
   appInfo: Schema.optional(AppInfo),
   browserProtection: Schema.optional(BrowserProtection),
   screenTime: Schema.optional(ScreenTime),
+  /** Why the Screen Time state is not known. */
+  screenTimeError: Schema.optional(Schema.String),
   /** The needed step that the app already offered, so that "Not now" is respected. */
   offered: Schema.optional(Schema.String),
   adultDb: Schema.optional(AdultDatabase),
@@ -154,6 +156,7 @@ export const Message = UiSchema.TaggedEnum({
     appInfo: Schema.optional(AppInfo),
     browserProtection: Schema.optional(BrowserProtection),
     screenTime: Schema.optional(ScreenTime),
+    screenTimeError: Schema.optional(Schema.String),
     adultDb: Schema.optional(AdultDatabase),
     sync: Schema.optional(SyncStatus),
     setupCompleted: Schema.Boolean,

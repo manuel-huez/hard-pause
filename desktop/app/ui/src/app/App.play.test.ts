@@ -365,6 +365,26 @@ it.layer(AppTest, { buildPerTest: true })('Paired devices', (it) => {
   );
 });
 
+const UnreadableScreenTime = changed({ ready: true, platform: 'mac' }, () => ({
+  screenTimeStatus: Effect.fail(
+    new BackendError({
+      code: 'state_unavailable',
+      message: 'Hard Pause cannot read its Screen Time state.',
+    }),
+  ),
+}));
+
+it.layer(UnreadableScreenTime, { buildPerTest: true })('Screen Time that cannot be read', (it) => {
+  it.effect('says why, and offers no new setup', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.click(planButton('Settings'));
+      yield* play.expect(Locator.text('Hard Pause cannot read its Screen Time state.')).toExist();
+      yield* play.expect(planButton('Set up Screen Time')).toBeAbsent();
+    }),
+  );
+});
+
 const NoAccess = changed({ ready: true, platform: 'mac' }, (backend) => ({
   agentStatus: Effect.map(backend.agentStatus, (status) => ({
     ...(status as object),

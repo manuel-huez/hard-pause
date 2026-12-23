@@ -100,7 +100,10 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
                   .serviceCall('browserProtectionStatus')
                   .pipe(Effect.flatMap(decodeBrowserProtectionReply)),
               ),
-              onlyOn('mac', Effect.flatMap(backend.screenTimeStatus, decodeScreenTime)),
+              onlyOn(
+                'mac',
+                Effect.result(Effect.flatMap(backend.screenTimeStatus, decodeScreenTime)),
+              ),
               optional(Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase)),
               optional(
                 backend
@@ -122,7 +125,9 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             autostart,
             appInfo: info,
             browserProtection,
-            screenTime,
+            screenTime: screenTime?._tag === 'Success' ? screenTime.success : undefined,
+            screenTimeError:
+              screenTime?._tag === 'Failure' ? screenTime.failure.message : undefined,
             adultDb,
             sync,
             setupCompleted,
