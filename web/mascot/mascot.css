@@ -16,9 +16,6 @@
   stroke-width: 4;
   stroke-linecap: round;
 }
-.low-light-texture {
-  mix-blend-mode: soft-light;
-}
 .low-light-z {
   fill: #fff4d3;
   font-family: system-ui, sans-serif;

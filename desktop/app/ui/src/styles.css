@@ -45,7 +45,6 @@ body {
     color-mix(in srgb, var(--surface) 62%, transparent),
     var(--bg)
   );
-  background-attachment: fixed;
   overflow: hidden;
   cursor: default;
   user-select: none;
