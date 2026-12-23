@@ -26,6 +26,15 @@ pub struct Websites {
     pub allowed: Vec<Website>,
 }
 
+/// Domains to add, and the texts of the entries to remove.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebsiteChanges {
+    pub add_restricted: Vec<String>,
+    pub remove_restricted: Vec<String>,
+    pub add_allowed: Vec<String>,
+    pub remove_allowed: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Restricted,
@@ -102,50 +111,55 @@ fn covers_whole_website(text: &str) -> bool {
 }
 
 impl ScreenTime {
-    pub fn websites(&self, code: &str) -> Result<Websites> {
-        self.run("websites", || self.read_websites(code))
-    }
-
-    /// Changes the lists, then reads them again from the start.
-    pub fn update_websites(
+    /// Reads the lists, asks `plan` for the changes and makes them in the same visit. After a
+    /// change it reads the lists again from the start. Returns the final lists.
+    pub fn sync_websites<E>(
         &self,
         code: &str,
-        add_restricted: &[String],
-        remove_restricted: &[String],
-        add_allowed: &[String],
-        remove_allowed: &[String],
-    ) -> Result<Websites> {
-        self.run("update_websites", || {
+        plan: impl FnOnce(&Websites) -> std::result::Result<WebsiteChanges, E>,
+    ) -> Result<std::result::Result<Websites, E>> {
+        self.run("sync_websites", || {
             self.open_websites(code)?;
-            for text in remove_allowed {
+            let found = self.read_lists()?;
+            let changes = match plan(&found) {
+                Ok(changes) => changes,
+                Err(stop) => {
+                    self.close_websites()?;
+                    return Ok(Err(stop));
+                }
+            };
+            for text in &changes.remove_allowed {
                 self.remove_website(text, Kind::Allowed, code)?;
             }
-            for domain in add_restricted {
+            for domain in &changes.add_restricted {
                 self.add_website(domain, Kind::Restricted, code)?;
             }
-            for text in remove_restricted {
+            for text in &changes.remove_restricted {
                 self.remove_website(text, Kind::Restricted, code)?;
             }
-            for domain in add_allowed {
+            for domain in &changes.add_allowed {
                 self.add_website(domain, Kind::Allowed, code)?;
             }
             self.close_websites()?;
-            self.read_websites(code)
+            if changes == WebsiteChanges::default() {
+                return Ok(Ok(found));
+            }
+            self.open_websites(code)?;
+            let updated = self.read_lists()?;
+            self.close_websites()?;
+            Ok(Ok(updated))
         })
     }
 
-    fn read_websites(&self, code: &str) -> Result<Websites> {
-        self.open_websites(code)?;
+    fn read_lists(&self) -> Result<Websites> {
         let read = |kind| -> Result<Vec<Website>> {
             let rows = self.website_list(kind)?.rows;
             Ok(rows.into_iter().map(|row| row.website).collect())
         };
-        let websites = Websites {
+        Ok(Websites {
             restricted: read(Kind::Restricted)?,
             allowed: read(Kind::Allowed)?,
-        };
-        self.close_websites()?;
-        Ok(websites)
+        })
     }
 
     fn open_websites(&self, code: &str) -> Result {

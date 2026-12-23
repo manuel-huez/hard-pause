@@ -22,7 +22,7 @@ use super::ax::{self, Element};
 use strings::{Stage, Strings, WebFilter};
 use ui::{settle, wait_for, Result, Screen, BUTTON, CHECKBOX, POLL};
 
-pub use websites::{Website, Websites};
+pub use websites::{Website, WebsiteChanges, Websites};
 
 const SCREEN_TIME_URL: &str = "x-apple.systempreferences:com.apple.Screen-Time-Settings.extension";
 const ACCESSIBILITY_URL: &str =
@@ -150,57 +150,78 @@ impl ScreenTime {
     pub fn enable_sharing(&self, code: Option<&str>) -> Result {
         self.run("enable_sharing", || {
             let page = self.management()?;
-            let toggle = self.sharing_switch(&page.controls)?;
-            if !self.0.is_on(&toggle)? {
-                self.0.press(&toggle)?;
-                settle();
-                if let Some(code) = code {
-                    self.authorize(code)?;
-                }
-                if let Some(prompt) = self.prompt()? {
-                    if let Some(cancel) = prompt.element("AXCancelButton") {
-                        self.0.press(&cancel)?;
-                    }
-                    return Err(Failure::SharingRequired);
-                }
-            }
-            if !self
-                .0
-                .is_on(&self.sharing_switch(&self.personal_controls()?)?)?
-            {
-                return Err(Failure::SharingRequired);
-            }
+            self.share(&page.controls, code)?;
             self.leave(&page)
         })
     }
 
-    pub fn inspect(&self, check_filter: bool, code: Option<&str>) -> Result<Inspection> {
-        self.run("inspect", || self.inspect_open(check_filter, code))
+    fn share(&self, controls: &[Element], code: Option<&str>) -> Result {
+        let toggle = self.sharing_switch(controls)?;
+        if self.0.is_on(&toggle)? {
+            return Ok(());
+        }
+        self.0.press(&toggle)?;
+        settle();
+        if let Some(code) = code {
+            self.authorize(code)?;
+        }
+        if let Some(prompt) = self.prompt()? {
+            if let Some(cancel) = prompt.element("AXCancelButton") {
+                self.0.press(&cancel)?;
+            }
+            return Err(Failure::SharingRequired);
+        }
+        if self
+            .0
+            .is_on(&self.sharing_switch(&self.personal_controls()?)?)?
+        {
+            Ok(())
+        } else {
+            Err(Failure::SharingRequired)
+        }
     }
 
-    fn inspect_open(&self, check_filter: bool, code: Option<&str>) -> Result<Inspection> {
-        let page = self.management()?;
-        let has_code = self.lock(&page.controls)?.locked;
-        if has_code && code.is_none() {
-            return Err(Failure::CurrentCodeRequired);
-        }
-        let shares_across_devices = self.0.is_on(&self.sharing_switch(&page.controls)?)?;
-        self.leave(&page)?;
-        let mut filters_adult_websites = false;
-        if check_filter {
-            self.require_restrictions(code)?;
-            let filter = self.web_filter()?;
-            self.close_restrictions()?;
-            if filter == WebFilter::ApprovedOnly {
-                return Err(Failure::UnsupportedWebsitePolicy);
+    /// `share` turns on Share Across Devices first.
+    pub fn inspect(
+        &self,
+        check_filter: bool,
+        share: bool,
+        code: Option<&str>,
+    ) -> Result<Inspection> {
+        self.run("inspect", || {
+            let page = self.management()?;
+            let read_lock = |controls: &[Element]| {
+                let has_code = self.lock(controls)?.locked;
+                if has_code && code.is_none() {
+                    return Err(Failure::CurrentCodeRequired);
+                }
+                Ok(has_code)
+            };
+            let mut has_code = read_lock(&page.controls)?;
+            let mut shares_across_devices = self.0.is_on(&self.sharing_switch(&page.controls)?)?;
+            if share && !shares_across_devices {
+                self.share(&page.controls, code)?;
+                shares_across_devices = true;
+                // The code of another device can arrive now.
+                has_code = read_lock(&self.personal_controls()?)?;
             }
-            filters_adult_websites = filter == WebFilter::LimitAdult;
-        }
-        Ok(Inspection {
-            has_code,
-            filters_adult_websites,
-            shares_across_devices,
+            self.leave(&page)?;
+            Ok(Inspection {
+                has_code,
+                filters_adult_websites: check_filter && self.filters_adult_websites(code)?,
+                shares_across_devices,
+            })
         })
+    }
+
+    fn filters_adult_websites(&self, code: Option<&str>) -> Result<bool> {
+        self.require_restrictions(code)?;
+        let filter = self.web_filter()?;
+        self.close_restrictions()?;
+        if filter == WebFilter::ApprovedOnly {
+            return Err(Failure::UnsupportedWebsitePolicy);
+        }
+        Ok(filter == WebFilter::LimitAdult)
     }
 
     /// Sets the filter and opens the window for a new code. After an error here the code in
@@ -258,25 +279,21 @@ impl ScreenTime {
         })
     }
 
-    /// Proves that Screen Time accepts `code`, without changing it.
-    pub fn verify(
-        &self,
-        code: &str,
-        needs_filter: bool,
-        needs_sharing: bool,
-    ) -> Result<Inspection> {
+    /// Proves that Screen Time accepts `code`, without changing it. Returns whether Screen
+    /// Time shares across devices.
+    pub fn verify(&self, code: &str, needs_filter: bool, needs_sharing: bool) -> Result<bool> {
         self.run("verify", || {
-            let inspection = self.inspect_open(needs_filter, Some(code))?;
-            if !inspection.has_code {
-                return Err(Failure::ProtectionMissing);
-            }
-            if needs_filter && !inspection.filters_adult_websites {
+            if needs_filter && !self.filters_adult_websites(Some(code))? {
                 return Err(Failure::WebFilterNotVerified);
             }
-            if needs_sharing && !inspection.shares_across_devices {
+            let page = self.management()?;
+            if !self.lock(&page.controls)?.locked {
+                return Err(Failure::ProtectionMissing);
+            }
+            let shares = self.0.is_on(&self.sharing_switch(&page.controls)?)?;
+            if needs_sharing && !shares {
                 return Err(Failure::SharingRequired);
             }
-            let page = self.management()?;
             self.open_change_code(&page.controls)?;
             let accepted = self.enter_code(
                 code,
@@ -298,7 +315,7 @@ impl ScreenTime {
                 return Err(Failure::VerificationRequired);
             }
             self.leave(&page)?;
-            Ok(inspection)
+            Ok(shares)
         })
     }
 

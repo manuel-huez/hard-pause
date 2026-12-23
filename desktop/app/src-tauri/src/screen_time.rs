@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hard_pause_agent::screen_time::{self, Failure, ScreenTime, Website, Websites};
+use hard_pause_agent::screen_time::{self, Failure, ScreenTime, Website, WebsiteChanges, Websites};
 use hard_pause_engine::browser_protection::{WebsiteTargets, MAXIMUM_DELAY};
 use hard_pause_engine::ipc::Request;
 use hard_pause_engine::model::{Phase, ProtectionMode, Snapshot};
@@ -168,6 +168,8 @@ pub struct Host {
 /// Why a run stopped.
 enum Stop {
     Screen(Failure),
+    /// The user must agree to lose these entries first.
+    Overwrite(Overwrite),
     Other(HostError),
 }
 
@@ -460,6 +462,10 @@ impl Host {
                 needs_current_code: true,
                 ..Outcome::default()
             }),
+            Err(Stop::Overwrite(entries)) => Ok(Outcome {
+                overwrite: Some(entries),
+                ..Outcome::default()
+            }),
             Err(Stop::Screen(failure)) => {
                 local.missing |= matches!(
                     failure,
@@ -511,14 +517,14 @@ impl Host {
         current: Option<&str>,
     ) -> Run<Outcome> {
         let status = state(call(ScreenTimeRequest::Status)?)?;
-        let (operation, has_code) = match (status.phase, status.operation_id) {
+        let (operation, found) = match (status.phase, status.operation_id) {
             (PublicPhase::PendingSetup, Some(id)) => {
                 if self.local().checked_setup != Some(id) {
                     if let Some(outcome) = self.finish_earlier_setup(screen, id, current)? {
                         return Ok(outcome);
                     }
                 }
-                let found = screen.inspect(filters(&status), current)?;
+                let found = screen.inspect(filters(&status), false, current)?;
                 if shares(&status) && !found.shares_across_devices {
                     return Err(Failure::SharingRequired.into());
                 }
@@ -527,14 +533,10 @@ impl Host {
                     share_across_devices_verified: None,
                 };
                 let resumed = credential(ScreenTimeRequest::ResumeSetup(request))?;
-                (resumed, found.has_code)
+                (resumed, found)
             }
             _ => {
-                screen.enable_sharing(current)?;
-                let found = screen.inspect(filter_websites, current)?;
-                if !found.shares_across_devices {
-                    return Err(Failure::SharingRequired.into());
-                }
+                let found = screen.inspect(filter_websites, true, current)?;
                 // The service refuses when it has a code already.
                 let started = credential(ScreenTimeRequest::BeginSetup(Configuration {
                     full_unlock_delay: 0.0,
@@ -543,7 +545,7 @@ impl Host {
                     share_across_devices_verified: Some(true),
                     keeps_code_for_legacy_plans: None,
                 }))?;
-                (started, found.has_code)
+                (started, found)
             }
         };
         let (operation, status) = operation;
@@ -551,15 +553,17 @@ impl Host {
         self.save_backup(&operation, &status)?;
         self.local().checked_setup = None;
         let code = operation.passcode.as_str();
-        let old = current.filter(|_| has_code);
-        if let Err(failure) = screen.prepare_code(code, old, filters(&status), false) {
+        let needs_filter = filters(&status) && !found.filters_adult_websites;
+        let old = current.filter(|_| found.has_code);
+        if let Err(failure) = screen.prepare_code(code, old, needs_filter, false) {
             // Screen Time never had this code.
             self.mark_released(&operation);
             return Err(failure.into());
         }
         // From here Screen Time can have the new code, also after an error.
         screen.install_code(code)?;
-        self.complete_setup(screen, &operation, &status)
+        // The filter was just seen or set.
+        self.complete_setup(screen, &operation, &status, false)
     }
 
     /// Finishes a setup that stopped after the code was set. `None` when Screen Time has no
@@ -575,7 +579,7 @@ impl Host {
             share_across_devices_verified: None,
         }))?;
         self.save_backup(&operation, &status)?;
-        match self.complete_setup(screen, &operation, &status) {
+        match self.complete_setup(screen, &operation, &status, filters(&status)) {
             Err(Stop::Screen(
                 Failure::VerificationRequired
                 | Failure::ProtectionMissing
@@ -601,16 +605,17 @@ impl Host {
         screen: &ScreenTime,
         operation: &Credential,
         status: &ScreenTimeSnapshot,
+        check_filter: bool,
     ) -> Run<Outcome> {
         self.step("Checking the code…");
-        let found = screen.verify(operation.passcode.as_str(), filters(status), shares(status))?;
+        let shares = screen.verify(operation.passcode.as_str(), check_filter, shares(status))?;
         call(ScreenTimeRequest::CompleteSetup(OperationRequest {
             operation_id: operation.operation_id,
-            share_across_devices_verified: Some(found.shares_across_devices),
+            share_across_devices_verified: Some(shares),
         }))?;
         self.local().checked_setup = None;
         if filters(status) {
-            self.sync_websites(screen, None, SET)
+            self.sync_verified_websites(screen, None, SET)
         } else {
             Ok(Outcome::done(SET))
         }
@@ -621,22 +626,47 @@ impl Host {
     fn repair(&self, screen: &ScreenTime) -> Run<Outcome> {
         let (operation, status) = credential(ScreenTimeRequest::CurrentCode)?;
         let code = operation.passcode.as_str();
-        let current = screen.has_code()?.then_some(code);
         self.save_backup(&operation, &status)?;
-        if shares(&status) {
+        self.step("Checking the code…");
+        // The website sync checks the filter.
+        match screen.verify(code, false, shares(&status)) {
+            Ok(_) => {}
+            Err(Failure::ProtectionMissing | Failure::SharingRequired) => {
+                self.set_code_again(screen, code, &status)?;
+            }
+            Err(failure) => return Err(failure.into()),
+        }
+        if !filters(&status) {
+            self.local().missing = false;
+            return Ok(Outcome::done(RESTORED));
+        }
+        match self.sync_verified_websites(screen, None, RESTORED) {
+            Err(Stop::Screen(Failure::WebFilterNotVerified)) => {
+                self.set_code_again(screen, code, &status)?;
+                self.sync_verified_websites(screen, None, RESTORED)
+            }
+            result => result,
+        }
+    }
+
+    /// Puts back everything that protection needs: sharing, the filter and the code.
+    fn set_code_again(
+        &self,
+        screen: &ScreenTime,
+        code: &str,
+        status: &ScreenTimeSnapshot,
+    ) -> Run<()> {
+        let current = screen.has_code()?.then_some(code);
+        if shares(status) {
             screen.enable_sharing(current)?;
         }
         self.step("Setting the code…");
-        if screen.prepare_code(code, current, filters(&status), true)? {
+        if screen.prepare_code(code, current, filters(status), true)? {
             screen.install_code(code)?;
         }
         self.step("Checking the code…");
-        screen.verify(code, filters(&status), shares(&status))?;
-        if filters(&status) {
-            return self.sync_websites(screen, None, RESTORED);
-        }
-        self.local().missing = false;
-        Ok(Outcome::done(RESTORED))
+        screen.verify(code, false, shares(status))?;
+        Ok(())
     }
 
     fn remove(&self, screen: &ScreenTime) -> Run<Outcome> {
@@ -712,33 +742,43 @@ impl Host {
         replace: Option<Overwrite>,
         message: &'static str,
     ) -> Run<Outcome> {
-        self.step("Syncing websites…");
-        let sync = website_sync(ScreenTimeRequest::InspectWebsites)?;
+        self.step("Checking the code…");
         if !screen.has_code()? {
             return Err(Failure::ProtectionMissing.into());
         }
-        let found = screen.websites(sync.passcode.as_str())?;
-        let restricted = changes(
-            &found.restricted,
-            &sync.targets.restricted,
-            &sync.mirrored.restricted,
-        );
-        let allowed = changes(
-            &found.allowed,
-            &sync.targets.allowed,
-            &sync.mirrored.allowed,
-        );
-        let foreign = Overwrite {
-            restricted: restricted.foreign.clone(),
-            allowed: allowed.foreign.clone(),
+        self.sync_verified_websites(screen, replace, message)
+    }
+
+    /// Call it only when Screen Time was just seen to have a code.
+    fn sync_verified_websites(
+        &self,
+        screen: &ScreenTime,
+        replace: Option<Overwrite>,
+        message: &'static str,
+    ) -> Run<Outcome> {
+        self.step("Syncing websites…");
+        let sync = website_sync(ScreenTimeRequest::InspectWebsites)?;
+        let plan = |found: &Websites| {
+            let restricted = changes(
+                &found.restricted,
+                &sync.targets.restricted,
+                &sync.mirrored.restricted,
+            );
+            let allowed = changes(
+                &found.allowed,
+                &sync.targets.allowed,
+                &sync.mirrored.allowed,
+            );
+            let foreign = Overwrite {
+                restricted: restricted.foreign.clone(),
+                allowed: allowed.foreign.clone(),
+            };
+            if foreign != Overwrite::default() && replace.as_ref() != Some(&foreign) {
+                return Err(Stop::Overwrite(foreign));
+            }
+            Ok((restricted, allowed))
         };
-        if foreign != Overwrite::default() && replace.as_ref() != Some(&foreign) {
-            return Ok(Outcome {
-                overwrite: Some(foreign),
-                ..Outcome::default()
-            });
-        }
-        let updated = self.change_websites(screen, &sync, &restricted, &allowed, |updated| {
+        let updated = self.change_websites(screen, &sync, plan, |updated| {
             is_exactly(&updated.restricted, &sync.targets.restricted)
                 && is_exactly(&updated.allowed, &sync.targets.allowed)
         })?;
@@ -755,7 +795,6 @@ impl Host {
         if sync.mirrored == WebsiteTargets::default() && sync.operation_id.is_none() {
             return Ok(());
         }
-        let found = screen.websites(sync.passcode.as_str())?;
         let own = |entries: &[Website], mirrored: &[String]| Changes {
             add: Vec::new(),
             foreign: Vec::new(),
@@ -766,9 +805,13 @@ impl Host {
                     .is_some_and(|domain| mirrored.contains(domain))
             })),
         };
-        let restricted = own(&found.restricted, &sync.mirrored.restricted);
-        let allowed = own(&found.allowed, &sync.mirrored.allowed);
-        let removed = self.change_websites(screen, &sync, &restricted, &allowed, |updated| {
+        let plan = |found: &Websites| {
+            Ok((
+                own(&found.restricted, &sync.mirrored.restricted),
+                own(&found.allowed, &sync.mirrored.allowed),
+            ))
+        };
+        let removed = self.change_websites(screen, &sync, plan, |updated| {
             both(&domains(&updated.restricted), &sync.mirrored.restricted).is_empty()
                 && both(&domains(&updated.allowed), &sync.mirrored.allowed).is_empty()
         })?;
@@ -784,35 +827,39 @@ impl Host {
         &self,
         screen: &ScreenTime,
         sync: &WebsiteSync,
-        restricted: &Changes,
-        allowed: &Changes,
+        plan: impl FnOnce(&Websites) -> Run<(Changes, Changes)>,
         verify: impl Fn(&Websites) -> bool,
     ) -> Run<bool> {
-        let claimed = website_sync(ScreenTimeRequest::ClaimWebsites(WebsiteSyncClaim {
-            domains: restricted.add.clone(),
-            allowed_domains: allowed.add.clone(),
-            expected_domains: sync.targets.restricted.clone(),
-            expected_allowed_domains: sync.targets.allowed.clone(),
-        }))?;
-        let operation_id = claimed
-            .operation_id
-            .ok_or_else(|| HostError::unavailable("The website sync did not start."))?;
-        let updated = screen.update_websites(
-            claimed.passcode.as_str(),
-            &restricted.add,
-            &restricted.remove,
-            &allowed.add,
-            &allowed.remove,
-        )?;
+        let mut claimed = None;
+        let updated = screen.sync_websites(sync.passcode.as_str(), |found| {
+            let (restricted, allowed) = plan(found)?;
+            claimed = Some(website_sync(ScreenTimeRequest::ClaimWebsites(
+                WebsiteSyncClaim {
+                    domains: restricted.add.clone(),
+                    allowed_domains: allowed.add.clone(),
+                    expected_domains: sync.targets.restricted.clone(),
+                    expected_allowed_domains: sync.targets.allowed.clone(),
+                },
+            ))?);
+            Ok::<_, Stop>(WebsiteChanges {
+                add_restricted: restricted.add,
+                remove_restricted: restricted.remove,
+                add_allowed: allowed.add,
+                remove_allowed: allowed.remove,
+            })
+        })??;
         if !verify(&updated) {
             return Ok(false);
         }
+        let (operation_id, mirrored) = claimed
+            .and_then(|claimed| Some((claimed.operation_id?, claimed.mirrored)))
+            .ok_or_else(|| HostError::unavailable("The website sync did not start."))?;
         call(ScreenTimeRequest::CompleteWebsites(WebsiteSyncCompletion {
             operation_id,
             verified_domains: domains(&updated.restricted),
             verified_allowed_domains: domains(&updated.allowed),
-            mirrored_domains: both(&claimed.mirrored.restricted, &sync.targets.restricted),
-            mirrored_allowed_domains: both(&claimed.mirrored.allowed, &sync.targets.allowed),
+            mirrored_domains: both(&mirrored.restricted, &sync.targets.restricted),
+            mirrored_allowed_domains: both(&mirrored.allowed, &sync.targets.allowed),
         }))?;
         Ok(true)
     }
