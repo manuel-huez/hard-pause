@@ -84,11 +84,13 @@ wait_for 10 'the packet filter has the address rule' filter_on
 step 'Check that changes are repaired'
 sudo sed -i '' "/$domain/d" /etc/hosts
 wait_for 10 'the service restores the hosts file' hosts_on
-sudo pfctl -a com.apple/hard-pause -F all 2> /dev/null
-wait_for 20 'the service restores the packet filter' filter_on
+# The service does not watch the packet filter. It loads the rules again when it starts.
+sudo pfctl -a com.apple/hard-pause -F rules 2> /dev/null
+check 'the packet filter rule is gone' filter_off
 sudo pkill -9 -x hard-pause-service
 wait_for 20 'the service starts again' running
 wait_for 15 'the plan is still active' phase_is active
+wait_for 10 'the service restores the packet filter' filter_on
 
 step 'Install again while the plan is active'
 sudo "$app/Contents/MacOS/hard-pause-service" install --enroll-uid "$(id -u)"

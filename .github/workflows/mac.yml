@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -52,11 +52,10 @@ jobs:
           security import test.p12 -k test.keychain-db -P test -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k test test.keychain-db > /dev/null
           security list-keychains -d user -s test.keychain-db login.keychain-db
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain certificate.pem
           echo "HARD_PAUSE_TEST_SIGNER=$(openssl x509 -in certificate.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')" >> "$GITHUB_ENV"
       - name: Build the app
         env:
-          TARGETS: x86_64-apple-darwin
+          TARGETS: aarch64-apple-darwin
         run: scripts/build-mac.sh "$HARD_PAUSE_TEST_SIGNER" "$RUNNER_TEMP/app"
       - name: Test the installed service
         run: scripts/e2e-mac.sh "$RUNNER_TEMP/app/HardPause.app"

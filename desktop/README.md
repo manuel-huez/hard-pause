@@ -29,7 +29,9 @@ create empty placeholders for the bundled programs and the UI. Release builds re
 
 On GitHub, the `Mac` and `Windows` workflows also install the real service on a throwaway
 machine. They check one plan from its start to its full unlock, repairs after changes, and
-the uninstall. NEVER run `scripts/e2e*` on a computer with real plans.
+the uninstall. NEVER run `scripts/e2e*` on a computer with real plans. The `Mac` workflow
+runs ONLY on request, because GitHub often has no free Mac. A macOS virtual machine on an
+Apple silicon Mac can run `scripts/e2e-mac.sh` as well.
 
 ## Updates
 

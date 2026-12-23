@@ -124,7 +124,7 @@ impl Staging {
         let app = self.app();
         let path = app.to_string_lossy();
         command::run("/usr/sbin/chown", &["-RhP", "root:wheel", &path])?;
-        command::run("/bin/chmod", &["-RhP", "u=rwX,go=rX", &path])?;
+        command::run("/bin/chmod", &["-RP", "u=rwX,go=rX", &path])?;
         let service = program(&app, SERVICE_IDENTIFIER);
         if Team::of(&app, APP_IDENTIFIER)? == *team
             && Team::of(&service, SERVICE_IDENTIFIER)? == *team
