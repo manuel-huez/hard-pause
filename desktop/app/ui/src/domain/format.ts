@@ -120,3 +120,12 @@ export const ruleSummary = (draft: Draft): string => {
 
 export const breakConfirmation = (draft: Draft): string =>
   `“${draft.name}” keeps blocking for ${longDuration(draft.breakDelay)}. Then your break starts and lasts ${longDuration(draft.breakDuration)}. You can cancel while you wait.`;
+
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/** `milliseconds` since 1970. */
+export const dateTime = (milliseconds: number): string =>
+  dateTimeFormat.format(new Date(milliseconds));

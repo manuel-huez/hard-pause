@@ -116,6 +116,11 @@ it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
         .expect(Locator.text('Screen Time is on. Hard Pause set the code and keeps it.'))
         .toExist();
       yield* play.click('Settings');
+      yield* play.click('Replace the code');
+      yield* play
+        .expect(Locator.text('Screen Time has a new code. Hard Pause tested it and keeps it.'))
+        .toExist();
+      yield* play.click('OK');
       yield* play.click('Remove Screen Time protection');
       yield* play.expect(Locator.text('The Screen Time code was removed.')).toExist();
       yield* play.click('OK');

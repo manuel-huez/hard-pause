@@ -26,11 +26,36 @@ pub struct Backup {
     #[serde(rename = "backupID")]
     pub id: Id,
     pub passcode: Passcode,
+    /// Codes that Screen Time had before, or gets next, newest first. A stopped replacement
+    /// can leave Screen Time with the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_codes: Vec<Passcode>,
     /// The longest wait of a plan while this code was active. A restore waits this long.
     pub restore_delay: f64,
     pub enables_adult_filter: bool,
     pub filter_was_already_enabled: bool,
     pub released: bool,
+}
+
+impl Backup {
+    pub fn has(&self, code: &Passcode) -> bool {
+        self.passcode == *code || self.other_codes.contains(code)
+    }
+
+    /// Every code except `current`, with `next` first.
+    pub fn codes_besides(&self, current: &Passcode, next: Option<&Passcode>) -> Vec<Passcode> {
+        let mut codes: Vec<Passcode> = Vec::new();
+        for code in next
+            .into_iter()
+            .chain([&self.passcode])
+            .chain(&self.other_codes)
+        {
+            if code != current && !codes.contains(code) {
+                codes.push(code.clone());
+            }
+        }
+        codes
+    }
 }
 
 const INVALID: &str = "The iCloud Keychain backup is invalid.";
@@ -165,6 +190,17 @@ mod tests {
             "backup-6F9619FF-8B86-D011-B42D-00C04FC964FF"
         );
         assert!(!format!("{backup:?}").contains("0042"));
+
+        // Replacing the code keeps both, before and after Screen Time accepts the new one.
+        let code = |text: &str| Passcode::new(text.to_owned()).unwrap();
+        let (old, new) = (code("0042"), code("1234"));
+        let during = Backup {
+            other_codes: backup.codes_besides(&old, Some(&new)),
+            ..backup.clone()
+        };
+        assert!(during.has(&old) && during.has(&new));
+        assert_eq!(during.codes_besides(&old, None), std::slice::from_ref(&new));
+        assert_eq!(during.codes_besides(&new, None), [old]);
         assert_eq!(
             serde_json::from_str::<Backup>(&serde_json::to_string(&backup).unwrap()).unwrap(),
             backup
