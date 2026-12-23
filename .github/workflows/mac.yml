@@ -1,27 +1,61 @@
-name: Mac checks
+name: Mac
 # Agent pushes run the pre_push_ step on the local Mac before they reach GitHub.
-# GitHub runs it only on request: its hosted Mac runners are slow or unavailable.
+# GitHub runs this only on request: its hosted Mac runners are slow or unavailable.
 on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  native:
-    runs-on: macos-26-intel
-    timeout-minutes: 30
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare the runner
-        run: |
-          echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
-          echo "HARD_PAUSE_RUST_TARGET_DIR=$GITHUB_WORKSPACE/core/rust/target" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: core/rust
+          workspaces: desktop
           cache-bin: false
-      - name: Check the Mac app
-        id: pre_push_native
-        timeout-minutes: 20
-        run: scripts/check-native.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/app/ui/package-lock.json
+      - name: Install the UI dependencies
+        working-directory: desktop/app/ui
+        run: npm ci
+      - name: Check the UI
+        working-directory: desktop/app/ui
+        run: npm run typecheck && npm test
+      - name: Check the Rust code
+        id: pre_push_mac
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings && cargo test --workspace --locked
+      # A certificate for this run only. The build accepts it in place of an Apple team.
+      - name: Make a test certificate
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Hard Pause test' \
+            -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=critical,codeSigning' \
+            -keyout key.pem -out certificate.pem
+          openssl pkcs12 -export -legacy -inkey key.pem -in certificate.pem -passout pass:test -out test.p12 ||
+            openssl pkcs12 -export -inkey key.pem -in certificate.pem -passout pass:test -out test.p12
+          security create-keychain -p test test.keychain-db
+          security unlock-keychain -p test test.keychain-db
+          security import test.p12 -k test.keychain-db -P test -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k test test.keychain-db > /dev/null
+          security list-keychains -d user -s test.keychain-db login.keychain-db
+          echo "HARD_PAUSE_TEST_SIGNER=$(openssl x509 -in certificate.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')" >> "$GITHUB_ENV"
+      - name: Build the app
+        env:
+          TARGETS: aarch64-apple-darwin
+        run: scripts/build-mac.sh "$HARD_PAUSE_TEST_SIGNER" "$RUNNER_TEMP/app"
+      - name: Test the installed service
+        run: scripts/e2e-mac.sh "$RUNNER_TEMP/app/HardPause.app"

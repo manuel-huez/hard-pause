@@ -10,31 +10,30 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  deprecations:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check Swift deprecations
-        id: pre_push_swift_deprecations
-        run: bash scripts/check-swift-deprecations.sh
   rust-core:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: core/rust
+          workspaces: |
+            core/rust
+            core/engine
+            core/sync
           cache-bin: false
       - run: cargo test --manifest-path core/rust/Cargo.toml --locked
+      - run: cargo test --manifest-path core/engine/Cargo.toml --locked
+      - run: cargo clippy --manifest-path core/engine/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo fmt --manifest-path core/engine/Cargo.toml --check
+      - run: cargo test --manifest-path core/sync/Cargo.toml --locked
+      - run: cargo clippy --manifest-path core/sync/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo fmt --manifest-path core/sync/Cargo.toml --check
       - if: matrix.os == 'ubuntu-latest'
         run: |
           rustup target add aarch64-linux-android

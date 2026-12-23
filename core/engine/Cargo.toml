@@ -1,0 +1,18 @@
+[package]
+name = "hard-pause-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Portable Hard Pause protected-service engine: state, IPC contract, recovery, hosts and browser rules."
+publish = false
+
+[lib]
+name = "hard_pause_engine"
+
+[dependencies]
+getrandom = "0.4"
+hard-pause-core = { path = "../rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+url = "2"
+uuid = { version = "1", features = ["v4"] }

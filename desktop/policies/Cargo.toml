@@ -1,0 +1,13 @@
+[package]
+name = "hard-pause-policies"
+version = "0.1.0"
+description = "Browser protection policies: the Windows registry adapter and watcher for the portable engine."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+hard-pause-engine.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Registry"] }
+windows-registry.workspace = true

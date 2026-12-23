@@ -1,12 +1,39 @@
-use hard_pause_core::dispatch;
+use hard_pause_core::policy;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
+/// Calls a policy function with the JSON shapes of the stored rules.
 fn call(op: &str, args: Value) -> Value {
-    dispatch(
-        json!({"version": 1, "op": op, "args": args})
-            .to_string()
-            .as_bytes(),
-    )
+    fn parse<T: DeserializeOwned>(value: &Value) -> T {
+        serde_json::from_value(value.clone()).unwrap()
+    }
+    let text = args["value"].as_str().unwrap_or_default();
+    let result = match op {
+        "policy.normalize_domain" => json!({"value": policy::normalize_domain(text)}),
+        "policy.parse_url_pattern" => json!({"value": policy::parse_pattern(text)}),
+        "policy.exact_domain" => json!({"value": policy::exact_domain(text)}),
+        "policy.network_domains" => json!({"value": policy::network_domains(text)}),
+        "policy.is_literal_ip_address" => json!({"value": policy::is_literal_ip_address(text)}),
+        "policy.matches_url" => json!({"value": policy::matches_url(&parse(&args))}),
+        "policy.normalize_rules" => json!({"rules": policy::normalize_rules(parse(&args))}),
+        "policy.add_rules" => json!({"rules": policy::add_rules(parse(&args))}),
+        "policy.includes_all_rules" => json!({"value": policy::includes_all_rules(
+            &parse(&args["current"]),
+            &parse(&args["previous"]),
+        )}),
+        "policy.validate_rules" => match policy::validate_rules(&parse(&args["rules"])) {
+            Ok(()) => json!({}),
+            Err(code) => return json!({"ok": false, "error": {"code": code}}),
+        },
+        "policy.validate_draft" => {
+            match policy::validate_draft(&parse(&args["draft"]), args["mutation"] == true) {
+                Ok(name) => json!({"name": name}),
+                Err(code) => return json!({"ok": false, "error": {"code": code}}),
+            }
+        }
+        _ => panic!("unknown operation {op}"),
+    };
+    json!({"ok": true, "result": result})
 }
 
 #[test]

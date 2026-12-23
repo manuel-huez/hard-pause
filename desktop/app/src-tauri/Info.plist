@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Hard Pause</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Hard Pause uses Apple events to install its protection service.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Hard Pause syncs plans with your paired devices on this network.</string>
+</dict>
+</plist>

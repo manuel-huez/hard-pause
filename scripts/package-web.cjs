@@ -44,15 +44,8 @@ for (const file of documents) {
   }
 }
 
-// Native apps consume the same folder; missing entrypoints or notices fail CI.
-for (const asset of [
-  'native.html',
-  'native.js',
-  'mascot.js',
-  'mascot.css',
-  'LICENSE.txt',
-  'NOTICE.txt',
-]) {
+// The app uses the same folder; missing entrypoints or notices fail CI.
+for (const asset of ['mascot.js', 'mascot.css', 'LICENSE.txt', 'NOTICE.txt']) {
   if (!existsSync(join(output, 'mascot', asset))) {
     throw new Error(`Missing shared renderer asset: ${asset}`);
   }

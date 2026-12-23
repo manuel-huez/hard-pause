@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The Hard Pause window: app commands and events only.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

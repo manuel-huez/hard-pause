@@ -1,6 +1,4 @@
-**/*.xcodeproj/**
 **/.build/**
-**/Resources/**
 web/fonts/**
 web/previews/**
 node_modules/**
@@ -11,3 +9,11 @@ test-results/**
 build/**
 dist/**
 core/rust/target/
+core/engine/target/
+core/sync/target/
+core/sync/tests/stamp.json
+desktop/target/
+desktop/app/src-tauri/gen/
+desktop/app/src-tauri/binaries/
+desktop/app/ui/dist/
+core/engine/tests/fixtures/
