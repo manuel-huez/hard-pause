@@ -11,9 +11,9 @@ use hard_pause_engine::browser_protection::{WebsiteTargets, MAXIMUM_DELAY};
 use hard_pause_engine::ipc::Request;
 use hard_pause_engine::model::{Phase, ProtectionMode, Snapshot};
 use hard_pause_engine::screen_time::{
-    Configuration, Credential, OperationRequest, Passcode, PublicPhase, RestoreRequest,
-    ScreenTimeReply, ScreenTimeRequest, ScreenTimeSnapshot, WebsiteSync, WebsiteSyncClaim,
-    WebsiteSyncCompletion, MINIMUM_RESTORED_WAIT,
+    Configuration, Credential, OperationRequest, PublicPhase, RestoreRequest, ScreenTimeReply,
+    ScreenTimeRequest, ScreenTimeSnapshot, WebsiteSync, WebsiteSyncClaim, WebsiteSyncCompletion,
+    MINIMUM_RESTORED_WAIT,
 };
 use hard_pause_engine::Id;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,6 @@ const CHECK_GRACE: Duration = Duration::from_secs(60);
 
 const REMOVED: &str = "The Screen Time code was removed.";
 const RESTORED: &str = "Screen Time protection is on, and its code works.";
-const REPLACED: &str = "Screen Time has a new code. Hard Pause tested it and keeps it.";
 const SET: &str = "The Screen Time code is set. Hard Pause keeps it.";
 const SYNCED: &str = "The websites in Screen Time match your plans.";
 
@@ -43,10 +42,7 @@ pub enum Operation {
         #[serde(default)]
         current_code: Option<String>,
     },
-    /// Tests the code, and puts the protection back if it is gone.
     Repair,
-    /// Sets a new code that nobody sees.
-    ReplaceCode,
     /// Asks to end protection, and removes the code once the service allows it.
     Remove,
     /// `replace`: the entries of the user that may go, exactly as the UI showed them.
@@ -94,8 +90,6 @@ impl Outcome {
 #[serde(rename_all = "camelCase")]
 pub enum Needed {
     Repair,
-    /// A replacement of the code did not finish.
-    ReplaceCode,
     Remove,
     SyncWebsites,
 }
@@ -122,9 +116,6 @@ pub struct Status {
     pub needed: Option<Needed>,
     /// Protection must be on, but the service cannot check it.
     pub unchecked: bool,
-    /// When Screen Time last accepted the code, in milliseconds since 1970.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_confirmed_at: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupStatus>,
     /// The text of the step that runs now.
@@ -172,7 +163,6 @@ pub enum Reminder {
 pub struct Host {
     running: Mutex<()>,
     local: Mutex<Local>,
-    saving_backup: Mutex<()>,
 }
 
 /// Why a run stopped.
@@ -223,24 +213,6 @@ fn credential(request: ScreenTimeRequest) -> Result<(Credential, ScreenTimeSnaps
     Ok((credential, state(reply)?))
 }
 
-/// Tells the service that Screen Time accepted this code.
-fn confirm(code: &Credential) -> Run<()> {
-    call(ScreenTimeRequest::ConfirmCode(OperationRequest {
-        operation_id: code.operation_id,
-        share_across_devices_verified: None,
-    }))?;
-    Ok(())
-}
-
-/// Tries a code in Screen Time without changing anything.
-fn accepts(screen: &ScreenTime, code: &Passcode) -> Run<bool> {
-    match screen.verify(code.as_str(), false, false) {
-        Ok(_) => Ok(true),
-        Err(Failure::VerificationRequired) => Ok(false),
-        Err(failure) => Err(failure.into()),
-    }
-}
-
 fn website_sync(request: ScreenTimeRequest) -> Result<WebsiteSync, HostError> {
     call(request)?
         .website_sync
@@ -287,9 +259,6 @@ fn needed(state: &ScreenTimeSnapshot, plans: &Snapshot, missing: bool) -> Option
     }
     if missing || state.drift == Some(true) {
         return Some(Needed::Repair);
-    }
-    if state.replacing_code {
-        return Some(Needed::ReplaceCode);
     }
     let is_synced = !filters(state)
         || (!state.website_sync_pending
@@ -375,13 +344,6 @@ impl Host {
         self.local.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One change of the backup at a time: each one reads the old backup first.
-    fn saving_backup(&self) -> MutexGuard<'_, ()> {
-        self.saving_backup
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn step(&self, activity: &'static str) {
         self.local().activity = Some(activity);
     }
@@ -414,7 +376,6 @@ impl Host {
                 .is_some_and(|it| plans.blocks.iter().any(|block| it.is_used_by(block))),
             needed: needed(&state, plans, local.missing),
             unchecked,
-            code_confirmed_at: state.code_confirmed_at.map(|it| it.unix_seconds() * 1000.0),
             backup: local.backup.clone(),
             activity: local.activity,
         })
@@ -528,24 +489,12 @@ impl Host {
         if !screen_time::is_allowed() {
             return Err(Failure::AccessibilityRequired.into());
         }
-        let status = state(call(ScreenTimeRequest::Status)?)?;
-        if expects_protection(&status) || status.phase == PublicPhase::ReleaseInProgress {
-            let has_next = self.settle_code(screen)?;
-            if has_next && matches!(operation, Operation::ReplaceCode) {
-                return Ok(Outcome::done(REPLACED));
-            }
-        }
-        self.operate(screen, operation)
-    }
-
-    fn operate(&self, screen: &ScreenTime, operation: Operation) -> Run<Outcome> {
         match operation {
             Operation::SetUp {
                 filter_websites,
                 current_code,
             } => self.set_up(screen, filter_websites, current_code.as_deref()),
             Operation::Repair => self.repair(screen),
-            Operation::ReplaceCode => self.replace_code(screen),
             Operation::Remove => self.remove(screen),
             Operation::SyncWebsites { replace } => self.sync_websites(screen, replace, SYNCED),
             Operation::RestoreBackup => self.restore_backup(screen),
@@ -599,7 +548,7 @@ impl Host {
         };
         let (operation, status) = operation;
         self.step("Setting the code…");
-        self.save_backup(&operation, &status, None)?;
+        self.save_backup(&operation, &status)?;
         self.local().checked_setup = None;
         let code = operation.passcode.as_str();
         let old = current.filter(|_| has_code);
@@ -625,7 +574,7 @@ impl Host {
             operation_id: id,
             share_across_devices_verified: None,
         }))?;
-        self.save_backup(&operation, &status, None)?;
+        self.save_backup(&operation, &status)?;
         match self.complete_setup(screen, &operation, &status) {
             Err(Stop::Screen(
                 Failure::VerificationRequired
@@ -671,83 +620,23 @@ impl Host {
 
     fn repair(&self, screen: &ScreenTime) -> Run<Outcome> {
         let (operation, status) = credential(ScreenTimeRequest::CurrentCode)?;
-        let current = screen.has_code()?.then_some(&operation.passcode);
-        self.save_backup(&operation, &status, None)?;
-        self.apply_code(screen, &operation, current, &status)?;
+        let code = operation.passcode.as_str();
+        let current = screen.has_code()?.then_some(code);
+        self.save_backup(&operation, &status)?;
+        if shares(&status) {
+            screen.enable_sharing(current)?;
+        }
+        self.step("Setting the code…");
+        if screen.prepare_code(code, current, filters(&status), true)? {
+            screen.install_code(code)?;
+        }
+        self.step("Checking the code…");
+        screen.verify(code, filters(&status), shares(&status))?;
         if filters(&status) {
             return self.sync_websites(screen, None, RESTORED);
         }
         self.local().missing = false;
         Ok(Outcome::done(RESTORED))
-    }
-
-    /// Every code stays saved until Screen Time accepts the new one.
-    fn replace_code(&self, screen: &ScreenTime) -> Run<Outcome> {
-        let (old, status) = credential(ScreenTimeRequest::CurrentCode)?;
-        // Without iCloud Keychain, stop before the service has a new code.
-        self.save_backup(&old, &status, None)?;
-        let (new, _) = credential(ScreenTimeRequest::ReplaceCode)?;
-        self.save_backup(&old, &status, Some(&new.passcode))?;
-        let current = screen.has_code()?.then_some(&old.passcode);
-        self.apply_code(screen, &new, current, &status)?;
-        Ok(Outcome::done(REPLACED))
-    }
-
-    /// Finds the saved code that Screen Time accepts and tells the service: a replacement can
-    /// stop halfway, and another Mac can replace the code. True when it is the next code.
-    fn settle_code(&self, screen: &ScreenTime) -> Run<bool> {
-        let (current, status) = credential(ScreenTimeRequest::CurrentCode)?;
-        if !screen.has_code()? {
-            if status.replacing_code {
-                self.apply_code(screen, &current, None, &status)?;
-            }
-            return Ok(false);
-        }
-        let next = status
-            .replacing_code
-            .then(|| credential(ScreenTimeRequest::ReplaceCode).ok())
-            .flatten()
-            .map(|(next, _)| next);
-        for code in next.iter().chain([&current]) {
-            if accepts(screen, &code.passcode)? {
-                confirm(code)?;
-                return Ok(code != &current);
-            }
-        }
-        let next = next.map(|it| it.passcode);
-        let saved = backup::owned().map_err(|reason| HostError::new("screen_time", reason))?;
-        for code in saved
-            .map(|it| it.codes_besides(&current.passcode, None))
-            .unwrap_or_default()
-        {
-            if Some(&code) != next.as_ref() && accepts(screen, &code)? {
-                call(ScreenTimeRequest::AdoptCode(code))?;
-                return Ok(false);
-            }
-        }
-        Err(Failure::VerificationRequired.into())
-    }
-
-    /// Brings Screen Time from the `current` code to `code`, and proves that it works.
-    fn apply_code(
-        &self,
-        screen: &ScreenTime,
-        code: &Credential,
-        current: Option<&Passcode>,
-        status: &ScreenTimeSnapshot,
-    ) -> Run<()> {
-        let text = code.passcode.as_str();
-        let current = current.map(Passcode::as_str);
-        if shares(status) {
-            screen.enable_sharing(current)?;
-        }
-        self.step("Setting the code…");
-        if screen.prepare_code(text, current, filters(status), true)? {
-            screen.install_code(text)?;
-        }
-        self.step("Checking the code…");
-        screen.verify(text, filters(status), shares(status))?;
-        confirm(code)
     }
 
     fn remove(&self, screen: &ScreenTime) -> Run<Outcome> {
@@ -781,44 +670,36 @@ impl Host {
 
     fn restore_backup(&self, screen: &ScreenTime) -> Run<Outcome> {
         let failed = |message: String| HostError::new("screen_time", message);
-        if state(call(ScreenTimeRequest::Status)?)?.phase == PublicPhase::Active {
-            // An earlier restore gave the code to the service already.
-            return self.repair(screen);
-        }
-        let backup = backup::restorable()
+        let status = state(call(ScreenTimeRequest::Status)?)?;
+        let is_active = status.phase == PublicPhase::Active;
+        let found = if is_active {
+            // The service has the code already; only the check is left.
+            backup::owned()
+        } else {
+            backup::restorable()
+        };
+        let backup = found
             .map_err(failed)?
+            .filter(|backup| !backup.released)
             .ok_or_else(|| failed("There is no Screen Time code to restore.".to_owned()))?;
-        let mut code = backup.passcode.clone();
-        if screen.has_code()? {
-            // The copy can be older than the code. NEVER give the service an unproven one.
-            let mut codes = vec![code.clone()];
-            codes.extend(backup.codes_besides(&code, None));
-            code = 'found: {
-                for code in codes {
-                    if accepts(screen, &code)? {
-                        break 'found code;
-                    }
-                }
-                return Err(Failure::VerificationRequired.into());
-            };
+        if !is_active {
+            call(ScreenTimeRequest::Restore(RestoreRequest {
+                passcode: backup.passcode.clone(),
+                setup: Configuration {
+                    // NEVER sooner than on the other device, and at least one day.
+                    full_unlock_delay: backup
+                        .restore_delay
+                        .clamp(MINIMUM_RESTORED_WAIT, MAXIMUM_DELAY),
+                    enables_adult_filter: backup.enables_adult_filter,
+                    filter_was_already_enabled: backup.filter_was_already_enabled,
+                    share_across_devices_verified: Some(true),
+                    keeps_code_for_legacy_plans: None,
+                },
+            }))?;
+            backup::set_owned(backup.id);
         }
-        call(ScreenTimeRequest::Restore(RestoreRequest {
-            passcode: code.clone(),
-            setup: Configuration {
-                // NEVER sooner than on the other device, and at least one day.
-                full_unlock_delay: backup
-                    .restore_delay
-                    .clamp(MINIMUM_RESTORED_WAIT, MAXIMUM_DELAY),
-                enables_adult_filter: backup.enables_adult_filter,
-                filter_was_already_enabled: backup.filter_was_already_enabled,
-                share_across_devices_verified: Some(true),
-                keeps_code_for_legacy_plans: None,
-            },
-        }))?;
-        backup::set_owned(backup.id);
         self.step("Checking the code…");
-        screen.verify(code.as_str(), backup.enables_adult_filter, true)?;
-        confirm(&credential(ScreenTimeRequest::CurrentCode)?.0)?;
+        screen.verify(backup.passcode.as_str(), backup.enables_adult_filter, true)?;
         Ok(Outcome::done(RESTORED))
     }
 
@@ -943,11 +824,9 @@ impl Host {
         &self,
         operation: &Credential,
         status: &ScreenTimeSnapshot,
-        next: Option<&Passcode>,
     ) -> Result<(), HostError> {
         let plans = list_plans()?;
-        let _saving = self.saving_backup();
-        let result = store_backup(operation, status, &plans, next);
+        let result = store_backup(operation, status, &plans);
         let mut local = self.local();
         local.backup = Some(match &result {
             Ok(()) => BackupStatus::Saved,
@@ -964,9 +843,8 @@ impl Host {
     }
 
     fn mark_released(&self, operation: &Credential) {
-        let _saving = self.saving_backup();
         let result = backup::owned().and_then(|owned| match owned {
-            Some(backup) if backup.has(&operation.passcode) && !backup.released => {
+            Some(backup) if backup.passcode == operation.passcode && !backup.released => {
                 backup::save(&Backup {
                     released: true,
                     ..backup
@@ -987,14 +865,13 @@ impl Host {
         if self.local().backup_key == key {
             return;
         }
-        let _saving = self.saving_backup();
         let status = match state.phase {
             PublicPhase::Inactive => {
                 backup::restorable().map(|it| it.map(|_| BackupStatus::Restorable))
             }
             _ if expects_protection(state) => credential(ScreenTimeRequest::CurrentCode)
                 .map_err(|error| error.message)
-                .and_then(|(operation, _)| store_backup(&operation, state, plans, None))
+                .and_then(|(operation, _)| store_backup(&operation, state, plans))
                 .map(|()| Some(BackupStatus::Saved)),
             _ => Ok(None),
         };
@@ -1009,10 +886,9 @@ fn store_backup(
     operation: &Credential,
     state: &ScreenTimeSnapshot,
     plans: &Snapshot,
-    next_code: Option<&Passcode>,
 ) -> Result<(), String> {
     let previous = backup::owned()?.filter(|backup| {
-        backup.has(&operation.passcode)
+        backup.passcode == operation.passcode
             && ((expects_protection(state) && !backup.released)
                 || operation.operation_id == backup.id)
     });
@@ -1020,10 +896,6 @@ fn store_backup(
     let next = Backup {
         id: previous.as_ref().map_or(operation.operation_id, |it| it.id),
         passcode: operation.passcode.clone(),
-        other_codes: previous.as_ref().map_or_else(
-            || next_code.into_iter().cloned().collect(),
-            |it| it.codes_besides(&operation.passcode, next_code),
-        ),
         restore_delay: previous
             .as_ref()
             .map_or(0.0, |it| it.restore_delay)
@@ -1108,8 +980,6 @@ mod tests {
         assert_eq!(needed(&drifted, &plans, false), Some(Needed::Repair));
         let pending = state("active", json!({ "websiteSyncPending": true }));
         assert_eq!(needed(&pending, &plans, false), Some(Needed::SyncWebsites));
-        let replacing = state("active", json!({ "replacingCode": true }));
-        assert_eq!(needed(&replacing, &plans, false), Some(Needed::ReplaceCode));
         let ready = state("readyForRelease", json!({}));
         assert_eq!(needed(&ready, &plans, true), Some(Needed::Remove));
         let inactive = state("inactive", json!({}));

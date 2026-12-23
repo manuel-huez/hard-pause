@@ -45,7 +45,6 @@ Store only rules, lock state, deadlines, enforcement status, and bounded backups
 The Screen Time code has no Apple Account recovery: setup skips Apple's recovery step, so an account password cannot reset it. Hard Pause must therefore never lose the code:
 
 - The service keeps it in the System Keychain. Release replaces the "last code" with it and only then removes the active copy. Recovery cleanup keeps every code.
-- A new code replaces the current one without showing either. The service and iCloud Keychain keep both codes until Screen Time accepts the new one. After an interruption, or when another Mac replaced the code, the app tries the saved codes and keeps the one that Screen Time accepts.
 - The Mac app keeps a copy in iCloud Keychain, in a keychain group of the Hard Pause team. Saving the copy does not confirm delivery to another Mac. This is the only cloud data.
 - On a Mac without its own code, the app can restore protection from that copy. A restore only adds protection: before the code can be removed, it waits the longest wait that the copy recorded, and never less than one day. Only the Mac that set or restored the code updates the copy.
 - The app shows a code only after Hard Pause removed it, for a device that still asks for it.

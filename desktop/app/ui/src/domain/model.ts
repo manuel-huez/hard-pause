@@ -161,11 +161,9 @@ export const ScreenTime = Schema.Struct({
   filtersWebsites: Schema.Boolean,
   /** An active plan needs it. */
   inUse: Schema.Boolean,
-  needed: Schema.optional(Schema.Literals(['repair', 'replaceCode', 'remove', 'syncWebsites'])),
+  needed: Schema.optional(Schema.Literals(['repair', 'remove', 'syncWebsites'])),
   /** Protection must be on, but the service cannot check it. */
   unchecked: Schema.Boolean,
-  /** When Screen Time last accepted the code. */
-  codeConfirmedAt: Schema.optional(Schema.Number),
   backup: Schema.optional(
     Schema.Struct({
       state: Schema.Literals(['saved', 'restorable', 'unavailable']),
@@ -184,9 +182,7 @@ export const ScreenTimeOperation = Schema.Union([
     currentCode: Schema.optional(Schema.String),
   }),
   Schema.Struct({ op: Schema.Literal('syncWebsites'), replace: Schema.optional(WebsiteEntries) }),
-  Schema.Struct({
-    op: Schema.Literals(['repair', 'replaceCode', 'remove', 'restoreBackup', 'lastCode']),
-  }),
+  Schema.Struct({ op: Schema.Literals(['repair', 'remove', 'restoreBackup', 'lastCode']) }),
 ]);
 export type ScreenTimeOperation = typeof ScreenTimeOperation.Type;
 

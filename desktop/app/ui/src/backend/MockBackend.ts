@@ -51,11 +51,6 @@ class MockScreenTime {
         return { needsCurrentCode: false, message: 'The Screen Time code was removed.' };
       case 'lastCode':
         return { needsCurrentCode: false, lastCode: '4821' };
-      case 'replaceCode':
-        return {
-          needsCurrentCode: false,
-          message: 'Screen Time has a new code. Hard Pause tested it and keeps it.',
-        };
       default:
         return {
           needsCurrentCode: false,

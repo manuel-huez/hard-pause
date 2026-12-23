@@ -1,4 +1,4 @@
-import { dateTime, longDuration } from '../../domain/format.ts';
+import { longDuration } from '../../domain/format.ts';
 import type { ScreenTime, WebsiteEntries } from '../../domain/model.ts';
 import { type Dialog, Message, type Model } from '../model.ts';
 import { isBusy, screenTimeState } from '../status.ts';
@@ -20,8 +20,6 @@ import { checkScreenTime } from './status.ts';
 
 const BENEFITS =
   'Hard Pause sets a Screen Time code and keeps it. Screen Time can also block your plans’ websites.';
-const UNFINISHED_CODE =
-  'Hard Pause saved a new code but did not finish setting it. Both codes are safe.';
 const HANDS_OFF = 'This opens System Settings. Do not use the keyboard or mouse until it is done.';
 
 const stateLabel = (screenTime: ScreenTime | undefined) => {
@@ -54,7 +52,6 @@ const statusText = (screenTime: ScreenTime | undefined): string => {
       if (screenTime.needed === 'repair') {
         return 'The Screen Time code or its websites were removed outside Hard Pause.';
       }
-      if (screenTime.needed === 'replaceCode') return UNFINISHED_CODE;
       if (screenTime.needed === 'syncWebsites') {
         return 'The websites in Screen Time do not match your plans yet.';
       }
@@ -108,20 +105,11 @@ const actions = (h: H, model: Model, screenTime: ScreenTime | undefined) => {
       if (screenTime.needed === 'repair') {
         return button(h, 'Restore Screen Time', Message.ClickedScreenTimeUpdate(), primary);
       }
-      if (screenTime.needed === 'replaceCode') {
-        return button(h, 'Finish the new code', Message.ClickedScreenTimeUpdate(), primary);
-      }
       if (screenTime.needed === 'syncWebsites') {
         return button(h, 'Update Screen Time', Message.ClickedScreenTimeUpdate(), primary);
       }
       return h.div.class('actions').children(
         checkScreenTime(h, model),
-        button(
-          h,
-          'Replace the code',
-          Message.ConfirmedScreenTime({ operation: { op: 'replaceCode' } }),
-          { disabled },
-        ),
         screenTime.phase === 'active' &&
           !screenTime.inUse &&
           button(h, 'Remove Screen Time protection', Message.ClickedScreenTimeRemove(), {
@@ -172,8 +160,6 @@ export const screenTimeCard = (h: H, model: Model) => {
           ),
       ),
     state.kind === 'unchecked' ? warningLine(h, state.message) : muted(h, statusText(screenTime)),
-    screenTime?.codeConfirmedAt !== undefined &&
-      muted(h, `Screen Time last accepted the code on ${dateTime(screenTime.codeConfirmedAt)}.`),
     actions(h, model, screenTime),
     h.details.class('disclosure small muted').children(
       h.summary('Details'),
@@ -276,12 +262,6 @@ const updateContent = (needed: ScreenTime['needed']) => {
         title: 'Restore Screen Time protection?',
         text: 'It was removed outside Hard Pause. Your plan needs it.',
         confirm: 'Restore',
-      };
-    case 'replaceCode':
-      return {
-        title: 'Finish the new Screen Time code?',
-        text: UNFINISHED_CODE,
-        confirm: 'Finish',
       };
     default:
       return {

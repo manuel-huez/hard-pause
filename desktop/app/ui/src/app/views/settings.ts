@@ -1,4 +1,4 @@
-import { dateTime, longDuration } from '../../domain/format.ts';
+import { longDuration } from '../../domain/format.ts';
 import type { BrowserProtection, ForeignPolicy } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import { activeBlocks, isBusy, isMac, serviceHealthy } from '../status.ts';
@@ -155,6 +155,8 @@ const privacy = (h: H) =>
       ),
   );
 
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
 const about = (h: H, model: Model) => {
   const healthy = serviceHealthy(model);
   const protection = model.snapshot?.protection;
@@ -194,7 +196,7 @@ const about = (h: H, model: Model) => {
                     : 'Not applied',
               ),
               protection.lastAppliedAt !== undefined &&
-                summaryLine(h, 'Last applied', dateTime(protection.lastAppliedAt)),
+                summaryLine(h, 'Last applied', dateTime.format(new Date(protection.lastAppliedAt))),
             ],
             ...(model.agent?.browsers ?? []).map((browser) =>
               summaryLine(h, browser.name, browser.status),

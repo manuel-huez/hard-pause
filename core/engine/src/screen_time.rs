@@ -112,23 +112,6 @@ pub struct ScreenTimeState {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_id: Option<Id>,
-    /// The new code while it replaces the current one. Screen Time can have either.
-    #[serde(
-        rename = "nextCredentialID",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub next_credential_id: Option<Id>,
-    /// A code that Screen Time does not use, until the vault forgets it.
-    #[serde(
-        rename = "replacedCredentialID",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub replaced_credential_id: Option<Id>,
-    /// When Screen Time last accepted the current code.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_confirmed_at: Option<AppleDate>,
     #[serde(
         rename = "operationID",
         default,
@@ -167,9 +150,6 @@ impl Default for ScreenTimeState {
             phase: StoredPhase::Inactive,
             configuration: None,
             credential_id: None,
-            next_credential_id: None,
-            replaced_credential_id: None,
-            code_confirmed_at: None,
             operation_id: None,
             accumulated_elapsed: 0.0,
             anchor_continuous_time: None,
@@ -283,11 +263,6 @@ impl ScreenTimeState {
             self.phase,
             StoredPhase::Active | StoredPhase::WaitingForFullUnlock
         )
-    }
-
-    /// True while Screen Time can have the code.
-    fn expects_code(&self) -> bool {
-        self.expects_screen_time() || self.phase == StoredPhase::ReleaseInProgress
     }
 
     fn depends_on(&self, block: &BlockSnapshot) -> bool {
@@ -435,8 +410,6 @@ impl ScreenTimeState {
             operation_id: self.operation_id,
             website_sync_pending: self.pending_website_sync.is_some(),
             confirmed_website_targets: self.confirmed_website_targets.clone(),
-            replacing_code: self.next_credential_id.is_some(),
-            code_confirmed_at: self.code_confirmed_at,
             drift: None,
         }
     }
@@ -464,9 +437,6 @@ impl ScreenTimeState {
                 .requested_at_elapsed
                 .is_none_or(|v| v <= self.accumulated_elapsed)
             && self.requested_at_wall_time.is_none_or(|v| v.0.is_finite())
-            && self.code_confirmed_at.is_none_or(|v| v.0.is_finite())
-            && (self.expects_code()
-                || (self.next_credential_id.is_none() && self.replaced_credential_id.is_none()))
             && self.mirrored_domains.is_some() == self.mirrored_allowed_domains.is_some()
             && self
                 .mirrored_domains
@@ -478,7 +448,7 @@ impl ScreenTimeState {
                 .as_ref()
                 .is_none_or(|v| confirmed && self.filters_websites() && targets(v))
             && self.pending_website_sync.as_ref().is_none_or(|permit| {
-                self.expects_code()
+                (self.expects_screen_time() || self.phase == StoredPhase::ReleaseInProgress)
                     && self.filters_websites()
                     && targets(&permit.targets)
                     && (self.phase != StoredPhase::ReleaseInProgress
@@ -600,11 +570,6 @@ pub struct ScreenTimeSnapshot {
     pub website_sync_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed_website_targets: Option<WebsiteTargets>,
-    /// A new code is saved, but Screen Time did not confirm it yet.
-    #[serde(default)]
-    pub replacing_code: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_confirmed_at: Option<AppleDate>,
     /// Screen Time no longer matches: its web filter is off or misses a website. `None` when
     /// this is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -696,15 +661,6 @@ pub enum ScreenTimeRequest {
     /// The current code, for the iCloud Keychain backup and for repair.
     #[serde(rename = "currentScreenTimeCode")]
     CurrentCode,
-    /// A new code to replace the current one. The same code until it is confirmed.
-    #[serde(rename = "replaceScreenTimeCode")]
-    ReplaceCode,
-    /// Screen Time accepted this code, which another Mac set.
-    #[serde(rename = "adoptScreenTimeCode")]
-    AdoptCode(Passcode),
-    /// Screen Time accepted the code of this credential.
-    #[serde(rename = "confirmScreenTimeCode")]
-    ConfirmCode(OperationRequest),
     /// The code removed at the last full unlock, for devices that still use it.
     #[serde(rename = "lastScreenTimeCode")]
     LastCode,
@@ -716,7 +672,7 @@ pub enum ScreenTimeRequest {
     CompleteWebsites(WebsiteSyncCompletion),
 }
 
-pub const SCREEN_TIME_OPS: [&str; 16] = [
+pub const SCREEN_TIME_OPS: [&str; 13] = [
     "screenTimeStatus",
     "beginScreenTimeSetup",
     "resumeScreenTimeSetup",
@@ -726,9 +682,6 @@ pub const SCREEN_TIME_OPS: [&str; 16] = [
     "completeScreenTimeRelease",
     "restoreScreenTime",
     "currentScreenTimeCode",
-    "replaceScreenTimeCode",
-    "adoptScreenTimeCode",
-    "confirmScreenTimeCode",
     "lastScreenTimeCode",
     "inspectWebsiteSync",
     "claimWebsiteSync",
@@ -1019,18 +972,14 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
             R::CompleteRelease(request) => self.complete_release(request)?,
             R::Restore(request) => self.restore(request)?,
             R::CurrentCode => {
-                self.require_protection()?;
+                if !self.state.expects_screen_time() {
+                    return Err(ScreenTimeError::ProtectionNotActive);
+                }
                 reply.credential = Some(Credential {
-                    operation_id: self
-                        .state
-                        .credential_id
-                        .ok_or(ScreenTimeError::StateUnavailable)?,
+                    operation_id: Id::new_random(),
                     passcode: self.passcode()?,
                 });
             }
-            R::ReplaceCode => reply.credential = Some(self.replace_code()?),
-            R::AdoptCode(passcode) => self.adopt_code(passcode)?,
-            R::ConfirmCode(request) => self.confirm_code(request.operation_id)?,
             R::LastCode => {
                 if self.state.phase != StoredPhase::Inactive {
                     return Err(ScreenTimeError::InvalidRequest(
@@ -1267,116 +1216,14 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
             ));
         }
         self.passcode()?;
-        let now = self.clock.read().wall_time;
         self.change(|state| {
             state.phase = StoredPhase::Active;
-            state.code_confirmed_at = Some(now);
             state.operation_id = None;
             Ok(())
         })
     }
 
-    fn require_protection(&self) -> ScreenTimeResult {
-        if self.state.expects_code() {
-            Ok(())
-        } else {
-            Err(ScreenTimeError::ProtectionNotActive)
-        }
-    }
-
-    /// The ID of the next code. The state knows it before the vault has the code, so no code
-    /// is ever unknown.
-    fn next_credential_id(&mut self) -> ScreenTimeResult<Id> {
-        self.require_protection()?;
-        self.forget_replaced_code()?;
-        self.change(|state| {
-            state.next_credential_id.get_or_insert_with(Id::new_random);
-            Ok(())
-        })?;
-        self.state
-            .next_credential_id
-            .ok_or(ScreenTimeError::StateUnavailable)
-    }
-
-    fn replace_code(&mut self) -> ScreenTimeResult<Credential> {
-        if !self.state.expects_screen_time() {
-            return Err(ScreenTimeError::ProtectionNotActive);
-        }
-        let id = self.next_credential_id()?;
-        let passcode = match self.vault.read(id)? {
-            Some(passcode) => passcode,
-            None => {
-                let current = self.passcode()?;
-                let mut passcode = Passcode::generate()?;
-                while passcode == current {
-                    passcode = Passcode::generate()?;
-                }
-                self.save_code(id, &passcode)?;
-                passcode
-            }
-        };
-        Ok(Credential {
-            operation_id: id,
-            passcode,
-        })
-    }
-
-    /// Screen Time accepted this code, so an unconfirmed next code is not in use.
-    fn adopt_code(&mut self, passcode: &Passcode) -> ScreenTimeResult {
-        let passcode = Passcode::new(passcode.0.clone())?;
-        let id = self.next_credential_id()?;
-        self.save_code(id, &passcode)?;
-        self.confirm_code(id)
-    }
-
-    /// Screen Time accepted the current or the next code. The other one can go.
-    fn confirm_code(&mut self, id: Id) -> ScreenTimeResult {
-        self.require_protection()?;
-        let now = self.clock.read().wall_time;
-        let is_new = self.state.next_credential_id == Some(id);
-        if is_new {
-            if self.vault.read(id)?.is_none() {
-                return Err(ScreenTimeError::CredentialUnavailable);
-            }
-            let current = self.passcode()?;
-            self.vault.save_last_released(&current)?;
-        } else if self.state.credential_id != Some(id) {
-            return Err(ScreenTimeError::OperationMismatch);
-        }
-        self.change(|state| {
-            let next = state.next_credential_id.take();
-            if is_new {
-                state.replaced_credential_id = state.credential_id.replace(id);
-            } else if next.is_some() {
-                state.replaced_credential_id = next;
-            }
-            state.code_confirmed_at = Some(now);
-            Ok(())
-        })?;
-        // The confirmed code counts already. The next replacement or release tries this again.
-        let _ = self.forget_replaced_code();
-        Ok(())
-    }
-
-    fn forget_replaced_code(&mut self) -> ScreenTimeResult {
-        let Some(id) = self.state.replaced_credential_id else {
-            return Ok(());
-        };
-        if self.vault.read(id)?.is_some() {
-            self.vault.delete(id)?;
-        }
-        self.change(|state| {
-            state.replaced_credential_id = None;
-            Ok(())
-        })
-    }
-
     fn begin_release(&mut self, snapshot: &Snapshot) -> ScreenTimeResult<Credential> {
-        if self.state.next_credential_id.is_some() {
-            return Err(ScreenTimeError::InvalidRequest(
-                "Finish the new Screen Time code first.",
-            ));
-        }
         let started = self.state.phase == StoredPhase::ReleaseInProgress;
         if !started && self.state.pending_website_sync.is_some() {
             return Err(ScreenTimeError::WebsiteSyncPending);
@@ -1388,7 +1235,6 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
             return Err(ScreenTimeError::ReleaseNotReady);
         }
         let passcode = self.passcode()?;
-        self.forget_replaced_code()?;
         self.change(|state| {
             state.phase = StoredPhase::ReleaseInProgress;
             state.operation_id.get_or_insert_with(Id::new_random);
@@ -1408,7 +1254,6 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
         if self.state.pending_website_sync.is_some() {
             return Err(ScreenTimeError::WebsiteSyncPending);
         }
-        self.forget_replaced_code()?;
         self.change(|state| {
             state.phase = StoredPhase::CompletingRelease;
             Ok(())
@@ -1474,7 +1319,9 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
     }
 
     fn require_website_filter(&self) -> ScreenTimeResult {
-        if self.state.expects_code() && self.state.filters_websites() {
+        let phase =
+            self.state.expects_screen_time() || self.state.phase == StoredPhase::ReleaseInProgress;
+        if phase && self.state.filters_websites() {
             Ok(())
         } else {
             Err(ScreenTimeError::ProtectionNotActive)
@@ -1696,71 +1543,6 @@ mod tests {
         assert!(vault.is_empty().unwrap());
         let last = engine.handle(&ScreenTimeRequest::LastCode, &none).last_code;
         assert_eq!(last, Some(passcode));
-    }
-
-    #[test]
-    fn a_new_code_replaces_the_current_one_only_after_screen_time_accepts_it() {
-        let (mut engine, store, vault, clock) = engine();
-        let plans = snapshot(&["example.com"]);
-        let old = set_up(&mut engine, 0.0, &plans);
-        let current = ScreenTimeRequest::CurrentCode;
-        let old_id = engine
-            .handle(&current, &plans)
-            .credential
-            .unwrap()
-            .operation_id;
-        let new = engine
-            .handle(&ScreenTimeRequest::ReplaceCode, &plans)
-            .credential
-            .unwrap();
-        assert_ne!(new.passcode, old);
-
-        // After a crash both codes are still there, and the new one is the same.
-        let mut engine = ScreenTimeEngine::new(store, vault.clone(), clock).unwrap();
-        let again = engine.handle(&ScreenTimeRequest::ReplaceCode, &plans);
-        assert_eq!(again.credential.as_ref(), Some(&new));
-        assert!(again.screen_time.unwrap().replacing_code);
-        let kept = engine.handle(&current, &plans).credential.unwrap();
-        assert_eq!(kept.passcode, old);
-        let confirm = |id| ScreenTimeRequest::ConfirmCode(operation(id));
-        assert_eq!(
-            error(engine.handle(&confirm(Id::new_random()), &plans)),
-            "operation_mismatch"
-        );
-        let none = snapshot(&[]);
-        assert_eq!(
-            error(engine.handle(&ScreenTimeRequest::BeginRelease, &none)),
-            "invalid_request"
-        );
-
-        let done = engine.handle(&confirm(new.operation_id), &none);
-        let status = done.screen_time.unwrap();
-        assert!(!status.replacing_code && status.code_confirmed_at.is_some());
-        assert_eq!(engine.handle(&current, &none).credential.unwrap(), new);
-        assert_eq!(vault.read(old_id).unwrap(), None);
-        assert_eq!(vault.read_last_released().unwrap(), Some(old));
-
-        // Screen Time still has the current code: a new code that did not get there goes.
-        let unused = engine.handle(&ScreenTimeRequest::ReplaceCode, &none);
-        let unused = unused.credential.unwrap().operation_id;
-        let settled = engine.handle(&confirm(new.operation_id), &none);
-        assert!(!settled.screen_time.unwrap().replacing_code);
-        assert_eq!(vault.read(unused).unwrap(), None);
-        // Another Mac replaced the code.
-        let other = Passcode::new("0042".to_owned()).unwrap();
-        engine.handle(&ScreenTimeRequest::AdoptCode(other.clone()), &none);
-        let adopted = engine.handle(&current, &none).credential.unwrap();
-        assert_eq!(adopted.passcode, other);
-
-        // Nothing is left behind that blocks a later setup.
-        let release = engine.handle(&ScreenTimeRequest::BeginRelease, &none);
-        let complete = operation(release.credential.unwrap().operation_id);
-        // Another Mac can replace the code during a release too.
-        engine.handle(&ScreenTimeRequest::AdoptCode(new.passcode), &none);
-        let release = engine.handle(&ScreenTimeRequest::BeginRelease, &none);
-        assert_ne!(release.credential.unwrap().passcode, other);
-        engine.handle(&ScreenTimeRequest::CompleteRelease(complete), &none);
-        assert!(vault.is_empty().unwrap());
     }
 
     #[test]
