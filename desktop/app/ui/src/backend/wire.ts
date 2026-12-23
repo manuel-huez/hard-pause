@@ -171,7 +171,7 @@ const reply = (input: unknown) =>
         : Effect.fail(
             new BackendError({
               code: value.error.code,
-              message: value.error.message ?? 'The protection service reported a problem.',
+              message: value.error.message ?? 'Protection reported a problem.',
               foreignPolicies: value.error.foreignPolicies,
             }),
           ),

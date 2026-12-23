@@ -41,11 +41,11 @@ pub fn view(
     light_taskbar: bool,
 ) -> View {
     let warning = if browser_rules && readiness.access == Some(false) {
-        Some("Browser checks need access — Open Hard Pause".to_owned())
+        Some("Browser checks need access. Open Hard Pause.".to_owned())
     } else {
         readiness.browser_read_warning.clone().or_else(|| {
             (browser_rules && !(readiness.running && readiness.pause_page_url.is_some()))
-                .then(|| "Browser checks need attention — Open Hard Pause".to_owned())
+                .then(|| "Browser checks are not running. Open Hard Pause.".to_owned())
         })
     };
     let active = live.map(policy::active_count);
@@ -55,14 +55,14 @@ pub fn view(
     View {
         status: warning.clone().unwrap_or_else(|| {
             if healthy {
-                "Protection service running"
+                "Protection is on"
             } else {
-                "Protection needs attention"
+                "Protection has a problem"
             }
             .to_owned()
         }),
         plans: match active {
-            None => "Plan status unavailable".to_owned(),
+            None => "Plans not available".to_owned(),
             Some(0) => "No active plans".to_owned(),
             Some(1) => "1 active plan".to_owned(),
             Some(count) => format!("{count} active plans"),
@@ -107,8 +107,7 @@ impl Tray {
         on_click: impl Fn(&AppHandle) + Send + Sync + 'static,
     ) -> tauri::Result<Self> {
         let status = MenuItem::with_id(app, STATUS, "Checking protection…", true, None::<&str>)?;
-        let plans =
-            MenuItem::with_id(app, "plans", "Plan status unavailable", false, None::<&str>)?;
+        let plans = MenuItem::with_id(app, "plans", "Plans not available", false, None::<&str>)?;
         let version = format!("Version {}", hard_pause_desktop::release::description());
         let menu = Menu::with_items(
             app,
@@ -191,7 +190,7 @@ mod tests {
         );
         assert_eq!(view.status, "Cannot check pages in Edge.");
         assert_eq!(view.icon, Icon::Warning);
-        assert_eq!(view.plans, "Plan status unavailable");
+        assert_eq!(view.plans, "Plans not available");
         let locked = Readiness {
             access: Some(false),
             ..readiness(true, None)
@@ -199,16 +198,16 @@ mod tests {
         let locked = super::view(None, &locked, true, false);
         assert_eq!(
             locked.status,
-            "Browser checks need access — Open Hard Pause"
+            "Browser checks need access. Open Hard Pause."
         );
         assert_eq!(locked.icon, Icon::Warning);
         let stopped = super::view(None, &readiness(false, None), true, false);
         assert_eq!(
             stopped.status,
-            "Browser checks need attention — Open Hard Pause"
+            "Browser checks are not running. Open Hard Pause."
         );
         let idle = super::view(None, &readiness(false, None), false, false);
-        assert_eq!(idle.status, "Protection needs attention");
+        assert_eq!(idle.status, "Protection has a problem");
         assert_eq!(idle.icon, Icon::Inactive);
         assert_eq!(idle.tooltip, "Hard Pause: no active plans");
     }

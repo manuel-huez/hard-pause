@@ -164,7 +164,7 @@ impl AdultDatabase {
                 loaded: false,
                 last_attempt: None,
                 downloading: false,
-                status: "Checking saved adult website list…".to_owned(),
+                status: "Checking the list…".to_owned(),
             }),
         }
     }
@@ -208,8 +208,8 @@ impl AdultDatabase {
             inner.index = parsed;
         }
         inner.status = match &inner.index {
-            Some(index) => format!("{} domains · local checks", grouped(index.domain_count())),
-            None => "Adult website list not downloaded yet.".to_owned(),
+            Some(index) => format!("{} websites.", grouped(index.domain_count())),
+            None => "Not downloaded yet.".to_owned(),
         };
     }
 
@@ -233,9 +233,9 @@ impl AdultDatabase {
         inner.downloading = true;
         inner.last_attempt = Some(Instant::now());
         inner.status = if inner.index.is_some() {
-            "Updating website list · local checks remain active".to_owned()
+            "Updating… The saved list works until then.".to_owned()
         } else {
-            "Downloading adult website list…".to_owned()
+            "Downloading…".to_owned()
         };
         true
     }
@@ -249,7 +249,7 @@ impl AdultDatabase {
         inner.loaded = true;
         if let Some(next) = installed {
             inner.status = format!(
-                "{} domains · updated {}",
+                "{} websites. Updated {}.",
                 grouped(next.domain_count()),
                 short_date(SystemTime::now())
             );
@@ -258,10 +258,10 @@ impl AdultDatabase {
         }
         inner.status = match &inner.index {
             Some(index) => format!(
-                "{} domains · update failed; using saved list",
+                "{} websites. The update failed, so the saved list is in use.",
                 grouped(index.domain_count())
             ),
-            None => "Adult website list unavailable. Retrying automatically.".to_owned(),
+            None => "The download failed. Hard Pause tries again by itself.".to_owned(),
         };
     }
 
@@ -413,16 +413,16 @@ mod tests {
         assert!(database
             .status()
             .status
-            .starts_with("1,000 domains · updated "));
+            .starts_with("1,000 websites. Updated "));
         assert!(database.begin_download(true));
         database.finish_download(Some(list(10, 0)));
         assert_eq!(
             database.status().status,
-            "1,000 domains · update failed; using saved list"
+            "1,000 websites. The update failed, so the saved list is in use."
         );
         let reloaded = AdultDatabase::new(cache);
         reloaded.load();
-        assert_eq!(reloaded.status().status, "1,000 domains · local checks");
+        assert_eq!(reloaded.status().status, "1,000 websites.");
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

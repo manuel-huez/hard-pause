@@ -39,9 +39,10 @@ export const Dialog = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('confirmBreak'), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('confirmStart'), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('confirmDelete'), id: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('confirmDiscard') }),
   Schema.Struct({ kind: Schema.Literal('addDevice') }),
   Schema.Struct({ kind: Schema.Literal('confirmRemoveDevice'), id: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal('alert'), message: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('alert'), title: Schema.String, message: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal('browserProtectionSetup'),
     safeSearch: Schema.Boolean,
@@ -58,6 +59,7 @@ export const Dialog = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('screenTimeOverwrite'), found: WebsiteEntries }),
   Schema.Struct({
     kind: Schema.Literal('screenTimeResult'),
+    title: Schema.String,
     message: Schema.String,
     failed: Schema.Boolean,
     hasReport: Schema.Boolean,
@@ -168,10 +170,11 @@ export const Message = UiSchema.TaggedEnum({
   AutostartChanged: { enabled: Schema.Boolean },
   BrowserProtectionChanged: { value: BrowserProtection },
   BrowserProtectionConflict: { foreign: Schema.Array(ForeignPolicy) },
-  ScreenTimeFinished: { filter: Schema.Boolean, outcome: ScreenTimeOutcome },
+  ScreenTimeFinished: { operation: ScreenTimeOperation, outcome: ScreenTimeOutcome },
   ScreenTimeFailed: { message: Schema.String, hasReport: Schema.Boolean },
   SyncChanged: { value: SyncStatus },
   AdultListChanged: { value: AdultDatabase },
+  DismissedUpdate: {},
   UpdateChecked: { available: Schema.Boolean },
   // Navigation and dialogs
   SelectedPane: { pane: Pane },
@@ -195,6 +198,7 @@ export const Message = UiSchema.TaggedEnum({
   ClickedRequestEnd: { id: Schema.String },
   // Editor
   EditorCancelled: {},
+  ConfirmedDiscard: {},
   EditorSelectedIntention: { intention: Intention },
   EditorChangedName: { value: Schema.String },
   EditorChangedWebsite: { value: Schema.String },

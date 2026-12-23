@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Block } from './model.ts';
 import {
   addWebsite,
-  advance,
   draftOf,
   editorFor,
+  hasChanges,
   newEditor,
   selectIntention,
   submit,
@@ -20,10 +20,6 @@ const withSites = (...sites: Array<string>) =>
   );
 
 describe('plan editor', () => {
-  it('asks for a starting point first', () => {
-    expect(advance(newEditor()).validation).toBe('Choose a starting point.');
-  });
-
   it('rejects text that is not a website', () => {
     const editor = addWebsite({ ...newEditor(), websiteInput: 'not a site' });
     expect(editor.validation).toBe(
@@ -56,17 +52,26 @@ describe('plan editor', () => {
       'Enter a plan name with 120 characters or fewer.',
     );
     expect(validateDraft({ ...draft, breakDelay: 30 })).toBe(
-      'The break delay is outside the supported range.',
+      'The wait for a break must be from 1 minute to 366 days.',
     );
     expect(validateDraft({ ...draft, protectionMode: 'lockdown', elapsedDuration: 3_600 })).toBe(
-      'A Hard Pause plan cannot end automatically.',
+      'A Hard Pause plan cannot have a duration.',
     );
     expect(
       validateDraft({
         ...draft,
         rules: { ...draft.rules, blockedDomains: [], blockedURLPatterns: [] },
       }),
-    ).toBe('Add a website or turn on the adult website filter.');
+    ).toBe('Add a website or block adult websites.');
+  });
+
+  it('knows when closing it loses work', () => {
+    expect(hasChanges(selectIntention(newEditor(), 'focus'))).toBe(false);
+    expect(hasChanges(withSites('example.com'))).toBe(true);
+    const draft = draftOf({ ...withSites('example.com'), name: 'Focus' });
+    const saved = editorFor({ id: 'a', revision: 1, draft, phase: { kind: 'inactive' } });
+    expect(hasChanges(saved)).toBe(false);
+    expect(hasChanges({ ...saved, breakDelay: 900 })).toBe(true);
   });
 
   it('only adds rules to an active plan', () => {

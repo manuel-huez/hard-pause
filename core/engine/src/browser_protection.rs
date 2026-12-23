@@ -1275,28 +1275,28 @@ impl std::fmt::Display for BrowserProtectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidRequest(message) => f.write_str(message),
-            Self::AlreadyActive => f.write_str("Browser protection is already set up."),
-            Self::NotActive => f.write_str("Browser protection is not active."),
+            Self::AlreadyActive => f.write_str("The browser policies are already on."),
+            Self::NotActive => f.write_str("The browser policies are not on."),
             Self::ReleaseAlreadyRequested => {
-                f.write_str("Browser protection release is already in progress.")
+                f.write_str("The browser policies are already ending.")
             }
             Self::ReleaseNotReady => {
-                f.write_str("The browser protection full unlock delay has not finished.")
+                f.write_str("The wait to remove the browser policies is not over.")
             }
             Self::PlansStillDepend => f.write_str(
-                "A plan still uses browser protection or protection is not healthy.",
+                "A plan still needs the browser policies, or protection has a problem.",
             ),
             Self::ReleaseInProgress => f.write_str(
-                "Browser protection release must finish before protection can change.",
+                "Remove the browser policies first.",
             ),
             Self::ForeignPolicies => f.write_str(
-                "Other software already set browser policies that Hard Pause needs. Approve replacing them to continue. Hard Pause puts them back when protection ends.",
+                "Another program set browser policies that Hard Pause needs. Hard Pause can replace them, and puts them back when you remove its own.",
             ),
             Self::StateUnavailable(detail) => {
-                write!(f, "The browser protection state is unavailable: {detail}")
+                write!(f, "Hard Pause cannot read its browser policies: {detail}")
             }
             Self::StateWriteFailed(detail) => {
-                write!(f, "The browser protection state cannot be saved: {detail}")
+                write!(f, "Hard Pause cannot save its browser policies: {detail}")
             }
             Self::Registry(detail) => {
                 write!(f, "Hard Pause cannot change browser policies: {detail}")
@@ -1583,7 +1583,7 @@ impl<S: BrowserProtectionStorage, C: Clock, R: PolicyRegistry> BrowserProtection
         match &self.state {
             Ok(state) if state.phase == StoredPhase::Inactive => Ok(()),
             Ok(_) => Err(Error::Invalid(
-                "Browser protection is still set up. Remove it before you update or remove Hard Pause."
+                "The browser policies are still on. Remove them before you update or remove Hard Pause."
                     .to_owned(),
             )),
             Err(detail) => Err(Error::UnreadableState(detail.clone())),
@@ -1692,7 +1692,7 @@ impl<S: BrowserProtectionStorage, C: Clock, R: PolicyRegistry> BrowserProtection
             && !is_safe_for_release(snapshot, state)
         {
             return Err(BrowserProtectionError::InvalidRequest(
-                "Browser protection ends with its plans.".to_owned(),
+                "The browser policies end with their plans.".to_owned(),
             ));
         }
         let mut candidate = state.clone();
@@ -2049,7 +2049,7 @@ impl<S: BrowserProtectionStorage, C: Clock, R: PolicyRegistry> BrowserProtection
                 self.issues.remove(ISSUE_STATE_UNAVAILABLE);
             }
             Err(detail) => {
-                let message = format!("The browser protection state is unavailable: {detail}");
+                let message = format!("Hard Pause cannot read its browser policies: {detail}");
                 self.set_issue(ISSUE_STATE_UNAVAILABLE, message);
             }
         }

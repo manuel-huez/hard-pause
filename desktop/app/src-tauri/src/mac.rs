@@ -20,8 +20,7 @@ use tauri::{AppHandle, Wry};
 use crate::service::HostError;
 use crate::tray;
 
-const INSTALL_FAILED: &str =
-    "Installation did not finish. Your saved blocks were not reset. Try again or check Developer details.";
+const INSTALL_FAILED: &str = "Installation did not finish. Your plans did not change. Try again.";
 /// Where the running app listens (`tauri-plugin-single-instance`).
 const INSTANCE_SOCKET: &str = "/tmp/org_hardpause_app_si.sock";
 /// AppleScript: the user cancelled.

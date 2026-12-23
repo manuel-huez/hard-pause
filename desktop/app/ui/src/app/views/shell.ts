@@ -9,37 +9,51 @@ import {
   serviceVersion,
   setupServiceReady,
 } from '../status.ts';
-import { button, type H, heading, icon, type IconName, muted, spinner } from './common.ts';
+import {
+  button,
+  type H,
+  heading,
+  icon,
+  type IconName,
+  muted,
+  spinner,
+  stepList,
+} from './common.ts';
 
-// The "Checking protection…" screen, mandatory setup
-// and the workspace sidebar (1.4).
+// The "Checking protection…" screen, setup and the sidebar.
 
 export const checkingScreen = (h: H) =>
   h.main.class('center-screen').children(spinner(h, 'Checking protection…'));
 
-type SetupStep = 'service' | 'browsers' | 'autostart' | 'ready';
+type SetupStep = 'service' | 'browsers' | 'autostart';
 
 const nextStep = (model: Model): SetupStep => {
   if (!setupServiceReady(model)) return 'service';
   if (!browserChecksReady(model)) return 'browsers';
-  if (model.autostart !== true) return 'autostart';
-  return 'ready';
+  return 'autostart';
 };
 
 /** On Mac the protection itself starts the app at login. */
-const stepCount = (model: Model) => (isMac(model) ? 2 : 3);
+const stepTitles = (model: Model) => [
+  'Protection',
+  'Browsers',
+  ...(isMac(model) ? [] : ['Start at sign-in']),
+];
+
+const stepIndex: Record<SetupStep, number> = { service: 0, browsers: 1, autostart: 2 };
 
 const stepCard = (h: H, model: Model, step: SetupStep) => {
   const busy = isBusy(model);
-  const count = stepCount(model);
   switch (step) {
     case 'service': {
       const update = model.service === 'ready' && serviceVersion(model) === 'older';
       const name = update ? 'Update protection' : 'Install protection';
       return [
-        h.p.class('eyebrow').children(`Step 1 of ${count}`),
         heading(h, 2, name),
-        muted(h, 'Hard Pause needs one administrator approval to protect this computer.'),
+        muted(
+          h,
+          'This installs the part of Hard Pause that keeps your plans active. An administrator must approve it once.',
+        ),
         model.busy === 'installing'
           ? spinner(h, 'Installing protection…')
           : button(h, name, Message.ClickedInstallService(), { primary: true, disabled: busy }),
@@ -48,11 +62,10 @@ const stepCard = (h: H, model: Model, step: SetupStep) => {
     case 'browsers':
       if (model.agent?.access === false) {
         return [
-          h.p.class('eyebrow').children(`Step 2 of ${count}`),
           heading(h, 2, 'Allow Accessibility'),
           muted(
             h,
-            'Hard Pause reads the address of the open browser tab. Turn on Hard Pause in the Accessibility list. Addresses stay on this computer.',
+            'Turn on Hard Pause in the Accessibility list, so it can read the address of the open tab. Addresses stay on this computer.',
           ),
           button(h, 'Open Accessibility Settings', Message.ClickedOpenAccessSettings(), {
             primary: true,
@@ -60,15 +73,27 @@ const stepCard = (h: H, model: Model, step: SetupStep) => {
           }),
         ];
       }
+      if (
+        model.agent?.running === true &&
+        model.agent.pausePageURL !== undefined &&
+        model.agent.browserReadWarning === undefined
+      ) {
+        return [
+          heading(h, 2, 'Browser checks'),
+          muted(
+            h,
+            'Hard Pause checks open tabs while a plan is active. Addresses stay on this computer.',
+          ),
+          spinner(h, 'Checking your browsers…'),
+        ];
+      }
       return [
-        h.p.class('eyebrow').children(`Step 2 of ${count}`),
         heading(h, 2, 'Browser checks'),
         muted(
           h,
-          model.agent?.running === true
-            ? (model.agent.browserReadWarning ??
-                'Hard Pause Browser Protection checks open browser tabs while a plan is active. It reads tab addresses only on this computer.')
-            : 'Hard Pause Browser Protection is unavailable. Try again.',
+          model.agent?.browserReadWarning === undefined
+            ? 'Browser checks are not running.'
+            : `${model.agent.browserReadWarning}. Open a webpage in that browser, then try again.`,
         ),
         button(h, 'Try again', Message.ClickedRetryBrowsers(), {
           primary: true,
@@ -77,34 +102,15 @@ const stepCard = (h: H, model: Model, step: SetupStep) => {
       ];
     case 'autostart':
       return [
-        h.p.class('eyebrow').children(`Step 3 of ${count}`),
         heading(h, 2, 'Start at sign-in'),
-        muted(h, 'Keep protection available when you sign in to this computer.'),
-        button(h, 'Enable', Message.ClickedEnableAutostart(), { primary: true, disabled: busy }),
-      ];
-    case 'ready':
-      return [
-        h.p.class('eyebrow').children('Ready'),
-        heading(h, 2, 'Hard Pause is ready'),
-        muted(h, 'You can create your first plan now.'),
+        muted(h, 'Your plans need Hard Pause after a restart.'),
+        button(h, 'Turn on', Message.ClickedEnableAutostart(), { primary: true, disabled: busy }),
       ];
   }
 };
 
-const chip = (h: H, text: string, done: boolean) =>
-  h.li
-    .class('chip', done && 'done')
-    .attr('aria-label', `${text}: ${done ? 'done' : 'not done'}`)
-    .children(icon(h, done ? 'check' : 'circle'), h.span(text));
-
 export const setupScreen = (h: H, model: Model) => {
   const step = nextStep(model);
-  const done = [
-    setupServiceReady(model),
-    browserChecksReady(model),
-    !isMac(model) && model.autostart === true,
-  ].filter(Boolean).length;
-  const count = stepCount(model);
   return h.main.class('setup').children(
     h.header.class('setup-header').children(
       h.div
@@ -113,32 +119,17 @@ export const setupScreen = (h: H, model: Model) => {
         .onMount(MountMascot({ mood: 'resting', active: true, greetings: 0 })),
       h.div.children(
         heading(h, 1, 'Set up Hard Pause'),
-        muted(h, 'A few local steps before your first plan.'),
+        muted(h, 'A few steps before your first plan.'),
       ),
     ),
     model.refreshing && model.snapshot === undefined
-      ? spinner(h, 'Checking local setup…')
+      ? spinner(h, 'Checking setup…')
       : h.div.class('setup-body').children(
-          h.div
-            .class('summary-line')
-            .children(
-              h.span('Getting ready'),
-              h.span.class('muted').children(`${done} of ${count}`),
-            ),
-          h.progress
-            .class('bar')
-            .attrs({ max: String(count), value: String(done), 'aria-label': 'Setup progress' }),
+          stepList(h, 'Setup steps', stepTitles(model), stepIndex[step]),
           h.section
             .class('panel setup-step')
             .attr('aria-live', 'polite')
             .children(...stepCard(h, model, step)),
-          h.ul
-            .class('chips')
-            .children(
-              chip(h, 'Protection', setupServiceReady(model)),
-              chip(h, 'Browsers', browserChecksReady(model)),
-              !isMac(model) && chip(h, 'Start at sign-in', model.autostart === true),
-            ),
         ),
   );
 };
@@ -177,6 +168,6 @@ export const sidebar = (h: H, model: Model) =>
               greetings: 0,
             }),
           ),
-        h.p.class('wordmark').children('hard pause'),
+        h.p.class('display wordmark').children('hard pause'),
       ),
     );

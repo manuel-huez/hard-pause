@@ -239,7 +239,9 @@ export const makeMockBackend = (options: MockOptions = {}) =>
 
     const sync = (at: number) => ({
       sync: {
-        device: { id: 'mock-pc', name: 'DESKTOP-4K2', platform: 'windows' },
+        device: mac
+          ? { id: 'mock-this', name: 'My Mac', platform: 'mac' }
+          : { id: 'mock-this', name: 'DESKTOP-4K2', platform: 'windows' },
         peers: paired
           ? [
               {
@@ -273,9 +275,9 @@ export const makeMockBackend = (options: MockOptions = {}) =>
       const record = find(request.id);
       const checkRevision = () =>
         record === undefined
-          ? fail('block_not_found', 'The block no longer exists.')
+          ? fail('block_not_found', 'This plan no longer exists.')
           : record.revision !== request.expectedRevision
-            ? fail('revision_conflict', 'The block changed. Reload it and try again.')
+            ? fail('revision_conflict', 'The plan changed. Look at it again, then try again.')
             : undefined;
       const changed = () => {
         emit({ type: 'rules-changed' });
@@ -289,7 +291,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           const problem = validateDraft(draftModel(draft));
           if (problem !== undefined) return fail('invalid_state', problem);
           if (records.length >= 128) {
-            return fail('block_limit', 'Hard Pause supports up to 128 saved blocks.');
+            return fail('block_limit', 'You can save up to 128 plans.');
           }
           records.push({
             id: `00000000-0000-4000-8000-${String(nextId++).padStart(12, '0')}`,
@@ -307,7 +309,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           if (record!.activation && !onlyGrows(draft, record!.draft)) {
             return fail(
               'active_block_immutable',
-              'An active block can only gain rules. It cannot be weakened or deleted.',
+              'You can only add rules to an active plan. You cannot delete it.',
             );
           }
           record!.draft = draft;
@@ -320,7 +322,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           if (record!.activation) {
             return fail(
               'active_block_immutable',
-              'An active block can only gain rules. It cannot be weakened or deleted.',
+              'You can only add rules to an active plan. You cannot delete it.',
             );
           }
           records.splice(records.indexOf(record!), 1);
@@ -332,7 +334,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
           if (record!.activation) {
             return fail(
               'active_block_immutable',
-              'An active block can only gain rules. It cannot be weakened or deleted.',
+              'You can only add rules to an active plan. You cannot delete it.',
             );
           }
           if (
@@ -350,14 +352,14 @@ export const makeMockBackend = (options: MockOptions = {}) =>
         }
         case 'requestBreak':
         case 'requestEnd': {
-          if (record === undefined) return fail('block_not_found', 'The block no longer exists.');
+          if (record === undefined) return fail('block_not_found', 'This plan no longer exists.');
           const activation = record.activation;
-          if (activation === undefined) return fail('block_inactive', 'The block is not active.');
+          if (activation === undefined) return fail('block_inactive', 'This plan is not active.');
           if (op === 'requestBreak' && record.draft.protectionMode === 'lockdown') {
             return fail('invalid_state', 'Hard Pause plans do not allow breaks.');
           }
           if (activation.pending !== undefined) {
-            return fail('request_pending', 'A request is already waiting and cannot be replaced.');
+            return fail('request_pending', 'This plan already has a request that is waiting.');
           }
           const elapsed = elapsedOf(activation, at);
           if (op === 'requestBreak' && activation.breakEndsAt !== undefined) {
@@ -500,7 +502,10 @@ export const makeMockBackend = (options: MockOptions = {}) =>
               case 'setUp':
                 if (operation.currentCode === undefined) return { needsCurrentCode: true };
                 screenTime = { phase: 'active', filtersWebsites: operation.filterWebsites };
-                return { needsCurrentCode: false, message: 'The private Screen Time code is set.' };
+                return {
+                  needsCurrentCode: false,
+                  message: 'The Screen Time code is set. Hard Pause keeps it.',
+                };
               case 'remove':
                 screenTime = { phase: 'inactive', filtersWebsites: false };
                 return { needsCurrentCode: false, message: 'The Screen Time code was removed.' };
@@ -509,7 +514,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
               default:
                 return {
                   needsCurrentCode: false,
-                  message: 'Screen Time website limits are up to date.',
+                  message: 'The websites in Screen Time match your plans.',
                 };
             }
           }),
@@ -538,13 +543,13 @@ export const makeMockBackend = (options: MockOptions = {}) =>
       }),
       adultDbStatus: Effect.succeed({
         ready: true,
-        status: 'The adult website list has 412,318 domains. Updated today.',
+        status: '412,318 websites. Updated 23 Dec 2026.',
       }),
       adultDbRefresh: Effect.andThen(
         wait,
         Effect.succeed({
           ready: true,
-          status: 'The adult website list has 412,318 domains. Updated just now.',
+          status: '412,318 websites. Updated 24 Dec 2026.',
         }),
       ),
       setupCompleted: Effect.sync(() => setupCompleted),

@@ -29,7 +29,7 @@ const left = (remaining: number, elapsed: number) => countdown(Math.max(0, remai
 export const phaseStatus = (phase: Phase, elapsed: number): string => {
   switch (phase.kind) {
     case 'inactive':
-      return 'Ready to start';
+      return 'Not active';
     case 'active':
       return 'Active';
     case 'waitingForBreak':
@@ -38,15 +38,37 @@ export const phaseStatus = (phase: Phase, elapsed: number): string => {
       return `Plan ends in ${left(phase.remaining, elapsed)}`;
     case 'breakActive':
       return phase.fullUnlockRemaining === undefined
-        ? `Break active · ${left(phase.remaining, elapsed)} left`
-        : `Break active · plan ends in ${left(phase.fullUnlockRemaining, elapsed)}`;
+        ? `On a break · ${left(phase.remaining, elapsed)} left`
+        : `On a break · plan ends in ${left(phase.fullUnlockRemaining, elapsed)}`;
   }
 };
 
 export const phaseDetail = (phase: Phase, elapsed: number): string | undefined =>
   phase.kind === 'inactive' || phase.naturalEndRemaining === undefined
     ? undefined
-    : `Fixed end in ${left(phase.naturalEndRemaining, elapsed)}`;
+    : `Ends by itself in ${left(phase.naturalEndRemaining, elapsed)}`;
+
+/** How much of the current wait, break or fixed duration is over, from 0 to 1. */
+export const phaseProgress = ({ draft, phase }: Block, elapsed: number): number | undefined => {
+  const over = (remaining: number, total: number) =>
+    Math.min(1, Math.max(0, 1 - (remaining - elapsed) / total));
+  switch (phase.kind) {
+    case 'inactive':
+      return undefined;
+    case 'active':
+      return phase.naturalEndRemaining === undefined || draft.elapsedDuration === undefined
+        ? undefined
+        : over(phase.naturalEndRemaining, draft.elapsedDuration);
+    case 'waitingForBreak':
+      return over(phase.remaining, draft.breakDelay);
+    case 'waitingForFullUnlock':
+      return over(phase.remaining, draft.fullUnlockDelay);
+    case 'breakActive':
+      return phase.fullUnlockRemaining === undefined
+        ? over(phase.remaining, draft.breakDuration)
+        : over(phase.fullUnlockRemaining, draft.fullUnlockDelay);
+  }
+};
 
 export const phaseIcon = (phase: Phase): string => {
   switch (phase.kind) {
@@ -84,30 +106,17 @@ export const blockWebsites = (draft: Draft) =>
     draft.rules.blockedURLPatterns,
   );
 
-/** "Pause · 3 sites · Adult websites" */
+/** "Pause · 3 websites · Adult websites" */
 export const ruleSummary = (draft: Draft): string => {
   const sites = blockWebsites(draft).length;
   return [
     modeName(draft),
-    sites > 0 ? `${sites} site${sites === 1 ? '' : 's'}` : undefined,
+    sites > 0 ? `${sites} website${sites === 1 ? '' : 's'}` : undefined,
     draft.rules.blocksAdultWebsites ? 'Adult websites' : undefined,
   ]
     .filter((part) => part !== undefined)
     .join(' · ');
 };
 
-export const startConfirmation = (draft: Draft): string =>
-  [
-    'Rules stay fixed while this plan is active.',
-    allowsBreaks(draft)
-      ? `A break requires ${longDuration(draft.breakDelay)}. Ending the plan requires ${longDuration(draft.fullUnlockDelay)}.`
-      : `Hard Pause does not allow breaks. Ending the plan requires ${longDuration(draft.fullUnlockDelay)}.`,
-    draft.elapsedDuration === undefined
-      ? undefined
-      : `The plan ends automatically after ${longDuration(draft.elapsedDuration)} of recorded active time.`,
-  ]
-    .filter((part) => part !== undefined)
-    .join(' ');
-
 export const breakConfirmation = (draft: Draft): string =>
-  `For ${draft.name}, blocking will continue for ${longDuration(draft.breakDelay)}. Then you can take a ${longDuration(draft.breakDuration)} break. You can cancel the request while you wait.`;
+  `“${draft.name}” keeps blocking for ${longDuration(draft.breakDelay)}. Then your break starts and lasts ${longDuration(draft.breakDuration)}. You can cancel while you wait.`;

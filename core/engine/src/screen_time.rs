@@ -771,34 +771,24 @@ impl fmt::Display for ScreenTimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidRequest(message) => message,
-            Self::SetupAlreadyPending => "Screen Time protection setup is already in progress.",
-            Self::SetupNotPending => "Screen Time protection setup is not pending.",
-            Self::OperationMismatch => "The Screen Time protection operation is no longer current.",
-            Self::ProtectionNotActive => "Screen Time protection is not active.",
-            Self::ReleaseAlreadyRequested => {
-                "Screen Time protection release is already in progress."
-            }
-            Self::ReleaseNotReady => {
-                "The Screen Time protection full unlock delay has not finished."
-            }
+            Self::SetupAlreadyPending => "Screen Time setup is already in progress.",
+            Self::SetupNotPending => "Screen Time setup is not in progress.",
+            Self::OperationMismatch => "The Screen Time change is out of date. Try again.",
+            Self::ProtectionNotActive => "Screen Time protection is not on.",
+            Self::ReleaseAlreadyRequested => "Screen Time protection is already ending.",
+            Self::ReleaseNotReady => "The wait to remove the Screen Time code is not over.",
             Self::NormalProtectionActiveOrUnhealthy => {
-                "A plan still uses Screen Time or protection is not healthy."
+                "A plan still needs Screen Time, or protection has a problem."
             }
-            Self::ReleaseInProgress => {
-                "Screen Time protection release must finish before protection can change."
-            }
+            Self::ReleaseInProgress => "Remove the Screen Time code first.",
             Self::CredentialUnavailable => {
-                "The Screen Time protection credential is unavailable. Protection was not changed."
+                "Hard Pause cannot read the Screen Time code. Nothing changed."
             }
-            Self::CredentialStoreFailed => {
-                "The Screen Time protection credential could not be saved safely."
-            }
-            Self::StateUnavailable => "The Screen Time protection state is unavailable.",
-            Self::WebsiteSyncPending => {
-                "Finish or retry Screen Time website sync before changing a plan or removing the code."
-            }
+            Self::CredentialStoreFailed => "Hard Pause cannot save the Screen Time code safely.",
+            Self::StateUnavailable => "Hard Pause cannot read its Screen Time state.",
+            Self::WebsiteSyncPending => "Update the websites in Screen Time first.",
             Self::WebsiteSyncTargetsChanged => {
-                "Plans changed while Screen Time websites were being checked. Retry website sync."
+                "Your plans changed during the Screen Time update. Update the websites again."
             }
             Self::Storage(error) => return error.fmt(f),
         })

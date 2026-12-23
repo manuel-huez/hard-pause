@@ -11,6 +11,7 @@ import {
   type Editor,
   editorFor,
   goBack,
+  hasChanges,
   newEditor,
   removeAllowed,
   removeDomain,
@@ -27,7 +28,9 @@ import { Message, Model, Request } from './model.ts';
 import {
   blocks,
   canChangeBlocks,
+  canStartNow,
   checking,
+  endingText,
   isMac,
   lockdownReady,
   needsAppUpdate,
@@ -43,6 +46,7 @@ import {
   alert,
   confirmBreak,
   confirmDelete,
+  confirmDiscard,
   confirmStart,
   homePane,
   plansPane,
@@ -69,9 +73,9 @@ const findBlock = (model: Model, id: string) => blocks(model).find((block) => bl
 const withEditor = (model: Model, change: (editor: Editor) => Editor): Model =>
   model.editor === undefined ? model : { ...model, editor: change(model.editor) };
 
-const alerted = (model: Model, message: string): Model => ({
+const alerted = (model: Model, message: string, title = 'Something went wrong'): Model => ({
   ...model,
-  dialog: { kind: 'alert', message },
+  dialog: { kind: 'alert', title, message },
 });
 
 /** A Hard Pause plan needs Screen Time or browser policies first; offer to turn them on. */
@@ -161,7 +165,7 @@ const pane = (h: H, model: Model) => {
 const dialog = (h: H, model: Model) => {
   const open = model.dialog;
   if (model.busy === 'screenTime') return screenTimeProgress(h, model);
-  if (open?.kind === 'alert') return alert(h, open.message);
+  if (open?.kind === 'alert') return alert(h, open.title, open.message);
   if (model.sync?.pairing !== undefined) return pairingSheet(h, model, model.sync.pairing);
   switch (open?.kind) {
     case undefined:
@@ -178,6 +182,8 @@ const dialog = (h: H, model: Model) => {
       return confirmStart(h, model, open.id);
     case 'confirmDelete':
       return confirmDelete(h, model, open.id);
+    case 'confirmDiscard':
+      return confirmDiscard(h, model);
     case 'browserProtectionSetup':
       return browserProtectionSetup(h, model, open.safeSearch, open.foreign);
     case 'screenTimeSetup':
@@ -187,6 +193,19 @@ const dialog = (h: H, model: Model) => {
       return screenTimeDialog(h, model, open);
   }
 };
+
+const isAboutMissingPlan = (model: Model) => {
+  switch (model.dialog?.kind) {
+    case 'confirmBreak':
+    case 'confirmStart':
+    case 'confirmDelete':
+      return findBlock(model, model.dialog.id) === undefined;
+    default:
+      return false;
+  }
+};
+
+const finishesSetup = (model: Model) => !model.setupCompleted && setupReady(model);
 
 const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Message }).make({
   init: ($) =>
@@ -210,7 +229,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     AgentChanged: ($, { agent }) => {
       const next: Model = { ...$.model, agent };
-      return !next.setupCompleted && setupReady(next)
+      return finishesSetup(next)
         ? $.set({ ...next, setupCompleted: true }).run(call(Request.MarkSetupCompleted()))
         : next;
     },
@@ -235,7 +254,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       }),
 
     Refreshed: ($, reply) => {
-      const next: Model = {
+      const current: Model = {
         ...$.model,
         now: reply.at,
         refreshing: false,
@@ -253,7 +272,12 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         sync: reply.sync,
         setupCompleted: $.model.setupCompleted || reply.setupCompleted,
       };
-      return !next.setupCompleted && setupReady(next)
+      // Another device can delete the plan that a confirmation is about.
+      const next: Model = {
+        ...current,
+        dialog: isAboutMissingPlan(current) ? undefined : current.dialog,
+      };
+      return finishesSetup(next)
         ? $.set({ ...next, setupCompleted: true }).run(call(Request.MarkSetupCompleted()))
         : offerScreenTime(next);
     },
@@ -281,7 +305,12 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       return $.set(message === undefined ? next : alerted(next, message)).run(refresh($.model));
     },
 
-    AutostartChanged: ($, { enabled }) => $.evolve({ autostart: enabled, busy: undefined }),
+    AutostartChanged: ($, { enabled }) => {
+      const next: Model = { ...$.model, autostart: enabled, busy: undefined };
+      return finishesSetup(next)
+        ? $.set({ ...next, setupCompleted: true }).run(call(Request.MarkSetupCompleted()))
+        : next;
+    },
 
     BrowserProtectionChanged: ($, { value }) =>
       $.evolve({
@@ -314,9 +343,14 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         : $.set(
             alerted(
               { ...$.model, busy: undefined, update: undefined },
-              'Hard Pause is up to date.',
+              $.model.appInfo === undefined
+                ? 'You have the latest version.'
+                : `Version ${$.model.appInfo.version} is the latest.`,
+              'Hard Pause is up to date',
             ),
           ),
+
+    DismissedUpdate: ($) => $.evolve({ update: undefined }),
 
     // Navigation and dialogs
 
@@ -358,8 +392,10 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     ClickedStartPlan: ($, { id }) => {
       const block = findBlock($.model, id);
-      if (block === undefined) return $.model;
-      if (!setupReady($.model)) return alerted($.model, 'Finish setup before starting a new plan.');
+      if (block === undefined || !canChangeBlocks($.model)) return $.model;
+      if (!canStartNow($.model, block.draft)) {
+        return alerted($.model, endingText($.model), 'You cannot start this plan yet');
+      }
       if (needsStrongerRules($.model, block.draft.protectionMode)) {
         return strongerRulesSetup($.model);
       }
@@ -397,10 +433,10 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     ClickedCancelBreak: ($, { id }) => {
       if (needsAppUpdate($.model)) {
-        return alerted($.model, 'Finish the app update before cancelling a break request.');
+        return alerted($.model, 'Then you can cancel the request.', 'Update Hard Pause first');
       }
       if (serviceVersion($.model) === 'older') {
-        return alerted($.model, 'Update Hard Pause protection before cancelling a break request.');
+        return alerted($.model, 'Then you can cancel the request.', 'Update protection first');
       }
       return $.model.busy !== undefined
         ? $.model
@@ -414,8 +450,14 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     // Editor
 
-    EditorCancelled: ($) =>
-      $.model.editor?.submitting === true ? $.model : $.evolve({ editor: undefined }),
+    EditorCancelled: ($) => {
+      const { editor } = $.model;
+      if (editor === undefined || editor.submitting) return $.model;
+      return hasChanges(editor)
+        ? $.evolve({ dialog: { kind: 'confirmDiscard' } })
+        : $.evolve({ editor: undefined });
+    },
+    ConfirmedDiscard: ($) => $.evolve({ dialog: undefined, editor: undefined }),
     EditorSelectedIntention: ($, { intention }) =>
       withEditor($.model, (editor) => selectIntention(editor, intention)),
     EditorChangedName: ($, { value }) =>
@@ -452,7 +494,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     EditorSaved: ($, { startNow }) => {
       const current = $.model.editor;
-      if (current === undefined || current.submitting || $.model.busy !== undefined) return $.model;
+      if (current === undefined || current.submitting || !canChangeBlocks($.model)) return $.model;
+      if (startNow && !canStartNow($.model, current)) return $.model;
       const result = submit(current);
       if (result.kind === 'invalid') return $.evolve({ editor: result.editor });
       if (startNow && needsStrongerRules($.model, result.draft.protectionMode)) {
@@ -600,12 +643,17 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     ClickedScreenTimeReport: ($) => $.set($.model).run(call(Request.ShowScreenTimeReport())),
 
-    ScreenTimeFinished: ($, { filter, outcome }) => {
+    ScreenTimeFinished: ($, { operation, outcome }) => {
       const next: Model = { ...$.model, busy: undefined, refreshing: true };
       if (outcome.needsCurrentCode) {
         return $.set({
           ...next,
-          dialog: { kind: 'screenTimeSetup', filter, needsCode: true, code: '' },
+          dialog: {
+            kind: 'screenTimeSetup',
+            filter: operation.op === 'setUp' && operation.filterWebsites,
+            needsCode: true,
+            code: '',
+          },
         }).run(refresh(next));
       }
       if (outcome.overwrite !== undefined) {
@@ -614,13 +662,18 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
           dialog: { kind: 'screenTimeOverwrite', found: outcome.overwrite },
         }).run(refresh(next));
       }
+      const [title, message] =
+        operation.op !== 'lastCode'
+          ? ['Done', outcome.message ?? '']
+          : outcome.lastCode === undefined
+            ? ['No removed code', 'Hard Pause has not removed a Screen Time code on this Mac.']
+            : ['Last removed code', 'Use it only on a device that still asks for a code.'];
       return $.set({
         ...next,
         dialog: {
           kind: 'screenTimeResult',
-          message:
-            outcome.message ??
-            'Use this code ONLY on a device that still asks for it after protection was removed.',
+          title,
+          message,
           failed: false,
           hasReport: false,
           lastCode: outcome.lastCode,
@@ -633,7 +686,13 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ...$.model,
         busy: undefined,
         refreshing: true,
-        dialog: { kind: 'screenTimeResult', message, failed: true, hasReport },
+        dialog: {
+          kind: 'screenTimeResult',
+          title: 'Screen Time has a problem',
+          message,
+          failed: true,
+          hasReport,
+        },
       };
       return $.set(next).run(refresh(next));
     },
@@ -667,6 +726,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
     Subscription.make('host-events', hostEvents),
     !showsSetup(model) &&
       model.editor === undefined &&
+      model.dialog === undefined &&
+      model.sync?.pairing === undefined &&
       HtmlSubscription.onDocument('keydown', newPlanShortcut, { preventDefault: true }),
   ],
 

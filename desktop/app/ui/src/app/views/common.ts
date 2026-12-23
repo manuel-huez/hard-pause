@@ -6,14 +6,13 @@ export type H = Html.H<Message>;
 // Stroke icons on a 24-unit grid, hidden from screen readers.
 const paths = {
   home: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10',
-  plans: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM12 3v18',
+  plans: 'M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5',
   settings:
-    'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-1-3-2 .2-1.3-1.3L17 5l-3-1-1 2h-2L10 4 7 5l.3 2L6 8.2 4 8l-1 3 2 1v1l-2 1 1 3 2-.2 1.3 1.3L7 19l3 1 1-2h2l1 2 3-1-.3-2 1.3-1.2 2 .2 1-3-2-1z',
+    'M4 7h9M19 7h1M4 17h1M11 17h9M16 4a3 3 0 100 6 3 3 0 000-6zM8 14a3 3 0 100 6 3 3 0 000-6z',
   circle: 'M12 4a8 8 0 100 16 8 8 0 000-16z',
   shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
   hourglass: 'M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9',
   cup: 'M5 9h11v5a5 5 0 01-5 5h-1a5 5 0 01-5-5zM16 10h2a2 2 0 010 4h-2M8 3v3M11 3v3',
-  info: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 11v5M12 8v.5',
   globe: 'M12 4a8 8 0 100 16 8 8 0 000-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1',
   check: 'M12 4a8 8 0 100 16 8 8 0 000-16zM8.5 12l2.5 2.5 4.5-5',
@@ -23,11 +22,9 @@ const paths = {
   lock: 'M7 11V8a5 5 0 0110 0v3M5 11h14v10H5z',
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
-  more: 'M6 12h.5M12 12h.5M18 12h.5',
   power: 'M12 3v8M7 6a7 7 0 1010 0',
   desktop: 'M4 5h16v11H4zM9 20h6M12 16v4',
   laptop: 'M6 5h12v10H6zM3 19h18',
-  list: 'M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5',
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -54,15 +51,6 @@ export const button = (h: H, text: string, onClick: Message, options: ButtonOpti
     .on('click', onClick)
     .children(text);
 
-/** A plain icon button with a visible tooltip and an accessible name. */
-export const iconButton = (h: H, name: IconName, label: string, onClick: Message) =>
-  h.button
-    .attr('type', 'button')
-    .class('icon-button')
-    .attrs({ 'aria-label': label, title: label })
-    .on('click', onClick)
-    .children(icon(h, name));
-
 export const panel = (h: H) => h.section.class('panel');
 
 export const heading = (h: H, level: 1 | 2 | 3, text: string) =>
@@ -81,6 +69,30 @@ export const toggle = (h: H, text: string, on: boolean, onClick: Message, label?
     .attrs({ role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label })
     .on('click', onClick)
     .children(h.span(text), h.span.class('switch').attr('aria-hidden', 'true'));
+
+/** Numbered steps with the current one marked. */
+export const stepList = (h: H, label: string, titles: ReadonlyArray<string>, current: number) =>
+  h.ol
+    .class('steps')
+    .attr('aria-label', label)
+    .children(
+      titles.map((title, index) =>
+        h.li
+          .key(title)
+          .class(index === current && 'current')
+          .attrs({
+            'aria-current': index === current ? 'step' : undefined,
+            'aria-label': `Step ${index + 1}: ${title}${index < current ? ', done' : ''}`,
+          })
+          .children(
+            h.span
+              .class('step-badge')
+              .attr('aria-hidden', 'true')
+              .children(index < current ? icon(h, 'check') : String(index + 1)),
+            h.span.attr('aria-hidden', 'true').children(title),
+          ),
+      ),
+    );
 
 export const spinner = (h: H, text: string) =>
   h.p

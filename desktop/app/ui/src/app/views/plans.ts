@@ -1,4 +1,5 @@
 import {
+  allowsBreaks,
   blockWebsites,
   breakConfirmation,
   canCancelBreak,
@@ -8,10 +9,11 @@ import {
   modeName,
   phaseDetail,
   phaseIcon,
+  phaseProgress,
   phaseStatus,
   ruleSummary,
-  startConfirmation,
 } from '../../domain/format.ts';
+import type { View } from 'effect/ui';
 import type { Block, Draft } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import {
@@ -20,6 +22,7 @@ import {
   canChangeBlocks,
   canRequestUnlock,
   elapsed,
+  isMac,
   protectionStatus,
 } from '../status.ts';
 import {
@@ -28,39 +31,33 @@ import {
   heading,
   icon,
   type IconName,
-  iconButton,
   muted,
   panel,
   summaryLine,
 } from './common.ts';
-import { alsoWaiting } from './devices.ts';
+import { alsoWaiting, syncLine } from './devices.ts';
 import { statusCard } from './status.ts';
 
-export const statusPanel = (h: H, model: Model, block: Block, guidance: boolean) => {
+/** The name of a plan and what it does now. */
+export const planStatus = (h: H, model: Model, block: Block) => {
   const seconds = elapsed(model);
   const detail = phaseDetail(block.phase, seconds);
-  const inactive = block.phase.kind === 'inactive';
-  return h.div.class('status-panel').children(
+  const progress = phaseProgress(block, seconds);
+  return h.div.class('stack small-gap').children(
     h.h3.class('display plan-name').children(block.draft.name),
-    h.div.class('status-line').children(
-      h.span
-        .class('status', inactive ? 'muted' : 'accent')
-        .attr('role', 'timer')
-        .attr('aria-live', 'off')
-        .children(
-          icon(h, phaseIcon(block.phase) as IconName),
-          h.span(phaseStatus(block.phase, seconds)),
-        ),
-      !inactive &&
-        guidance &&
-        iconButton(
-          h,
-          'info',
-          'Looking to unlock sooner?',
-          Message.ClickedGuidance({ id: block.id }),
-        ),
-    ),
+    h.p
+      .class('icon-text', block.phase.kind === 'inactive' ? 'muted' : 'accent')
+      .attr('role', 'timer')
+      .attr('aria-live', 'off')
+      .children(
+        icon(h, phaseIcon(block.phase) as IconName),
+        h.span(phaseStatus(block.phase, seconds)),
+      ),
     detail !== undefined && h.p.class('muted small').children(detail),
+    progress !== undefined &&
+      h.progress
+        .class('bar')
+        .attrs({ max: '1', value: progress.toFixed(4), 'aria-hidden': 'true' }),
     alsoWaiting(h, model, block),
   );
 };
@@ -71,7 +68,6 @@ const unlockButtons = (h: H, model: Model, block: Block) => {
   return [
     canRequestBreak(block) &&
       button(h, 'Request a break', Message.ClickedRequestBreak({ id: block.id }), {
-        primary: true,
         disabled,
         label: `Request a break from plan ${name}`,
       }),
@@ -85,15 +81,34 @@ const unlockButtons = (h: H, model: Model, block: Block) => {
         disabled,
         label: `Request to end for plan ${name}`,
       }),
+    h.button
+      .attr('type', 'button')
+      .class('link')
+      .on('click', Message.ClickedGuidance({ id: block.id }))
+      .children('Looking to unlock?'),
+  ];
+};
+
+/** The fixed times of a plan. */
+const waits = (h: H, draft: Draft) => {
+  const breaks = allowsBreaks(draft);
+  return [
+    breaks &&
+      summaryLine(
+        h,
+        'Duration',
+        draft.elapsedDuration === undefined ? 'No end date' : longDuration(draft.elapsedDuration),
+      ),
+    breaks && summaryLine(h, 'Wait for a break', longDuration(draft.breakDelay)),
+    breaks && summaryLine(h, 'Break length', longDuration(draft.breakDuration)),
+    summaryLine(h, 'Wait to end the plan', longDuration(draft.fullUnlockDelay)),
   ];
 };
 
 export const fixedRules = (h: H, draft: Draft) => {
   const websites = blockWebsites(draft);
-  const breaks = draft.protectionMode === 'softLock';
   return h.div.class('fixed-rules').children(
-    h.h4('Websites'),
-    websites.length === 0 && muted(h, 'None'),
+    websites.length > 0 && h.h4('Websites'),
     h.ul.class('rule-list').children(
       websites.map((website) =>
         h.li
@@ -106,70 +121,63 @@ export const fixedRules = (h: H, draft: Draft) => {
           ),
       ),
     ),
-    draft.rules.allowedDomains.length > 0 &&
-      h.div.children(
-        h.h4('Allowed websites'),
-        h.ul
-          .class('rule-list')
-          .children(
-            draft.rules.allowedDomains.map((domain) =>
-              h.li.key(domain).class('muted').children(domain),
-            ),
+    draft.rules.allowedDomains.length > 0 && [
+      h.h4('Allowed websites'),
+      h.ul
+        .class('rule-list')
+        .children(
+          draft.rules.allowedDomains.map((domain) =>
+            h.li.key(domain).class('selectable').children(domain),
           ),
-      ),
-    h.h4('Adult websites'),
-    muted(
-      h,
-      draft.rules.blocksAdultWebsites ? 'Block adult websites' : 'Do not block adult websites',
-    ),
-    h.hr,
+        ),
+    ],
+    (websites.length > 0 || draft.rules.allowedDomains.length > 0) && h.hr,
+    summaryLine(h, 'Adult websites', draft.rules.blocksAdultWebsites ? 'Blocked' : 'Not blocked'),
     summaryLine(h, 'Plan type', modeName(draft)),
-    breaks && summaryLine(h, 'Wait for a break', longDuration(draft.breakDelay)),
-    summaryLine(h, 'Wait to end the plan', longDuration(draft.fullUnlockDelay)),
-    breaks && summaryLine(h, 'Break length', longDuration(draft.breakDuration)),
-    breaks &&
-      summaryLine(
-        h,
-        'Ends automatically',
-        draft.elapsedDuration === undefined ? 'No' : longDuration(draft.elapsedDuration),
-      ),
+    waits(h, draft),
   );
 };
+
+/** The tooltip and the announced shortcut of a button: Cmd on Mac, Ctrl on Windows. */
+export const shortcut = (model: Model, text: string, key: string) =>
+  isMac(model)
+    ? { 'aria-keyshortcuts': `Meta+${key}`, title: `${text} (⌘${key === 'Enter' ? '↩' : key})` }
+    : { 'aria-keyshortcuts': `Control+${key}`, title: `${text} (Ctrl+${key})` };
+
+const noPlans = (h: H, model: Model) =>
+  panel(h).children(
+    heading(h, 2, 'No plans yet'),
+    muted(h, 'A plan blocks the websites you choose, for as long as you choose.'),
+    button(h, 'New plan', Message.ClickedNewPlan(), {
+      primary: true,
+      disabled: !canChangeBlocks(model),
+    }),
+  );
 
 export const homePane = (h: H, model: Model) => {
   const active = activeBlocks(model);
   return h.div.class('pane').children(
+    heading(h, 1, 'Home'),
     statusCard(h, model, false),
     active.length === 0 &&
       protectionStatus(model).kind === 'protected' &&
-      h.div.children(
-        button(h, 'Go to Plans', Message.SelectedPane({ pane: 'plans' }), { primary: true }),
-      ),
+      (blocks(model).length === 0
+        ? noPlans(h, model)
+        : panel(h).children(
+            heading(h, 2, 'No plan is active'),
+            muted(h, 'Start one of your plans, or make a new one.'),
+            button(h, 'Go to Plans', Message.SelectedPane({ pane: 'plans' }), { primary: true }),
+          )),
     active.map((block) =>
       panel(h)
         .key(block.id)
         .children(
-          statusPanel(h, model, block, true),
-          h.div.class('actions').children(...unlockButtons(h, model, block)),
+          planStatus(h, model, block),
+          muted(h, ruleSummary(block.draft)),
+          h.div.class('actions').children(unlockButtons(h, model, block)),
         ),
     ),
-    h.footer
-      .class('privacy')
-      .attr(
-        'title',
-        'Hard Pause stores plans on this computer. Paired devices get plans directly over your network. Public time servers prove how long a wait took; they get no plan data. Browser settings stay on this computer. Adult website list updates contact a public provider. Browser checks read tab addresses only when page protection is active. Hard Pause does not upload browsing history.',
-      )
-      .children(
-        icon(h, 'lock'),
-        h.div.children(
-          h.p.class('small strong').children('Private on this computer'),
-          h.p
-            .class('small')
-            .children(
-              'No account. No tracking. Checks stay on this computer. Paired devices sync directly.',
-            ),
-        ),
-      ),
+    syncLine(h, model),
   );
 };
 
@@ -180,9 +188,9 @@ const planPanel = (h: H, model: Model, block: Block) => {
   return panel(h)
     .key(block.id)
     .children(
-      statusPanel(h, model, block, true),
+      planStatus(h, model, block),
       h.div.class('actions').children(
-        ...(inactive
+        inactive
           ? [
               button(h, 'Start', Message.ClickedStartPlan({ id: block.id }), {
                 primary: true,
@@ -194,20 +202,10 @@ const planPanel = (h: H, model: Model, block: Block) => {
                 label: `Edit plan ${name}`,
               }),
               h.span.class('spacer'),
-              h.details.class('menu').children(
-                h.summary
-                  .class('icon-button')
-                  .attrs({ 'aria-label': `More actions for plan ${name}`, title: 'More actions' })
-                  .children(icon(h, 'more')),
-                h.div.class('menu-items').children(
-                  h.button
-                    .attr('type', 'button')
-                    .class('menu-item destructive')
-                    .disabled(disabled)
-                    .on('click', Message.ClickedDeletePlan({ id: block.id }))
-                    .children('Delete plan'),
-                ),
-              ),
+              button(h, 'Delete', Message.ClickedDeletePlan({ id: block.id }), {
+                disabled,
+                label: `Delete plan ${name}`,
+              }),
             ]
           : [
               button(h, 'Add rules', Message.ClickedEditPlan({ id: block.id }), {
@@ -215,17 +213,14 @@ const planPanel = (h: H, model: Model, block: Block) => {
                 label: `Add rules to plan ${name}`,
               }),
               ...unlockButtons(h, model, block),
-            ]),
+            ],
       ),
       h.details
         .class('disclosure')
         .children(
           h.summary
-            .attr('aria-label', `Rules and delays for plan ${name}`)
-            .children(
-              h.span('Rules and delays'),
-              h.span.class('muted').children(ruleSummary(block.draft)),
-            ),
+            .attr('aria-label', `Rules and waits for plan ${name}`)
+            .children(`Rules and waits · ${ruleSummary(block.draft)}`),
           fixedRules(h, block.draft),
         ),
     );
@@ -238,21 +233,19 @@ export const plansPane = (h: H, model: Model) => {
     ...all.filter((block) => block.phase.kind === 'inactive'),
   ];
   return h.div.class('pane').children(
-    h.div
-      .class('pane-header')
-      .children(
-        heading(h, 1, 'Plans'),
+    h.div.class('pane-header').children(
+      heading(h, 1, 'Plans'),
+      h.span.class('spacer'),
+      all.length > 0 &&
         h.button
           .attr('type', 'button')
           .class('button primary')
-          .attrs({ 'aria-keyshortcuts': 'Control+N', title: 'New plan (Ctrl+N)' })
+          .attrs(shortcut(model, 'New plan', 'N'))
           .disabled(!canChangeBlocks(model))
           .on('click', Message.ClickedNewPlan())
           .children(icon(h, 'plus'), h.span('New plan')),
-      ),
-    all.length === 0 &&
-      model.service === 'ready' &&
-      muted(h, 'Create a plan, choose its boundaries, and start it when you are ready.'),
+    ),
+    all.length === 0 && model.service === 'ready' && noPlans(h, model),
     ordered.map((block) => planPanel(h, model, block)),
   );
 };
@@ -268,7 +261,7 @@ export const sheet = (h: H, id: string, className: string, onClose: Message | un
 const confirmation = (
   h: H,
   title: string,
-  body: string,
+  body: View.Content<Message, never>,
   cancel: string,
   confirm: string,
   onConfirm: Message,
@@ -279,7 +272,7 @@ const confirmation = (
     .attr('aria-describedby', 'confirm-body')
     .children(
       h.h2.id('confirm-title').class('display display-2').children(title),
-      h.p.id('confirm-body').children(body),
+      h.div.id('confirm-body').children(body),
       h.div.class('actions end').children(
         button(h, cancel, Message.ClosedDialog()),
         h.button
@@ -299,8 +292,8 @@ export const confirmBreak = (h: H, model: Model, id: string) => {
     confirmation(
       h,
       'Request a break?',
-      breakConfirmation(block.draft),
-      'Keep blocking',
+      h.p(breakConfirmation(block.draft)),
+      'Cancel',
       'Request a break',
       Message.ConfirmedBreak({ id }),
     )
@@ -313,8 +306,17 @@ export const confirmStart = (h: H, model: Model, id: string) => {
     block !== undefined &&
     confirmation(
       h,
-      `Start ${block.draft.name}?`,
-      startConfirmation(block.draft),
+      `Start “${block.draft.name}”?`,
+      h.div
+        .class('stack')
+        .children(
+          h.p(
+            `While the plan is active, you can add rules but not remove them.${
+              allowsBreaks(block.draft) ? '' : ' There are no breaks.'
+            }`,
+          ),
+          h.div.class('stack small-gap').children(waits(h, block.draft)),
+        ),
       'Cancel',
       'Start plan',
       Message.ConfirmedStart({ id }),
@@ -328,8 +330,8 @@ export const confirmDelete = (h: H, model: Model, id: string) => {
     block !== undefined &&
     confirmation(
       h,
-      `Delete ${block.draft.name}?`,
-      'This removes the saved plan. This action cannot be undone.',
+      `Delete “${block.draft.name}”?`,
+      h.p('You cannot undo this.'),
       'Cancel',
       'Delete',
       Message.ConfirmedDelete({ id }),
@@ -338,12 +340,28 @@ export const confirmDelete = (h: H, model: Model, id: string) => {
   );
 };
 
-export const alert = (h: H, message: string) =>
+export const confirmDiscard = (h: H, model: Model) => {
+  const mode = model.editor?.mode;
+  return (
+    mode !== undefined &&
+    confirmation(
+      h,
+      mode === 'create' ? 'Discard this plan?' : 'Discard your changes?',
+      h.p(mode === 'create' ? 'It is not saved.' : 'They are not saved.'),
+      'Keep editing',
+      'Discard',
+      Message.ConfirmedDiscard(),
+      true,
+    )
+  );
+};
+
+export const alert = (h: H, title: string, message: string) =>
   sheet(h, 'alert-title', 'alert', Message.ClosedDialog())
     .attr('role', 'alertdialog')
     .attr('aria-describedby', 'alert-body')
     .children(
-      h.h2.id('alert-title').class('display display-2').children('Hard Pause'),
+      h.h2.id('alert-title').class('display display-2').children(title),
       h.p.id('alert-body').children(message),
       h.div
         .class('actions end')

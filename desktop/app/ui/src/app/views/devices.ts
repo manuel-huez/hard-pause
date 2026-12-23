@@ -1,13 +1,11 @@
-import type { Block, Device, Pairing, Peer, SyncStatus } from '../../domain/model.ts';
+import type { Block, Device, Pairing, Peer } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import { isBusy } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, spinner, warningLine } from './common.ts';
 import { sheet } from './plans.ts';
 
-// Device sync: the cards in Settings, the pairing sheets, and the sync lines on
+// Device sync: the card in Settings, the pairing sheets, and the sync lines on
 // Home and on waiting plans.
-
-const DIRECT = 'Devices talk directly on your network. Nothing goes through a server.';
 
 const platformName = (device: Device) => (device.platform === 'mac' ? 'Mac' : 'Windows');
 
@@ -39,90 +37,67 @@ const peerText = (model: Model, peer: Peer) => {
     case 'away': {
       const last = lastSynced(model, peer);
       return last === undefined
-        ? 'Will sync when on the same network'
-        : `Last seen ${last} · will sync when on the same network`;
+        ? 'Syncs when it is on this network'
+        : `Last seen ${last} · syncs when it is on this network`;
     }
   }
 };
 
-const thisDevice = (h: H, sync: SyncStatus) =>
-  panel(h).children(
-    h.div
-      .class('summary-line')
-      .children(
-        heading(h, 3, 'This device'),
-        h.span
-          .class('small strong muted')
-          .children(sync.peers.length === 0 ? 'Not paired' : 'Syncing is on'),
-      ),
-    h.div
-      .class('rule-row')
-      .children(
-        deviceIcon(h, sync.device),
-        h.div
-          .class('grow')
-          .children(
-            h.p.class('strong').children(sync.device.name),
-            h.p.class('small muted').children(`${platformName(sync.device)} · this device`),
-          ),
-      ),
-    sync.issue !== undefined && warningLine(h, sync.issue),
-  );
+const deviceText = (h: H, device: Device, detail: string, synced = false) =>
+  h.div
+    .class('grow')
+    .children(
+      h.p.class('strong').children(device.name),
+      h.p
+        .class('small', synced ? 'accent' : 'muted')
+        .children(`${platformName(device)} · ${detail}`),
+    );
 
-const pairedDevices = (h: H, model: Model, sync: SyncStatus) =>
-  panel(h).children(
+export const devicesCard = (h: H, model: Model) => {
+  const sync = model.sync;
+  if (sync === undefined) return false;
+  return panel(h).children(
     h.div.class('summary-line').children(
-      heading(h, 3, 'Paired devices'),
+      heading(h, 3, 'Devices'),
       button(h, 'Add a device', Message.ClickedAddDevice(), {
         compact: true,
-        primary: sync.peers.length === 0,
         disabled: isBusy(model),
       }),
     ),
-    sync.peers.length === 0
-      ? muted(
-          h,
-          'No paired devices yet. Pair another Mac or PC to keep the same plans, websites and schedules on both.',
-        )
-      : h.ul.class('rule-list').children(
-          sync.peers.map((peer) =>
-            h.li
-              .key(peer.id)
-              .class('rule-row')
-              .children(
-                deviceIcon(h, peer),
-                h.div
-                  .class('grow')
-                  .children(
-                    h.p.class('strong').children(peer.name),
-                    h.p
-                      .class('small', peer.state === 'synced' ? 'accent' : 'muted')
-                      .children(`${platformName(peer)} · ${peerText(model, peer)}`),
-                  ),
-                button(h, 'Remove', Message.ClickedRemoveDevice({ id: peer.id }), {
-                  compact: true,
-                  disabled: isBusy(model),
-                  label: `Remove ${peer.name}`,
-                }),
-              ),
+    h.ul.class('rule-list').children(
+      h.li
+        .key(sync.device.id)
+        .class('rule-row')
+        .children(deviceIcon(h, sync.device), deviceText(h, sync.device, 'this device')),
+      sync.peers.map((peer) =>
+        h.li
+          .key(peer.id)
+          .class('rule-row')
+          .children(
+            deviceIcon(h, peer),
+            deviceText(h, peer, peerText(model, peer), peer.state === 'synced'),
+            button(h, 'Remove', Message.ClickedRemoveDevice({ id: peer.id }), {
+              compact: true,
+              disabled: isBusy(model),
+              label: `Remove ${peer.name}`,
+            }),
           ),
-        ),
+      ),
+    ),
+    sync.issue !== undefined && warningLine(h, sync.issue),
     muted(
       h,
       sync.peers.length === 0
-        ? 'Requests to end a plan sync too. Pairing never ends a plan early.'
-        : 'Plans, websites, schedules and requests to end a plan stay the same on every paired device.',
+        ? 'Pair another Mac or PC to keep the same plans on both. They sync directly on your network, without a server. Pairing never ends a plan early.'
+        : 'Paired devices have the same plans. A request to end a plan goes to all of them.',
     ),
-    h.p.class('small muted').children(DIRECT),
   );
-
-export const deviceCards = (h: H, model: Model) =>
-  model.sync !== undefined && [thisDevice(h, model.sync), pairedDevices(h, model, model.sync)];
+};
 
 export const addDevice = (h: H, model: Model) =>
   sheet(h, 'add-device-title', 'alert', Message.ClosedDialog()).children(
     h.h2.id('add-device-title').class('display display-2').children('Add a device'),
-    h.p('Open Hard Pause → Settings on the other device, then choose it here.'),
+    h.p('Open Hard Pause on the other device and go to Settings. Then choose it here.'),
     spinner(h, 'Looking for devices on this network…'),
     h.ul.class('rule-list').children(
       (model.sync?.nearby ?? []).map((device) =>
@@ -153,12 +128,10 @@ export const addDevice = (h: H, model: Model) =>
         h.ul
           .class('bullets small muted')
           .children(
-            h.li('Open Hard Pause → Settings on the other device.'),
-            h.li('Connect both devices to the same Wi-Fi or network.'),
+            h.li('Connect both devices to the same network.'),
             h.li('On Windows, set the network to Private.'),
           ),
       ),
-    h.p.class('small muted').children(DIRECT),
     h.div.class('actions end').children(button(h, 'Close', Message.ClosedDialog())),
   );
 
@@ -170,8 +143,14 @@ export const pairingSheet = (h: H, model: Model, pairing: Pairing) => {
     h.h2
       .id('pairing-title')
       .class('display display-2')
-      .children(failed ? `Not paired with ${name}` : `Pair with ${name}?`),
-    pairing.stage === 'connecting' && spinner(h, `Connecting to ${name}…`),
+      .children(
+        failed
+          ? `Not paired with ${name}`
+          : pairing.stage === 'compare'
+            ? `Pair with ${name}?`
+            : `Pairing with ${name}`,
+      ),
+    pairing.stage === 'connecting' && spinner(h, 'Connecting…'),
     failed && h.p.attr('role', 'alert').children(pairing.message ?? 'The pairing did not finish.'),
     pairing.code !== undefined &&
       !failed && [
@@ -182,10 +161,10 @@ export const pairingSheet = (h: H, model: Model, pairing: Pairing) => {
           .children(`${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}`),
         muted(
           h,
-          'After pairing, plans, websites, schedules and requests to end a plan stay the same on both devices.',
+          'After pairing, both devices have the same plans. A request to end a plan goes to both.',
         ),
       ],
-    pairing.stage === 'confirmed' && spinner(h, `Waiting for you to confirm on ${name}…`),
+    pairing.stage === 'confirmed' && spinner(h, `Now confirm on ${name}…`),
     h.div.class('actions end').children(
       button(h, failed ? 'Close' : 'Cancel', Message.ClickedCancelPairing(), {
         disabled: isBusy(model),
@@ -210,9 +189,7 @@ export const confirmRemoveDevice = (h: H, model: Model, id: string) => {
         h.h2.id('remove-device-title').class('display display-2').children(`Remove ${peer.name}?`),
         h.p
           .id('remove-device-body')
-          .children(
-            'This stops syncing with it. It does not unlock anything, and active plans stay on.',
-          ),
+          .children('The two devices stop syncing. Active plans stay active on both.'),
         h.div
           .class('actions end')
           .children(
@@ -238,19 +215,10 @@ export const alsoWaiting = (h: H, model: Model, block: Block) => {
 
 export const waitAcrossDevices = (h: H, model: Model) =>
   (model.sync?.peers.length ?? 0) > 0 &&
-  h.div
-    .class('hint')
-    .children(
-      h.p.class('small strong').children('How the wait works across devices'),
-      h.ul
-        .class('bullets small muted')
-        .children(
-          h.li('A request to end a plan goes to every paired device.'),
-          h.li('Each device checks the wait itself, with its own counter or signed internet time.'),
-          h.li('A device that was away checks the wait again when it is back.'),
-          h.li('So syncing never ends a plan early.'),
-        ),
-    );
+  muted(
+    h,
+    'A request to end this plan goes to all paired devices. Each one counts the wait itself, so syncing never ends a plan early.',
+  );
 
 export const syncLine = (h: H, model: Model) => {
   const peers = model.sync?.peers ?? [];
@@ -266,7 +234,7 @@ export const syncLine = (h: H, model: Model) => {
         ? `Synced with ${only.name} · ${lastSynced(model, only) ?? 'just now'}`
         : only.state === 'syncing'
           ? `Syncing with ${only.name}…`
-          : `${only.name} is away · will sync when on the same network`;
+          : `${only.name} is away · syncs when it is on this network`;
   return h.p
     .class('sync-line small', synced === peers.length ? 'accent' : 'muted')
     .children(icon(h, 'link'), h.span(text));

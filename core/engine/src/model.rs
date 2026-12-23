@@ -483,7 +483,7 @@ fn unknown_issue_code() -> String {
 }
 
 fn default_issue_message() -> String {
-    "Protection needs attention.".to_owned()
+    "Protection has a problem.".to_owned()
 }
 
 impl ProtectionIssue {

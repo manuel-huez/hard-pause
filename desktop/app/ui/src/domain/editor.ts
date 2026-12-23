@@ -30,7 +30,7 @@ export const intentions: ReadonlyArray<{
   {
     id: 'focus',
     title: 'Focus for a while',
-    detail: 'A one-hour plan with short waits if you need access.',
+    detail: 'One hour, with short waits.',
     suggestedName: 'Focus time',
     breakDelay: 300,
     fullUnlockDelay: 900,
@@ -40,7 +40,7 @@ export const intentions: ReadonlyArray<{
   {
     id: 'lessTime',
     title: 'Spend less time',
-    detail: 'An ongoing plan with a 15-minute break wait and a one-day wait to end it.',
+    detail: 'No end date. Wait 15 minutes for a break and 1 day to end the plan.',
     suggestedName: 'Less time',
     breakDelay: 900,
     fullUnlockDelay: 86_400,
@@ -50,7 +50,7 @@ export const intentions: ReadonlyArray<{
   {
     id: 'stayAway',
     title: 'Stay away',
-    detail: 'An ongoing plan with a one-day break wait and a one-week wait to end it.',
+    detail: 'No end date. Wait 1 day for a break and 7 days to end the plan.',
     suggestedName: 'Stay away',
     breakDelay: 86_400,
     fullUnlockDelay: 604_800,
@@ -60,7 +60,7 @@ export const intentions: ReadonlyArray<{
   {
     id: 'custom',
     title: 'Set it up myself',
-    detail: 'Choose your own sites and waiting periods.',
+    detail: 'Start with an empty plan.',
     suggestedName: '',
     breakDelay: 3_600,
     fullUnlockDelay: 86_400,
@@ -221,9 +221,9 @@ export const selectIntention = (editor: Editor, id: Intention): Editor => {
   };
 };
 
-const INVALID_WEBSITE =
+export const INVALID_WEBSITE =
   'Enter a website or pattern such as example.com, example.com/page, or *.example.com.';
-const INVALID_ALLOWED = 'Enter a whole website domain, such as example.com.';
+export const INVALID_ALLOWED = 'Enter a whole website domain, such as example.com.';
 
 const without = (values: ReadonlyArray<string>, value: string) => values.filter((v) => v !== value);
 const withValue = (values: ReadonlyArray<string>, value: string) =>
@@ -371,20 +371,57 @@ export const hasAddedRules = (editor: Editor): boolean =>
   editor.enableAdultWebsites ||
   editor.websiteInput.trim() !== '';
 
+const savedFields = [
+  'name',
+  'domains',
+  'urlPatterns',
+  'allowedDomains',
+  'blocksAdultWebsites',
+  'protectionMode',
+  'breakDelay',
+  'fullUnlockDelay',
+  'breakDuration',
+  'hasFixedDuration',
+  'fixedDuration',
+] as const;
+
+/** Whether closing the editor loses work. A goal alone is no work. */
+export const hasChanges = (editor: Editor): boolean => {
+  if (editor.websiteInput.trim() !== '' || editor.allowedInput.trim() !== '') return true;
+  switch (editor.mode) {
+    case 'add':
+      return hasAddedRules(editor);
+    case 'create':
+      return hasRules(editor) || editor.allowedDomains.length > 0;
+    case 'edit': {
+      const saved = editorFor({
+        id: '',
+        revision: 0,
+        draft: editor.base!,
+        phase: { kind: 'inactive' },
+      });
+      return savedFields.some(
+        (field) => JSON.stringify(editor[field]) !== JSON.stringify(saved[field]),
+      );
+    }
+  }
+};
+
 const MIN_DELAY = 60;
 const MAX_DELAY = 366 * 86_400;
 const policyMessages: Record<string, string> = {
   too_many_rules: 'The plan has too many rules.',
-  no_rules: 'Add a website or turn on the adult website filter.',
-  invalid_domain: 'The plan contains an invalid or duplicate domain.',
-  invalid_url_pattern: 'The plan contains an invalid or duplicate URL pattern.',
-  invalid_adult_rules: 'The adult website rules are inconsistent.',
+  no_rules: 'Add a website or block adult websites.',
+  invalid_domain: 'A website in this plan is not valid, or is there twice.',
+  invalid_url_pattern: 'A page or pattern in this plan is not valid, or is there twice.',
+  invalid_adult_rules:
+    'The adult website rules do not match. Turn Block adult websites off and on again.',
   invalid_mutation_name: 'Enter a plan name with 120 characters or fewer.',
-  invalid_break_delay: 'The break delay is outside the supported range.',
-  invalid_full_unlock_delay: 'The full unlock delay is outside the supported range.',
-  invalid_break_duration: 'The break duration is outside the supported range.',
-  invalid_fixed_duration: 'The fixed duration is outside the supported range.',
-  invalid_mutation_fixed_plan: 'A Hard Pause plan cannot end automatically.',
+  invalid_break_delay: 'The wait for a break must be from 1 minute to 366 days.',
+  invalid_full_unlock_delay: 'The wait to end the plan must be from 1 minute to 366 days.',
+  invalid_break_duration: 'The break length must be from 1 minute to 366 days.',
+  invalid_fixed_duration: 'The duration must be from 1 minute to 366 days.',
+  invalid_mutation_fixed_plan: 'A Hard Pause plan cannot have a duration.',
 };
 
 /** Validates a draft for a create or update request, as `policy::validate_draft` does. */
@@ -462,9 +499,7 @@ export const advance = (editor: Editor): Editor => {
   const cleared = { ...editor, validation: undefined };
   switch (editor.step) {
     case 'intention':
-      return editor.intention === undefined
-        ? { ...cleared, validation: 'Choose a starting point.' }
-        : { ...cleared, step: 'boundaries', greetings: editor.greetings + 1 };
+      return { ...cleared, step: 'boundaries', greetings: editor.greetings + 1 };
     case 'boundaries': {
       const committed = commitPending(cleared);
       if (committed.validation !== undefined) return committed;
@@ -516,7 +551,7 @@ export const submitAdded = (editor: Editor): Submission => {
       kind: 'invalid',
       editor: {
         ...committed,
-        validation: 'Add a new website or turn on the adult website filter.',
+        validation: 'These websites are already in the plan. Add a new one.',
       },
     };
   }

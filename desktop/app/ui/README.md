@@ -45,7 +45,7 @@ On Mac there are also these commands. The types are in `src/domain/model.ts`.
 A rejected command returns `{ code, message }`. The UI reads these codes:
 
 - `service_not_installed`: setup shows "Install protection".
-- `service_unavailable`: the UI shows "Reconnecting to protection…".
+- `service_unavailable`: the UI shows "Cannot reach protection".
 - `screen_time_report`: the UI offers the report of a failed Screen Time operation.
 - `cancelled`: the user declined the administrator approval. The UI shows no error.
 
@@ -56,7 +56,7 @@ Events:
 | `rules-changed`   | —                                                                                                        | Refresh                         |
 | `agent-status`    | The `agent_status` reply                                                                                 | Updates only the browser checks |
 | `screen-time`     | `ScreenTime`                                                                                             | Updates the Screen Time state   |
-| `update-progress` | `{ step: prepare\|download\|install\|restart, state: running\|downloading\|failed, percent?, message? }` | Update stepper                  |
+| `update-progress` | `{ step: prepare\|download\|install\|restart, state: running\|downloading\|failed, percent?, message? }` | Update progress                 |
 | `navigate`        | `{ pane: home\|plans\|settings, action?: "check-for-updates"\|"restore-screen-time" }`                   | Tray items and deep links       |
 
 ### Service operations

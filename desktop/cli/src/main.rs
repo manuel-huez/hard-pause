@@ -119,7 +119,7 @@ fn parse(arguments: &[String]) -> Result<Command, CliError> {
 fn identifier(value: &str) -> Result<Id, CliError> {
     value
         .parse()
-        .map_err(|_| CliError::failed("The block ID is invalid."))
+        .map_err(|_| CliError::failed("The plan ID is invalid."))
 }
 
 fn expected_revision(value: &str) -> Result<i64, CliError> {
@@ -334,7 +334,7 @@ mod tests {
         ));
         assert_eq!(
             parse(&args(&["delete", "nope", "1"])),
-            Err(CliError::failed("The block ID is invalid."))
+            Err(CliError::failed("The plan ID is invalid."))
         );
         assert_eq!(
             parse(&args(&["delete", id, "0"])),
@@ -363,14 +363,14 @@ mod tests {
             .collect();
         assert_eq!(keys, ["blocks", "effectiveRestrictions", "protection"]);
         let failing = FakeService::new(vec![
-            json!({"error": {"code": "block_not_found", "message": "The block no longer exists."}}),
+            json!({"error": {"code": "block_not_found", "message": "This plan no longer exists."}}),
         ]);
         assert_eq!(
             run(
                 &args(&["end", "6F9619FF-8B86-D011-B42D-00C04FC964FF"]),
                 &failing
             ),
-            Err(CliError::failed("The block no longer exists."))
+            Err(CliError::failed("This plan no longer exists."))
         );
         let empty = FakeService::new(vec![json!({})]);
         assert_eq!(

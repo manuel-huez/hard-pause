@@ -55,22 +55,22 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::AccessibilityRequired => "Allow Hard Pause in Accessibility first.",
-            Self::UnsupportedScreen => "Screen Time controls were not recognized. Keep System Settings open and try again. Any saved code is retained.",
+            Self::UnsupportedScreen => "Hard Pause cannot find the Screen Time settings. Keep System Settings open and try again. The saved code is kept.",
             Self::ProtectionMissing => "Screen Time protection was removed outside Hard Pause.",
             Self::MissingControl(name) => {
-                return write!(f, "Could not identify the Screen Time control “{name}”. Keep System Settings open and try again.")
+                return write!(f, "Hard Pause cannot find “{name}” in the Screen Time settings. Keep System Settings open and try again.")
             }
-            Self::UnsupportedPasscodeFlow => "Hard Pause cannot find a usable Screen Time passcode control on this macOS version. Your plans stay active.",
+            Self::UnsupportedPasscodeFlow => "Hard Pause cannot set a Screen Time code on this macOS version. Your plans stay active.",
             Self::CurrentCodeRequired => "Enter the current four-digit Screen Time code to replace it. Hard Pause will not remove an unknown code.",
-            Self::VerificationRequired => "Screen Time did not confirm the code entry. The saved code was kept. Close the code prompt and try again.",
+            Self::VerificationRequired => "Screen Time did not confirm the code. The saved code is kept. Close the code prompt and try again.",
             Self::WebFilterNotVerified => "Apple's adult website filter was not applied. Keep System Settings open and try again.",
-            Self::WebsiteSyncUnavailable => "Screen Time website sync could not be verified. Check Content & Privacy in System Settings, then try again.",
+            Self::WebsiteSyncUnavailable => "Hard Pause cannot confirm the websites in Screen Time. Check Content & Privacy in System Settings, then try again.",
             Self::WebsiteEntry { phase, reason } => {
                 return write!(f, "Could not add the Screen Time website while {phase}. {reason}")
             }
-            Self::ContentRestrictionsRequired => "For website restrictions, turn on Content & Privacy in Screen Time first. Review Apple's settings before you turn it on. You can also set up Hard Pause without these restrictions.",
-            Self::UnsupportedWebsitePolicy => "Screen Time allows approved websites only. Hard Pause cannot sync website rules with this policy. You can set up Hard Pause without website sync.",
-            Self::PersonalSettingsRequired => "Hard Pause cannot confirm whose Screen Time settings are selected in this family layout. Automatic setup is unavailable here.",
+            Self::ContentRestrictionsRequired => "To block websites in Screen Time, turn on Content & Privacy there first. Or set up Screen Time without the website block.",
+            Self::UnsupportedWebsitePolicy => "Screen Time allows only approved websites now, so Hard Pause cannot add its own. Or set up Screen Time without the website block.",
+            Self::PersonalSettingsRequired => "Hard Pause cannot tell whose Screen Time settings are open in this family, so it cannot set them up.",
             Self::NotResponding => "System Settings did not respond. Wait until it is ready, then try again.",
             Self::SharingRequired => "Turn on Share Across Devices in Screen Time and confirm Apple's settings warning, then try again.",
         })

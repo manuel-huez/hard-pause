@@ -107,7 +107,7 @@ fn lockdown_rejects_fixed_duration_and_breaks_but_unlocks_after_its_delay() {
     assert_eq!(
         fixed.validated_for_mutation(),
         Err(Error::Invalid(
-            "A Hard Pause plan cannot end automatically.".to_owned()
+            "A Hard Pause plan cannot have a duration.".to_owned()
         ))
     );
 
@@ -573,28 +573,28 @@ fn draft_validation_reports_policy_messages() {
                 name: "  ".to_owned(),
                 ..draft()
             },
-            "Enter a block name with 120 characters or fewer.",
+            "Enter a plan name with 120 characters or fewer.",
         ),
         (
             Draft {
                 rules: rules(&[]),
                 ..draft()
             },
-            "Add a website or turn on the adult website filter.",
+            "Add a website or block adult websites.",
         ),
         (
             Draft {
                 break_delay: 59.0,
                 ..draft()
             },
-            "The break delay is outside the supported range.",
+            "The wait for a break must be from 1 minute to 366 days.",
         ),
         (
             Draft {
                 elapsed_duration: Some(366.0 * 86_400.0 + 1.0),
                 ..draft()
             },
-            "The fixed duration is outside the supported range.",
+            "The duration must be from 1 minute to 366 days.",
         ),
     ];
     for (draft, message) in cases {

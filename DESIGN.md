@@ -2,7 +2,7 @@
 
 ## Experience
 
-Low Light uses deep plum surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and the app screens sparse. The app has the same screens on Mac and Windows. Use literal product language and show permission, storage, and enforcement errors.
+Low Light uses night-blue surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and the app screens sparse. The app has the same screens on Mac and Windows. Use literal product language and show permission, storage, and enforcement errors.
 
 Bundle fonts locally with their OFL licenses. Support keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and in the app. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden.
 
@@ -60,6 +60,6 @@ Elapsed time uses a continuous clock tied to the current boot. A restart or unav
 - Mixed transitions apply new restrictions before commit and release old restrictions only after a durable commit, including state-write failures.
 - Exact-domain, subdomain, IDN, IPv4, IPv6, browser, encrypted DNS, VPN, and offline checks.
 - PF tests prove owned-anchor and owned-token cleanup without main-ruleset changes or global flushes.
-- Audit CPU, memory, disk writes, and runtime network traffic. The only automatic external requests are the adult-site list, adult-label checks of visited pages, update checks and, while a plan is active, [signed time](core/sync/README.md#signed-time).
+- Audit CPU, memory, disk writes, and runtime network traffic. The only automatic external requests are the adult-site list, adult-label checks of visited pages and, while a plan is active, [signed time](core/sync/README.md#signed-time).
 - Validate VoiceOver, keyboard navigation, contrast, and reduced motion.
 - Choose a source license and obtain Apple distribution capabilities before release.

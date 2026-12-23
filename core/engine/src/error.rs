@@ -60,30 +60,30 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(message) | Self::InvalidRequest(message) => f.write_str(message),
-            Self::BlockNotFound => f.write_str("The block no longer exists."),
-            Self::RevisionConflict => f.write_str("The block changed. Reload it and try again."),
-            Self::ActiveBlockImmutable => f.write_str(
-                "An active block can only gain rules. It cannot be weakened or deleted.",
-            ),
-            Self::Inactive => f.write_str("The block is not active."),
+            Self::BlockNotFound => f.write_str("This plan no longer exists."),
+            Self::RevisionConflict => {
+                f.write_str("The plan changed. Look at it again, then try again.")
+            }
+            Self::ActiveBlockImmutable => {
+                f.write_str("You can only add rules to an active plan. You cannot delete it.")
+            }
+            Self::Inactive => f.write_str("This plan is not active."),
             Self::PendingRequestExists => {
-                f.write_str("A request is already waiting and cannot be replaced.")
+                f.write_str("This plan already has a request that is waiting.")
             }
-            Self::NoPendingBreakRequest => {
-                f.write_str("There is no pending break request to cancel.")
-            }
-            Self::BreakAlreadyActive => f.write_str("This block is already on a break."),
-            Self::BlockLimitReached => f.write_str("Hard Pause supports up to 128 saved blocks."),
+            Self::NoPendingBreakRequest => f.write_str("There is no break request to cancel."),
+            Self::BreakAlreadyActive => f.write_str("This plan is already on a break."),
+            Self::BlockLimitReached => f.write_str("You can save up to 128 plans."),
             Self::AggregateLimitReached => {
-                f.write_str("The saved blocks contain too many rules for the protection service.")
+                f.write_str("Your plans have too many rules together. Remove some rules.")
             }
-            Self::UpdateUnavailable => f.write_str(
-                "Protection needs attention, so the service cannot prepare for an update.",
-            ),
+            Self::UpdateUnavailable => {
+                f.write_str("Protection has a problem, so Hard Pause cannot update now.")
+            }
             Self::UpdateInProgress => {
                 f.write_str("Another Hard Pause update is already in progress.")
             }
-            Self::ProtectionNotActive => f.write_str("Browser protection is not active."),
+            Self::ProtectionNotActive => f.write_str("The browser policies are not on."),
             Self::RequestTooLarge => f.write_str("The service request is too large."),
             Self::MalformedRequest(detail) => write!(f, "The service request is invalid: {detail}"),
             Self::UnreadableState(detail) => {
@@ -105,19 +105,25 @@ impl std::error::Error for Error {}
 pub(crate) fn policy_error(code: &str) -> Error {
     Error::Invalid(
         match code {
-            "too_many_rules" => "The block has too many rules.",
-            "no_rules" => "Add a website or turn on the adult website filter.",
-            "invalid_domain" => "The block contains an invalid or duplicate domain.",
-            "invalid_url_pattern" => "The block contains an invalid or duplicate URL pattern.",
-            "invalid_adult_rules" => "The adult website rules are inconsistent.",
-            "invalid_mutation_name" => "Enter a block name with 120 characters or fewer.",
-            "invalid_saved_name" => "A saved block name is invalid.",
-            "invalid_break_delay" => "The break delay is outside the supported range.",
-            "invalid_full_unlock_delay" => "The full unlock delay is outside the supported range.",
-            "invalid_break_duration" => "The break duration is outside the supported range.",
-            "invalid_fixed_duration" => "The fixed duration is outside the supported range.",
-            "invalid_mutation_fixed_plan" => "A Hard Pause plan cannot end automatically.",
-            "invalid_saved_fixed_plan" => "A saved Hard Pause plan cannot end automatically.",
+            "too_many_rules" => "The plan has too many rules.",
+            "no_rules" => "Add a website or block adult websites.",
+            "invalid_domain" => "A website in this plan is not valid, or is there twice.",
+            "invalid_url_pattern" => {
+                "A page or pattern in this plan is not valid, or is there twice."
+            }
+            "invalid_adult_rules" => {
+                "The adult website rules do not match. Turn Block adult websites off and on again."
+            }
+            "invalid_mutation_name" => "Enter a plan name with 120 characters or fewer.",
+            "invalid_saved_name" => "A saved plan name is invalid.",
+            "invalid_break_delay" => "The wait for a break must be from 1 minute to 366 days.",
+            "invalid_full_unlock_delay" => {
+                "The wait to end the plan must be from 1 minute to 366 days."
+            }
+            "invalid_break_duration" => "The break length must be from 1 minute to 366 days.",
+            "invalid_fixed_duration" => "The duration must be from 1 minute to 366 days.",
+            "invalid_mutation_fixed_plan" => "A Hard Pause plan cannot have a duration.",
+            "invalid_saved_fixed_plan" => "A saved Hard Pause plan has a duration.",
             _ => "The policy validation is unavailable.",
         }
         .to_owned(),

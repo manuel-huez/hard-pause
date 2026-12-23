@@ -22,9 +22,9 @@ const serviceState = (error: BackendError): ServiceState =>
 const messageOf = (error: BackendError): string => {
   switch (error.code) {
     case 'service_not_installed':
-      return 'Install and start the Hard Pause service before changing plans.';
+      return 'Protection is not installed. Finish setup first.';
     case 'service_unavailable':
-      return 'The protection service is unavailable. Retry the connection before changing plans.';
+      return 'Hard Pause cannot reach protection. Try again in a moment.';
     default:
       return error.message;
   }
@@ -136,7 +136,7 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             const adult = yield* Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase);
             if (!adult.ready) {
               return yield* failed(
-                'The adult website list must finish downloading before adult-site blocking can be enabled. Check the download in Settings.',
+                'The adult website list is not downloaded yet. Try again in a moment, or check Settings.',
               );
             }
           }
@@ -153,7 +153,7 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             return yield* mutated(
               created,
               true,
-              'Your plan was saved, but it could not be identified safely to start it. Check Plans before trying again.',
+              'Your plan was saved but not started. Start it from Plans.',
             );
           }
           const [plan] = matches;
@@ -167,7 +167,7 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
                 mutated(
                   created,
                   true,
-                  `Your plan was saved, but its start could not be confirmed. Check Plans before trying again. ${messageOf(error)}`,
+                  `Your plan was saved, but it may not have started. Check Plans. ${messageOf(error)}`,
                 ),
             }),
           );
@@ -324,7 +324,7 @@ export class RunScreenTime extends Command.Service<RunScreenTime>()('hardpause/R
           Effect.flatMap(decodeScreenTimeOutcome),
           Effect.map((outcome) =>
             Message.ScreenTimeFinished({
-              filter: operation.op === 'setUp' && operation.filterWebsites,
+              operation,
               outcome,
             }),
           ),

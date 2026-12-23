@@ -51,7 +51,7 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
             .class('mascot mascot-130')
             .attr('aria-hidden', 'true')
             .onMount(MountMascot({ mood: 'calm', active: true, greetings: 0 })),
-          h.h1.class('display').children(title),
+          h.h1.class('display display-1').children(title),
           h.p.class('muted').children(detail),
           h.div
             .class('actions')
@@ -64,7 +64,7 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
 const administrator =
   'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.';
 const unreadable =
-  'Some website rules may not work there. Your plan is still active. Use another browser.';
+  'Some website rules may not work there. Your plan is still active, so use another browser.';
 
 /** `lockout`: why Hard Pause cannot read the browser at all, or empty. */
 export const Notice = (browser: string, lockout: string) =>
@@ -79,14 +79,14 @@ export const AccessReminder = message({
   command: 'access_answer',
   title: 'Hard Pause needs Accessibility access',
   detail:
-    'Your plan blocks websites, but Hard Pause cannot check them. Until you turn on Hard Pause in the Accessibility list, it closes your browsers after 30 seconds.',
+    'Without it, Hard Pause cannot check your browsers, so it closes them after 30 seconds. Turn on Hard Pause in the Accessibility list.',
   confirm: 'Open Accessibility Settings',
 });
 
 export const ScreenTimeReminder = message({
   command: 'screen_time_answer',
-  title: 'Screen Time protection was removed outside Hard Pause',
-  detail: 'You set up this protection. Restore it to keep your plan working.',
+  title: 'Screen Time protection was removed',
+  detail: 'It was removed outside Hard Pause. Your plan needs it.',
   later: 'Remind me in 10 minutes',
-  confirm: 'Restore now',
+  confirm: 'Restore',
 });

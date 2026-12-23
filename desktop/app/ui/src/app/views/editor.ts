@@ -6,6 +6,8 @@ import {
   type Editor,
   type EditorStep,
   hasAddedRules,
+  INVALID_ALLOWED,
+  INVALID_WEBSITE,
   intentions,
   page,
   PAGE_SIZE,
@@ -19,7 +21,17 @@ import { websiteRows } from '../../domain/rules.ts';
 import type { View } from 'effect/ui';
 import { MountMascot } from '../Mascot.ts';
 import { Message, type Model } from '../model.ts';
-import { isMac, lockdownReady, canChangeBlocks, canRequestUnlock, isBusy } from '../status.ts';
+import {
+  canChangeBlocks,
+  canStartNow,
+  canRequestUnlock,
+  endingText,
+  isBusy,
+  isMac,
+  lockdownReady,
+  strongerRulesEnding,
+  strongerRulesPhase,
+} from '../status.ts';
 import {
   button,
   type H,
@@ -27,38 +39,30 @@ import {
   icon,
   type IconName,
   muted,
+  stepList,
+  summaryLine,
   toggle,
   warningLine,
 } from './common.ts';
-import { fixedRules, sheet } from './plans.ts';
+import { fixedRules, sheet, shortcut } from './plans.ts';
 
 // The plan editor sheet.
 
 const stepTitles: Record<EditorStep, string> = {
-  intention: 'Intention',
-  boundaries: 'Boundaries',
-  commitment: 'Commitment',
+  intention: 'Goal',
+  boundaries: 'Websites',
+  commitment: 'Waits',
 };
 
 const headerTitle = (editor: Editor) =>
-  editor.mode === 'add' ? 'Add protection' : editor.mode === 'edit' ? 'Edit plan' : 'Create a plan';
-
-const headerDetail = (editor: Editor) => {
-  if (editor.mode === 'add') {
-    return `Add rules to ${editor.base?.name ?? 'this plan'}. Existing rules and delays stay fixed.`;
-  }
-  switch (editor.step) {
-    case 'intention':
-      return 'Start with a suggestion that fits what you want to change.';
-    case 'boundaries':
-      return 'Name your plan and choose the websites it will block.';
-    case 'commitment':
-      return 'Review your plan and choose when you can get access.';
-  }
-};
+  editor.mode === 'add'
+    ? `Add rules to “${editor.base!.name}”`
+    : editor.mode === 'edit'
+      ? 'Edit plan'
+      : 'New plan';
 
 const section = (h: H, title: string) =>
-  h.section.class('panel editor-section').children(h.h3.class('display display-3').children(title));
+  h.section.class('editor-section').children(heading(h, 3, title));
 
 const textField = (
   h: H,
@@ -67,6 +71,7 @@ const textField = (
   value: string,
   onInput: (value: string) => Message,
   onEnter?: Message,
+  invalid = false,
 ) =>
   h.input
     .attrs({
@@ -75,6 +80,7 @@ const textField = (
       'aria-label': label,
       autocomplete: 'off',
       spellcheck: 'false',
+      'aria-invalid': invalid ? 'true' : undefined,
     })
     .class('field')
     .value(value)
@@ -148,23 +154,18 @@ const subdomainSwitch = (h: H, editor: Editor, domain: string) =>
     })
     .on('click', Message.EditorToggledSubdomains({ domain }))
     .children(
-      h.span.class('small').children('Include subdomains'),
+      h.span.class('small').children('Subdomains'),
       h.span.class('switch').attr('aria-hidden', 'true'),
     );
 
 const intentionStep = (h: H, editor: Editor) =>
-  h.div.class('stack').children(
-    h.div.children(
-      heading(h, 2, 'What would you like help with?'),
-      muted(
-        h,
-        'Each choice is only a starting point. You can adjust the settings before starting.',
-      ),
-    ),
+  h.section.class('editor-section').children(
+    heading(h, 3, 'What do you want to do?'),
+    muted(h, 'You can change everything in the next steps.'),
     h.div
       .class('card-grid')
-      .attr('role', 'radiogroup')
-      .attr('aria-label', 'Starting point')
+      .attr('role', 'group')
+      .attr('aria-label', 'What do you want to do?')
       .children(
         intentions.map((option) => {
           const selected = editor.intention === option.id;
@@ -172,12 +173,16 @@ const intentionStep = (h: H, editor: Editor) =>
             .key(option.id)
             .attr('type', 'button')
             .class('choice-card', selected && 'selected')
-            .attrs({ role: 'radio', 'aria-checked': selected ? 'true' : 'false' })
+            .attr('aria-pressed', selected ? 'true' : 'false')
             .on('click', Message.EditorSelectedIntention({ intention: option.id }))
             .children(
-              h.span.class('choice-check').children(icon(h, selected ? 'check' : 'circle')),
-              h.span.class('display choice-title').children(option.title),
-              h.span.class('muted small').children(option.detail),
+              h.span
+                .class('grow')
+                .children(
+                  h.span.class('strong').children(option.title),
+                  h.span.class('muted small').children(option.detail),
+                ),
+              icon(h, selected ? 'check' : 'circle'),
             );
         }),
       ),
@@ -192,6 +197,7 @@ const websiteField = (h: H, editor: Editor, label: string) =>
       editor.websiteInput,
       (value) => Message.EditorChangedWebsite({ value }),
       Message.EditorAddedWebsite(),
+      editor.validation === INVALID_WEBSITE,
     ),
     button(h, 'Add', Message.EditorAddedWebsite(), { disabled: editor.websiteInput.trim() === '' }),
   );
@@ -200,16 +206,9 @@ const adultInfo = (h: H) =>
   h.details
     .class('disclosure small muted')
     .children(
-      h.summary('How adult website blocking works'),
-      h.p.children(
-        icon(h, 'list'),
-        h.span(
-          'Downloads The Block List Project’s adult website list daily. Checks domains and their subdomains on this computer.',
-        ),
-      ),
-      h.p.children(
-        icon(h, 'info'),
-        h.span('No browsing history is uploaded. No filter catches every adult site.'),
+      h.summary('How it works'),
+      h.p(
+        'Hard Pause downloads The Block List Project’s list every day and checks addresses on this computer. No list has every adult website.',
       ),
     );
 
@@ -224,7 +223,7 @@ const boundariesStep = (h: H, editor: Editor) =>
       websiteField(h, editor, 'Website'),
       h.p
         .class('muted small')
-        .children('Add a whole site, a page, or a pattern such as *.example.com.'),
+        .children('Add a website, a page, or a pattern such as *.example.com.'),
       h.div.class('quick-add').children(
         h.span.class('muted').children('Quick add'),
         presets.map((preset) =>
@@ -237,7 +236,7 @@ const boundariesStep = (h: H, editor: Editor) =>
       h.hr,
       editor.domains.length === 0 &&
         editor.urlPatterns.length === 0 &&
-        muted(h, 'No websites added yet. Enter an address above or use Quick add.'),
+        muted(h, 'No websites yet.'),
       ...paged(h, editor, 'domains', editor.domains, (domain) =>
         removable(
           h,
@@ -255,11 +254,15 @@ const boundariesStep = (h: H, editor: Editor) =>
         (pattern) => removable(h, pattern, 'link', Message.EditorRemovedPattern({ pattern })),
       ),
     ),
+    section(h, 'Adult websites').children(
+      toggle(h, 'Block adult websites', editor.blocksAdultWebsites, Message.EditorToggledAdult()),
+      adultInfo(h),
+    ),
     section(h, 'Allowed websites').children(
       h.p
         .class('muted small')
         .children(
-          "Allowed websites override this plan's rules. Another active plan can still block them. You cannot add exceptions after this plan starts.",
+          'This plan never blocks these. Another active plan still can. You cannot add more after the plan starts.',
         ),
       h.div.class('field-row').children(
         textField(
@@ -269,6 +272,7 @@ const boundariesStep = (h: H, editor: Editor) =>
           editor.allowedInput,
           (value) => Message.EditorChangedAllowed({ value }),
           Message.EditorAddedAllowed(),
+          editor.validation === INVALID_ALLOWED,
         ),
         button(h, 'Add', Message.EditorAddedAllowed(), {
           disabled: editor.allowedInput.trim() === '',
@@ -278,10 +282,6 @@ const boundariesStep = (h: H, editor: Editor) =>
       ...paged(h, editor, 'allowed', editor.allowedDomains, (domain) =>
         removable(h, domain, 'allowed', Message.EditorRemovedAllowed({ domain })),
       ),
-    ),
-    section(h, 'Adult websites').children(
-      toggle(h, 'Block adult websites', editor.blocksAdultWebsites, Message.EditorToggledAdult()),
-      adultInfo(h),
     ),
   );
 
@@ -301,11 +301,10 @@ const durationPicker = (
     h.label.attr('for', id).children(label),
     h.select
       .id(id)
-      .class('field picker')
       .value(String(selected))
       .on('change', ({ value }) => Message.EditorChangedDuration({ field, seconds: Number(value) }))
       .children(
-        untilEnded && h.option.attr('value', '0').children('Until I end it'),
+        untilEnded && h.option.attr('value', '0').children('No end date'),
         options.map((seconds) =>
           h.option
             .key(String(seconds))
@@ -319,18 +318,18 @@ const durationPicker = (
 const modeCard = (h: H, editor: Editor, mode: 'softLock' | 'lockdown') => {
   const selected = editor.protectionMode === mode;
   const [title, detail] =
-    mode === 'softLock' ? ['Pause', 'Breaks allowed'] : ['Hard Pause', 'No breaks'];
+    mode === 'softLock' ? ['Pause', 'You can request breaks'] : ['Hard Pause', 'No breaks'];
   return h.button
     .key(mode)
     .attr('type', 'button')
-    .class('mode-card', selected && 'selected')
-    .attrs({ role: 'radio', 'aria-checked': selected ? 'true' : 'false' })
+    .class('choice-card', selected && 'selected')
+    .attr('aria-pressed', selected ? 'true' : 'false')
     .on('click', Message.EditorSelectedMode({ mode }))
     .children(
       h.span
         .class('grow')
         .children(
-          h.span.class('strong block').children(title),
+          h.span.class('strong').children(title),
           h.span.class('muted small').children(detail),
         ),
       icon(h, selected ? 'check' : 'circle'),
@@ -341,17 +340,14 @@ const modeCard = (h: H, editor: Editor, mode: 'softLock' | 'lockdown') => {
 const protectionPanel = (h: H, model: Model, editor: Editor) => {
   const ready = lockdownReady(model);
   const mac = isMac(model);
-  const name = mac ? 'Screen Time protection' : 'Browser protection policies';
-  const phase = mac ? model.screenTime?.phase : model.browserProtection?.phase;
-  const ending =
-    phase === 'waitingForFullUnlock' ||
-    phase === 'readyForRelease' ||
-    phase === 'releaseInProgress';
+  const name = mac ? 'Screen Time protection' : 'Browser policies';
+  const phase = strongerRulesPhase(model);
+  const ending = strongerRulesEnding(model);
   return h.div.class('policy-panel').children(
     h.div.class('summary-line').children(
-      h.span.class('strong').children(icon(h, 'shield'), h.span(name)),
+      h.span.class('strong icon-text').children(icon(h, 'shield'), h.span(name)),
       ready
-        ? h.span.class('accent').children(icon(h, 'check'), h.span('Ready'))
+        ? h.span.class('accent icon-text').children(icon(h, 'check'), h.span('Ready'))
         : (phase === 'inactive' || phase === 'pendingSetup') &&
             button(
               h,
@@ -360,35 +356,33 @@ const protectionPanel = (h: H, model: Model, editor: Editor) => {
               {
                 primary: editor.protectionMode === 'lockdown',
                 compact: true,
-                label: mac ? 'Set up Screen Time' : 'Turn on browser protection policies',
+                label: mac ? 'Set up Screen Time' : 'Turn on browser policies',
               },
             ),
     ),
     muted(
       h,
       mac
-        ? 'Apple’s website restrictions, with a private code kept by Hard Pause.'
-        : 'Browsers follow your plans’ website rules and keep private windows off.',
+        ? 'Hard Pause sets a Screen Time code and keeps it. Screen Time can also block your plan’s websites.'
+        : 'Browsers block your plan’s websites themselves, and private windows are off.',
     ),
     !ready &&
       h.p
-        .class('small strong')
+        .class(editor.protectionMode === 'lockdown' ? 'accent' : 'muted')
         .children(
-          ending
-            ? `Wait for ${mac ? name : 'browser protection policies'} to finish ending before starting this plan.`
-            : editor.protectionMode === 'softLock'
-              ? 'Optional for this plan.'
-              : 'Required for Hard Pause.',
+          editor.protectionMode === 'softLock'
+            ? 'Optional for a Pause plan.'
+            : ending
+              ? endingText(model)
+              : 'A Hard Pause plan needs this.',
         ),
   );
 };
 
 const reviewRules = (h: H, editor: Editor) => {
   const rows = websiteRows(editor.domains, editor.urlPatterns);
-  return h.div.class('stack small-gap').children(
-    rows.length === 0
-      ? muted(h, editor.blocksAdultWebsites ? 'No individual websites' : 'No websites')
-      : h.h4('Websites'),
+  return h.div.class('fixed-rules').children(
+    rows.length === 0 ? false : h.h4('Websites'),
     ...paged(h, editor, 'review', rows, (row) =>
       h.li
         .key(row.title)
@@ -404,8 +398,7 @@ const reviewRules = (h: H, editor: Editor) => {
           h.li.key(domain).class('selectable').children(domain),
         )
       : []),
-    h.h4('Adult websites'),
-    muted(h, editor.blocksAdultWebsites ? 'Block adult websites' : 'Do not block adult websites'),
+    summaryLine(h, 'Adult websites', editor.blocksAdultWebsites ? 'Blocked' : 'Not blocked'),
   );
 };
 
@@ -414,20 +407,11 @@ const commitmentStep = (h: H, model: Model, editor: Editor) => {
   return section(h, editor.name.trim()).children(
     h.details
       .class('disclosure')
-      .children(
-        h.summary.children(icon(h, 'list'), h.span(reviewSummary(editor))),
-        reviewRules(h, editor),
-      ),
-    h.hr,
-    h.div.class('stack small-gap').children(
-      h.p.class('strong').attr('id', 'plan-type').children('Plan type'),
-      h.div
-        .class('mode-row')
-        .attrs({ role: 'radiogroup', 'aria-labelledby': 'plan-type' })
-        .children(modeCard(h, editor, 'softLock'), modeCard(h, editor, 'lockdown')),
-    ),
-    protectionPanel(h, model, editor),
-    h.hr,
+      .children(h.summary(reviewSummary(editor)), reviewRules(h, editor)),
+    h.div
+      .class('card-grid')
+      .attrs({ role: 'group', 'aria-label': 'Plan type' })
+      .children(modeCard(h, editor, 'softLock'), modeCard(h, editor, 'lockdown')),
     breaks &&
       durationPicker(
         h,
@@ -452,9 +436,10 @@ const commitmentStep = (h: H, model: Model, editor: Editor) => {
       .class('muted small')
       .children(
         breaks && editor.hasFixedDuration
-          ? `Ends automatically after ${longDuration(editor.fixedDuration)} of recorded active time.`
-          : 'Stays active until you request to end it and the waiting period finishes.',
+          ? `The plan ends by itself after ${longDuration(editor.fixedDuration)}.`
+          : 'The plan stays active until you request to end it and the wait is over.',
       ),
+    protectionPanel(h, model, editor),
   );
 };
 
@@ -463,16 +448,7 @@ const addStep = (h: H, editor: Editor) => {
   return h.div
     .class('stack')
     .children(
-      h.p
-        .class('accent')
-        .children(
-          icon(h, 'lock'),
-          h.span(
-            'You can add websites. You cannot remove existing rules or change the waiting periods while this plan is active.',
-          ),
-        ),
-      h.section.class('panel').children(fixedRules(h, base)),
-      section(h, 'Add websites').children(
+      section(h, 'Websites').children(
         websiteField(h, editor, 'Website to add'),
         ...paged(h, editor, 'added', editor.addedDomains, (domain) =>
           removable(h, domain, 'globe', Message.EditorRemovedDomain({ domain })),
@@ -494,35 +470,13 @@ const addStep = (h: H, editor: Editor) => {
             Message.EditorToggledAdult(),
           ),
         ),
-    );
-};
-
-const stepIndicator = (h: H, editor: Editor) => {
-  const all = steps(editor);
-  const current = all.indexOf(editor.step);
-  return h.ol
-    .class('wizard-steps')
-    .attr('aria-label', 'Plan steps')
-    .children(
-      all.map((step, index) => {
-        const complete = index < current;
-        return h.li
-          .key(step)
-          .class(index === current && 'current', complete && 'complete')
-          .attrs({
-            'aria-current': index === current ? 'step' : undefined,
-            'aria-label': `Step ${index + 1}: ${stepTitles[step]}, ${
-              index === current ? 'current step' : complete ? 'completed' : 'not completed'
-            }`,
-          })
-          .children(
-            h.span
-              .class('step-badge')
-              .attr('aria-hidden', 'true')
-              .children(complete ? icon(h, 'check') : String(index + 1)),
-            h.span.attr('aria-hidden', 'true').children(stepTitles[step]),
-          );
-      }),
+      h.section
+        .class('editor-section')
+        .children(
+          h.details
+            .class('disclosure')
+            .children(h.summary('Current rules and waits'), fixedRules(h, base)),
+        ),
     );
 };
 
@@ -533,7 +487,7 @@ const footer = (h: H, model: Model, editor: Editor) => {
   const actions =
     editor.mode === 'add'
       ? [
-          button(h, 'Save added rules', Message.EditorSavedAdded(), {
+          button(h, 'Add rules', Message.EditorSavedAdded(), {
             primary: true,
             disabled: disabled || !canRequestUnlock(model) || !hasAddedRules(editor),
           }),
@@ -555,11 +509,8 @@ const footer = (h: H, model: Model, editor: Editor) => {
                   h.button
                     .attr('type', 'button')
                     .class('button primary')
-                    .attrs({
-                      'aria-keyshortcuts': 'Control+Enter',
-                      title: 'Start plan (Ctrl+Enter)',
-                    })
-                    .disabled(disabled || !canWrite)
+                    .attrs(shortcut(model, 'Start plan', 'Enter'))
+                    .disabled(disabled || !canWrite || !canStartNow(model, editor))
                     .on('click', Message.EditorSaved({ startNow: true }))
                     .children('Start plan'),
                 ]
@@ -571,9 +522,13 @@ const footer = (h: H, model: Model, editor: Editor) => {
                 ]),
         ];
   return h.footer.class('sheet-footer').children(
-    editor.step === 'commitment' &&
-      editor.mode !== 'add' &&
-      muted(h, 'Starting fixes these rules and waiting periods. You can add rules later.'),
+    (editor.step === 'commitment' || editor.mode === 'add') &&
+      muted(
+        h,
+        editor.mode === 'add'
+          ? 'You cannot remove rules or change waits while the plan is active.'
+          : 'While the plan is active, you can add rules but not remove them. The waits stay fixed.',
+      ),
     editor.validation !== undefined
       ? warningLine(h, editor.validation)
       : editor.step === 'boundaries' &&
@@ -581,7 +536,11 @@ const footer = (h: H, model: Model, editor: Editor) => {
           !canContinue(editor) &&
           h.p
             .class('muted small')
-            .children('Name the plan and add a website or turn on the adult website filter.'),
+            .children(
+              editor.name.trim() === ''
+                ? 'Enter a name, then add a website or block adult websites.'
+                : 'Add a website or block adult websites.',
+            ),
     h.div.class('actions').children(
       button(h, 'Cancel', Message.EditorCancelled(), { disabled: editor.submitting }),
       editor.submitting &&
@@ -601,22 +560,29 @@ const footer = (h: H, model: Model, editor: Editor) => {
 export const editorSheet = (h: H, model: Model, editor: Editor) =>
   sheet(h, 'editor-title', 'editor', Message.EditorCancelled())
     .on('keydown', (key) =>
-      key.key === 'Enter' && key.ctrl && editor.mode === 'create' && editor.step === 'commitment'
+      key.key === 'Enter' &&
+      (key.ctrl || key.meta) &&
+      editor.mode === 'create' &&
+      editor.step === 'commitment'
         ? Message.EditorSaved({ startNow: true })
         : undefined,
     )
     .children(
       h.header.class('sheet-header').children(
-        h.div
-          .class('grow')
-          .children(
-            h.h2.id('editor-title').class('display display-1').children(headerTitle(editor)),
-            muted(h, headerDetail(editor)),
-          ),
+        h.div.class('grow stack').children(
+          h.h2.id('editor-title').class('display display-1').children(headerTitle(editor)),
+          editor.mode !== 'add' &&
+            stepList(
+              h,
+              'Plan steps',
+              steps(editor).map((step) => stepTitles[step]),
+              steps(editor).indexOf(editor.step),
+            ),
+        ),
         h.button
           .attr('type', 'button')
-          .class('mascot mascot-120')
-          .attrs({ 'aria-label': 'Say hello to Low Light', title: 'Say hello to Low Light' })
+          .class('mascot mascot-82')
+          .attrs({ 'aria-label': 'Say hello to Low Light', tabindex: '-1' })
           .onMount(
             MountMascot({
               mood: 'resting',
@@ -625,7 +591,6 @@ export const editorSheet = (h: H, model: Model, editor: Editor) =>
             }),
           ),
       ),
-      editor.mode !== 'add' && stepIndicator(h, editor),
       h.div
         .class('sheet-body')
         .attr('inert', editor.submitting ? '' : undefined)

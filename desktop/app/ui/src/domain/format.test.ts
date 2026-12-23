@@ -48,17 +48,17 @@ describe('phase text', () => {
 
   it('shows a pending end during a break', () => {
     expect(phaseStatus({ kind: 'breakActive', remaining: 600 }, 0)).toBe(
-      'Break active · 10m 00s left',
+      'On a break · 10m 00s left',
     );
     expect(
       phaseStatus({ kind: 'breakActive', remaining: 600, fullUnlockRemaining: 7_200 }, 0),
-    ).toBe('Break active · plan ends in 2h 00m');
+    ).toBe('On a break · plan ends in 2h 00m');
   });
 
   it('shows the fixed end only when the plan has one', () => {
     expect(phaseDetail({ kind: 'active' }, 0)).toBeUndefined();
     expect(phaseDetail({ kind: 'active', naturalEndRemaining: 90_000 }, 0)).toBe(
-      'Fixed end in 1d 1h',
+      'Ends by itself in 1d 1h',
     );
   });
 });

@@ -20,6 +20,7 @@
     -apple-system,
     sans-serif;
   font-synthesis: none;
+  font-variation-settings: 'CASL' 1;
 }
 
 * {
@@ -72,10 +73,12 @@ body {
 h1 {
   margin: 18px 0 14px;
   color: var(--text);
-  font-size: clamp(2rem, 6vw, 3.4rem);
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
   font-weight: 350;
-  line-height: 1.12;
-  letter-spacing: -1.5px;
+  font-variation-settings:
+    'CASL' 1,
+    'slnt' -7;
+  line-height: 1.15;
 }
 
 .message {

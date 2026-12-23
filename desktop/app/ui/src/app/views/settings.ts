@@ -1,8 +1,19 @@
+import { longDuration } from '../../domain/format.ts';
 import type { BrowserProtection, ForeignPolicy } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import { activeBlocks, isBusy, isMac, serviceHealthy } from '../status.ts';
-import { button, type H, heading, icon, muted, panel, summaryLine, toggle } from './common.ts';
-import { deviceCards } from './devices.ts';
+import {
+  button,
+  type H,
+  heading,
+  icon,
+  muted,
+  panel,
+  spinner,
+  summaryLine,
+  toggle,
+} from './common.ts';
+import { devicesCard } from './devices.ts';
 import { sheet } from './plans.ts';
 import { screenTimeCard } from './screen-time.ts';
 import { statusCard } from './status.ts';
@@ -11,7 +22,7 @@ import { statusCard } from './status.ts';
 // Screen Time on Mac and from browser policies on Windows.
 
 const BENEFITS =
-  'Browsers follow your plans’ website rules. Private windows and browser DNS settings that skip blocked domains are turned off.';
+  'Browsers block your plans’ websites themselves. Private windows are off, and so are browser settings that skip the block.';
 
 const usesPolicies = (model: Model) =>
   activeBlocks(model).some((block) => block.draft.protectionMode === 'lockdown');
@@ -27,25 +38,30 @@ const stateLabel = (protection: BrowserProtection | undefined) => {
     case 'waitingForFullUnlock':
       return 'Waiting';
     case 'readyForRelease':
+      return 'Ready to remove';
     case 'releaseInProgress':
       return 'Ending';
   }
 };
 
 const statusText = (model: Model, protection: BrowserProtection | undefined) => {
-  if (protection === undefined) return 'Connecting to browser protection policies.';
+  if (protection === undefined) return 'Checking the browser policies…';
   switch (protection.phase) {
     case 'inactive':
       return BENEFITS;
     case 'active':
       return usesPolicies(model)
-        ? 'The policies stay on until the last plan that uses them ends.'
-        : 'The policies are ready for your next plan. No current plan needs them.';
+        ? 'The policies stay on until the last plan that needs them ends.'
+        : 'No active plan needs the policies.';
     case 'waitingForFullUnlock':
-      return 'The policies can be removed once all plans that use them have ended.';
+      return `You can remove the policies ${
+        protection.remainingDelay === undefined
+          ? ''
+          : `in ${longDuration(protection.remainingDelay)}, `
+      }after all plans that need them have ended.`;
     case 'readyForRelease':
     case 'releaseInProgress':
-      return 'The wait is complete. Hard Pause can remove its browser policies once all plans have ended.';
+      return 'You can remove the policies now.';
   }
 };
 
@@ -55,19 +71,14 @@ const policyActions = (h: H, model: Model, protection: BrowserProtection | undef
     case undefined:
       return false;
     case 'inactive':
-      return button(
-        h,
-        'Turn on browser protection policies',
-        Message.ClickedBrowserProtectionSetup(),
-        {
-          primary: true,
-          disabled,
-        },
-      );
+      return button(h, 'Turn on browser policies', Message.ClickedBrowserProtectionSetup(), {
+        primary: true,
+        disabled,
+      });
     case 'active':
       return (
         !usesPolicies(model) &&
-        button(h, 'Remove browser protection policies', Message.ClickedBrowserProtectionEnd(), {
+        button(h, 'Remove browser policies', Message.ClickedBrowserProtectionEnd(), {
           disabled,
         })
       );
@@ -75,7 +86,7 @@ const policyActions = (h: H, model: Model, protection: BrowserProtection | undef
       return false;
     case 'readyForRelease':
     case 'releaseInProgress':
-      return button(h, 'Finish removing policies', Message.ClickedBrowserProtectionRelease(), {
+      return button(h, 'Remove browser policies', Message.ClickedBrowserProtectionRelease(), {
         primary: true,
         disabled: disabled || usesPolicies(model),
       });
@@ -84,101 +95,121 @@ const policyActions = (h: H, model: Model, protection: BrowserProtection | undef
 
 const browserPolicyCard = (h: H, model: Model) => {
   const protection = model.browserProtection;
+  if (protection === undefined && model.service !== 'ready') return false;
   return panel(h).children(
     h.div
       .class('summary-line')
       .children(
-        heading(h, 3, 'Browser protection policies'),
+        heading(h, 3, 'Browser policies'),
         h.span
           .class('small strong', protection?.issues.length ? 'warn' : 'muted')
           .children(stateLabel(protection)),
       ),
     muted(h, statusText(model, protection)),
-    policyActions(h, model, protection),
     ...(protection?.issues ?? []).map((issue) =>
       h.p.key(issue.code).class('warning').children(icon(h, 'warning'), h.span(issue.message)),
     ),
+    policyActions(h, model, protection),
     protection !== undefined &&
       protection.phase !== 'inactive' &&
       h.details
         .class('disclosure small muted')
         .children(
           h.summary('Details'),
-          h.ul
-            .class('rule-list')
+          h.div
+            .class('stack small-gap')
             .children(
-              protection.browsers.map((browser) =>
-                h.li
-                  .key(browser.id)
-                  .children(
-                    `${browser.name}: ${browser.applied ? 'Policies applied' : 'Not installed'}`,
-                  ),
+              ...protection.browsers.map((browser) =>
+                summaryLine(h, browser.name, browser.applied ? 'On' : 'Not on'),
               ),
+              summaryLine(h, 'Safe search', protection.enforcesSafeSearch ? 'On' : 'Off'),
+              h.p('When you remove the policies, Hard Pause puts your browser settings back.'),
             ),
-          h.p(`Safe search: ${protection.enforcesSafeSearch ? 'On' : 'Off'}`),
-          h.p('Hard Pause restores the browser settings it changed when the policies are removed.'),
         ),
   );
 };
 
-const adultDatabase = (h: H, model: Model) =>
+const adultList = (h: H, model: Model) =>
   panel(h).children(
-    heading(h, 3, 'Adult website database'),
-    muted(h, model.adultDb?.status ?? 'Loading local adult website list…'),
-    h.details.class('disclosure small muted').children(
-      h.summary('List and browser details'),
-      ...(model.agent?.browsers ?? []).map((browser) =>
-        h.p.key(browser.id).children(`${browser.name}: ${browser.status}`),
-      ),
-      h.div.children(
-        button(h, 'Update website list', Message.ClickedRefreshAdultList(), {
-          compact: true,
-          disabled: isBusy(model),
-        }),
-      ),
-    ),
+    heading(h, 3, 'Adult website list'),
+    muted(h, model.adultDb?.status ?? 'Checking the list…'),
+    model.busy === 'adultList'
+      ? spinner(h, 'Updating the list…')
+      : button(h, 'Update list', Message.ClickedRefreshAdultList(), { disabled: isBusy(model) }),
   );
 
-const developerDetails = (h: H, model: Model) => {
+const privacy = (h: H) =>
+  panel(h).children(
+    heading(h, 3, 'Privacy'),
+    muted(
+      h,
+      'No account and no tracking. Plans stay on this computer and your paired devices. Tab addresses are checked here and never uploaded.',
+    ),
+    h.details
+      .class('disclosure small muted')
+      .children(
+        h.summary('Details'),
+        h.p(
+          'Hard Pause connects to the internet only to download updates and the adult website list, and to ask public time servers for the time. If a plan blocks adult websites, it also asks the websites you open for their adult label.',
+        ),
+      ),
+  );
+
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+const about = (h: H, model: Model) => {
   const healthy = serviceHealthy(model);
   const protection = model.snapshot?.protection;
-  return h.details
-    .class('panel disclosure')
-    .children(
-      h.summary('Developer details'),
-      h.p
-        .class('display display-3', healthy ? 'accent' : 'warn')
-        .children(
-          icon(h, healthy ? 'check' : 'warning'),
-          h.span(healthy ? 'Service connected' : 'Service needs attention'),
-        ),
-      protection !== undefined && [
-        summaryLine(
-          h,
-          'Service version',
-          protection.releaseVersion === undefined
-            ? 'Unknown'
-            : `${protection.releaseVersion} (${protection.releaseBuild ?? '?'})`,
-        ),
-        summaryLine(h, 'Active plans', String(activeBlocks(model).length)),
-        summaryLine(
-          h,
-          'Network rules',
-          model.snapshot?.blockedDomainCount === 0
-            ? 'None'
-            : protection.isEnforcing
-              ? 'Applied'
-              : 'Needs attention',
-        ),
-        protection.lastAppliedAt !== undefined &&
-          summaryLine(h, 'Last applied', new Date(protection.lastAppliedAt).toLocaleString()),
-        ...protection.issues.map((issue) =>
-          h.p.key(issue.code).class('warning').children(icon(h, 'warning'), h.span(issue.message)),
-        ),
-      ],
-      model.appInfo !== undefined &&
-        summaryLine(h, 'App version', `${model.appInfo.version} (${model.appInfo.build})`),
-    );
+  return panel(h).children(
+    heading(h, 3, 'About'),
+    model.appInfo !== undefined &&
+      muted(h, `Hard Pause ${model.appInfo.version} (${model.appInfo.build})`),
+    muted(h, 'If the check finds a new version, Hard Pause installs it.'),
+    model.busy === 'update'
+      ? spinner(h, 'Checking for updates…')
+      : button(h, 'Check for updates', Message.ClickedCheckForUpdates(), {
+          disabled: isBusy(model) || model.update !== undefined,
+        }),
+    h.details
+      .class('disclosure')
+      .children(
+        h.summary('Technical details'),
+        h.div
+          .class('stack small-gap')
+          .children(
+            summaryLine(h, 'Protection', healthy ? 'Running' : 'Has a problem'),
+            protection !== undefined && [
+              summaryLine(
+                h,
+                'Protection version',
+                protection.releaseVersion === undefined
+                  ? 'Unknown'
+                  : `${protection.releaseVersion} (${protection.releaseBuild ?? '?'})`,
+              ),
+              summaryLine(
+                h,
+                'Blocked addresses',
+                model.snapshot?.blockedDomainCount === 0
+                  ? 'None'
+                  : protection.isEnforcing
+                    ? 'Applied'
+                    : 'Not applied',
+              ),
+              protection.lastAppliedAt !== undefined &&
+                summaryLine(h, 'Last applied', dateTime.format(new Date(protection.lastAppliedAt))),
+            ],
+            ...(model.agent?.browsers ?? []).map((browser) =>
+              summaryLine(h, browser.name, browser.status),
+            ),
+            ...(protection?.issues ?? []).map((issue) =>
+              h.p
+                .key(issue.code)
+                .class('warning')
+                .children(icon(h, 'warning'), h.span(issue.message)),
+            ),
+          ),
+      ),
+  );
 };
 
 export const settingsPane = (h: H, model: Model) =>
@@ -187,10 +218,11 @@ export const settingsPane = (h: H, model: Model) =>
     .children(
       heading(h, 1, 'Settings'),
       statusCard(h, model, true),
-      deviceCards(h, model),
+      devicesCard(h, model),
       isMac(model) ? screenTimeCard(h, model) : browserPolicyCard(h, model),
-      adultDatabase(h, model),
-      developerDetails(h, model),
+      adultList(h, model),
+      privacy(h),
+      about(h, model),
     );
 
 const foreignList = (h: H, foreign: ReadonlyArray<ForeignPolicy>) =>
@@ -212,16 +244,11 @@ export const browserProtectionSetup = (
   foreign: ReadonlyArray<ForeignPolicy>,
 ) =>
   sheet(h, 'policies-title', 'alert', Message.ClosedDialog()).children(
-    h.h2
-      .id('policies-title')
-      .class('display display-2')
-      .children('Turn on browser protection policies?'),
-    h.p(
-      'Hard Pause sets policies for Microsoft Edge, Google Chrome, Brave and Firefox. ' + BENEFITS,
-    ),
+    h.h2.id('policies-title').class('display display-2').children('Turn on browser policies?'),
+    h.p('This changes Microsoft Edge, Google Chrome, Brave and Firefox. ' + BENEFITS),
     muted(
       h,
-      'Hard Pause plans need these policies. They stay on until the last plan that uses them ends.',
+      'A Hard Pause plan needs these policies. They stay on until the last Hard Pause plan ends.',
     ),
     toggle(h, 'Force safe search', safeSearch, Message.ToggledSafeSearch()),
     foreign.length > 0 && [
@@ -231,7 +258,7 @@ export const browserProtectionSetup = (
         .children(
           icon(h, 'warning'),
           h.span(
-            'Another program already set these browser policies. Hard Pause will replace them and restore them when the policies are removed.',
+            'Another program set these policies. Hard Pause replaces them now, and puts them back when you remove its own.',
           ),
         ),
       foreignList(h, foreign),

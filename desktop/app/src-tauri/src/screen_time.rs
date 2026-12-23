@@ -27,8 +27,8 @@ const QUIET_AFTER_RUN: Duration = Duration::from_secs(65);
 
 const REMOVED: &str = "The Screen Time code was removed.";
 const RESTORED: &str = "Screen Time protection was restored.";
-const SET: &str = "The private Screen Time code is set.";
-const SYNCED: &str = "Screen Time website limits are up to date.";
+const SET: &str = "The Screen Time code is set. Hard Pause keeps it.";
+const SYNCED: &str = "The websites in Screen Time match your plans.";
 
 /// What the UI asks for.
 #[derive(Clone, Debug, Deserialize)]
@@ -437,16 +437,9 @@ impl Host {
 
     fn perform(&self, screen: &ScreenTime, operation: Operation) -> Run<Outcome> {
         if matches!(operation, Operation::LastCode) {
-            let code = call(ScreenTimeRequest::LastCode)?
-                .last_code
-                .ok_or_else(|| {
-                    HostError::new(
-                        "screen_time",
-                        "Hard Pause has not removed a Screen Time code on this Mac.",
-                    )
-                })?;
+            let code = call(ScreenTimeRequest::LastCode)?.last_code;
             return Ok(Outcome {
-                last_code: Some(code.as_str().to_owned()),
+                last_code: code.map(|code| code.as_str().to_owned()),
                 ..Outcome::default()
             });
         }
@@ -511,7 +504,7 @@ impl Host {
             }
         };
         let (operation, status) = operation;
-        self.step("Setting the private code…");
+        self.step("Setting the code…");
         self.save_backup(&operation, &status)?;
         self.local().checked_setup = None;
         let code = operation.passcode.as_str();
@@ -566,7 +559,7 @@ impl Host {
         operation: &Credential,
         status: &ScreenTimeSnapshot,
     ) -> Run<Outcome> {
-        self.step("Verifying the code…");
+        self.step("Checking the code…");
         let found = screen.verify(operation.passcode.as_str(), filters(status), shares(status))?;
         call(ScreenTimeRequest::CompleteSetup(OperationRequest {
             operation_id: operation.operation_id,
@@ -590,11 +583,11 @@ impl Host {
         if shares(&status) {
             screen.enable_sharing(current)?;
         }
-        self.step("Setting the private code…");
+        self.step("Setting the code…");
         if screen.prepare_code(code, current, filters(&status), true)? {
             screen.install_code(code)?;
         }
-        self.step("Verifying the code…");
+        self.step("Checking the code…");
         screen.verify(code, filters(&status), shares(&status))?;
         if filters(&status) {
             return self.sync_websites(screen, None, RESTORED);
@@ -662,7 +655,7 @@ impl Host {
             }))?;
             backup::set_owned(backup.id);
         }
-        self.step("Verifying the code…");
+        self.step("Checking the code…");
         screen.verify(backup.passcode.as_str(), backup.enables_adult_filter, true)?;
         Ok(Outcome::done(RESTORED))
     }

@@ -97,8 +97,7 @@ fn current_user_sid() -> Option<String> {
     }
 }
 
-const INSTALL_FAILED: &str =
-    "Installation did not finish. Your saved blocks were not reset. Try again or check Developer details.";
+const INSTALL_FAILED: &str = "Installation did not finish. Your plans did not change. Try again.";
 
 /// Runs `hard-pause-service.exe install --enroll-sid <user> --client <app> --client <cli>`
 /// with one administrator approval and waits for it. A declined approval is `cancelled`.

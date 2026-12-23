@@ -1,34 +1,17 @@
-import type { UpdateProgress, UpdateStep } from '../../domain/model.ts';
+import type { UpdateProgress } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import {
   activeBlocks,
   isBusy,
-  needsAppUpdate,
   type ProtectionAction,
   protectionStatus,
   stillOn,
 } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, spinner } from './common.ts';
-import { syncLine } from './devices.ts';
 
-// ProtectionStatusCard for Home and Settings.
-
-const steps: ReadonlyArray<readonly [UpdateStep, string]> = [
-  ['prepare', 'Prepare'],
-  ['download', 'Download'],
-  ['install', 'Install'],
-  ['restart', 'Restart'],
-];
-
-const stepName = (step: UpdateStep) => steps.find(([id]) => id === step)![1];
-
-const updateTitle = (progress: UpdateProgress) =>
-  progress.state === 'failed' ? `${stepName(progress.step)} failed` : 'Updating Hard Pause';
+// The card for an update or a problem, on Home and in Settings. Nothing shows when all is well.
 
 const updateDetail = (progress: UpdateProgress): string => {
-  if (progress.state === 'failed') {
-    return progress.message ?? 'This step took too long. Keep Hard Pause open and try again.';
-  }
   if (progress.state === 'downloading') return `Downloading… ${progress.percent ?? 0}%`;
   switch (progress.step) {
     case 'prepare':
@@ -42,47 +25,41 @@ const updateDetail = (progress: UpdateProgress): string => {
   }
 };
 
-const update = (h: H, model: Model, progress: UpdateProgress) => {
-  const current = steps.findIndex(([id]) => id === progress.step);
-  const marker = (index: number) => {
-    if (index < current) return icon(h, 'check', 'accent');
-    if (index > current) return icon(h, 'circle', 'faint');
-    if (progress.state === 'failed') return icon(h, 'warning', 'warn');
-    return h.span.class('spinner').attr('aria-hidden', 'true');
-  };
-  return [
-    heading(h, 2, updateTitle(progress)),
-    h.p.class('muted').attr('role', 'status').children(updateDetail(progress)),
-    h.ol
-      .class('stepper')
-      .attr('aria-label', 'Update steps')
-      .children(
-        steps.map(([id, name], index) =>
-          h.li
-            .key(id)
-            .class(index <= current && 'done', index === current && 'current')
-            .attr('aria-current', index === current ? 'step' : undefined)
-            .children(marker(index), h.span.class('step-name').children(name)),
-        ),
-      ),
-    progress.state === 'downloading' &&
-      h.progress
-        .attrs({
-          max: '100',
-          value: String(progress.percent ?? 0),
-          'aria-label': 'Download progress',
-        })
-        .class('bar'),
-    progress.state === 'failed' && needsAppUpdate(model) && h.p('Finish the app update'),
-    progress.state === 'failed' &&
-      h.div.children(
-        button(h, 'Retry update', Message.ClickedCheckForUpdates(), { primary: true }),
-      ),
-  ];
-};
+const update = (h: H, model: Model, progress: UpdateProgress) =>
+  progress.state === 'failed'
+    ? [
+        problemTitle(h, 'The update did not finish'),
+        h.p
+          .attr('role', 'status')
+          .children(progress.message ?? 'It took too long. Keep Hard Pause open and try again.'),
+        model.busy === 'update'
+          ? spinner(h, 'Checking for updates…')
+          : h.div.class('actions').children(
+              button(h, 'Try again', Message.ClickedCheckForUpdates(), {
+                primary: true,
+                disabled: isBusy(model),
+              }),
+              button(h, 'Not now', Message.DismissedUpdate()),
+            ),
+      ]
+    : [
+        heading(h, 2, 'Updating Hard Pause'),
+        spinner(h, updateDetail(progress)),
+        progress.state === 'downloading' &&
+          h.progress
+            .attrs({
+              max: '100',
+              value: String(progress.percent ?? 0),
+              'aria-label': 'Download progress',
+            })
+            .class('bar'),
+      ];
 
-/** "Reconnecting to protection…" while the service does not answer. */
-export const connectionBanner = (h: H, model: Model) =>
+const problemTitle = (h: H, text: string) =>
+  h.h2.class('display display-2 icon-text').children(icon(h, 'warning', 'warn'), h.span(text));
+
+/** While the service does not answer. */
+const connectionBanner = (h: H, model: Model) =>
   h.div
     .class('banner')
     .attr('role', 'status')
@@ -91,33 +68,33 @@ export const connectionBanner = (h: H, model: Model) =>
       h.div
         .class('grow')
         .children(
-          h.p.class('strong').children('Reconnecting to protection…'),
+          h.p.class('strong').children('Cannot reach protection. Trying again…'),
           muted(
             h,
             model.snapshot === undefined
-              ? 'Plan status is unavailable. Changes are paused until the connection returns.'
-              : 'Showing the last known plan state. Changes are paused until the connection returns.',
+              ? 'You cannot see or change plans until it is back.'
+              : 'These are the last known plans. You cannot change them until it is back.',
           ),
         ),
-      button(h, 'Retry', Message.ClickedRetry(), { disabled: model.refreshing }),
+      button(h, 'Try again', Message.ClickedRetry(), { disabled: model.refreshing }),
     );
 
 const title = (action: ProtectionAction): string => {
   switch (action.kind) {
     case 'retryService':
-      return 'Protection needs a check';
+      return 'Protection has a problem';
     case 'finishUpdate':
-      return 'Finish the app update';
+      return 'Update Hard Pause';
     case 'updateProtection':
-      return 'Protection needs an update';
+      return 'Update protection';
     case 'unreadableBrowser':
       return action.warning;
     case 'allowAccess':
-      return 'Hard Pause cannot check browser pages';
+      return 'Hard Pause cannot check your browsers';
     case 'retryBrowsers':
-      return 'Browser checks could not be confirmed';
+      return 'Browser checks are not running';
     case 'browserPolicies':
-      return 'Browser protection policies need a check';
+      return 'Browser policies have a problem';
     case 'enableLogin':
       return 'Hard Pause does not start at sign-in';
   }
@@ -126,104 +103,98 @@ const title = (action: ProtectionAction): string => {
 const detail = (model: Model, action: ProtectionAction): string => {
   switch (action.kind) {
     case 'retryService':
-      return (
-        model.snapshot?.protection.issues[0]?.message ??
-        'The protection service reported a problem.'
-      );
+      return model.snapshot?.protection.issues[0]?.message ?? 'Some rules may not apply.';
     case 'finishUpdate':
-      return 'The protection service is newer than this app.';
+      return 'This app is older than its protection.';
     case 'updateProtection':
-      return 'This app has a newer protection service. One administrator approval is needed.';
+      return 'A new version is ready. An administrator must approve it once.';
     case 'unreadableBrowser':
-      return 'Some website rules may not apply. Return to the browser and open a webpage. Hard Pause will check again.';
+      return 'Some website rules may not work there. Open a webpage in that browser, and Hard Pause checks again.';
     case 'allowAccess':
-      return 'Turn on Hard Pause in the Accessibility list in System Settings.';
+      return `Turn on Hard Pause in the Accessibility list in System Settings.${
+        activeBlocks(model).length > 0
+          ? ' Until then, Hard Pause closes browsers after 30 seconds.'
+          : ''
+      }`;
     case 'retryBrowsers':
-      return 'Hard Pause Browser Protection did not answer.';
+      return 'Some website rules do not work without them.';
     case 'browserPolicies':
       return action.message;
     case 'enableLogin':
-      return 'Turn it on so protection starts again after a restart.';
+      return 'Your plans need it after a restart.';
   }
 };
 
-const actionButton = (h: H, model: Model, action: ProtectionAction) => {
+const actionButton = (
+  h: H,
+  model: Model,
+  action: Exclude<ProtectionAction, { readonly kind: 'unreadableBrowser' }>,
+) => {
   const disabled = isBusy(model);
   switch (action.kind) {
     case 'retryService':
     case 'browserPolicies':
-      return button(h, 'Retry protection check', Message.ClickedRetry(), { primary: true });
+      return button(h, 'Try again', Message.ClickedRetry(), { primary: true });
     case 'finishUpdate':
-      return button(h, 'Finish the app update', Message.ClickedCheckForUpdates(), {
-        primary: true,
-        disabled,
-      });
+      return model.busy === 'update'
+        ? spinner(h, 'Checking for updates…')
+        : button(h, 'Update', Message.ClickedCheckForUpdates(), { primary: true, disabled });
     case 'updateProtection':
       return model.busy === 'installing'
         ? spinner(h, 'Updating protection…')
-        : button(h, 'Update protection', Message.ClickedInstallService(), {
+        : button(h, 'Update', Message.ClickedInstallService(), {
             primary: true,
             disabled,
           });
-    case 'unreadableBrowser':
-      return false;
     case 'allowAccess':
       return button(h, 'Open Accessibility Settings', Message.ClickedOpenAccessSettings(), {
         primary: true,
         disabled,
       });
     case 'retryBrowsers':
-      return button(h, 'Retry browser checks', Message.ClickedRetryBrowsers(), { primary: true });
+      return button(h, 'Try again', Message.ClickedRetryBrowsers(), { primary: true });
     case 'enableLogin':
-      return button(h, 'Start at sign-in', Message.ClickedEnableAutostart(), {
+      return button(h, 'Turn on', Message.ClickedEnableAutostart(), {
         primary: true,
         disabled,
       });
   }
 };
 
-const readyTitle = (model: Model) => {
-  const active = activeBlocks(model);
-  if (active.length === 0) return 'Protection is ready.';
-  return active.some((block) => block.phase.kind === 'breakActive')
-    ? 'A break is active.'
-    : 'Your pause is active.';
-};
-
 export const statusCard = (h: H, model: Model, showsAllActions: boolean) => {
   const status = protectionStatus(model);
-  const card = panel(h).class('status-card').attr('aria-label', 'Protection status');
+  const card = panel(h).attr('aria-label', 'Protection status');
   switch (status.kind) {
     case 'updating':
       return card.children(...update(h, model, model.update!));
     case 'unknown':
       return card.children(connectionBanner(h, model));
     case 'protected':
-      return card.children(
-        heading(h, 2, readyTitle(model)),
-        activeBlocks(model).length === 0 && muted(h, 'No plans are active.'),
-        syncLine(h, model),
-      );
+      return false;
     case 'needsAction': {
-      const [first] = status.actions;
       const still = stillOn(model);
       const shown = showsAllActions ? status.actions : status.actions.slice(0, 1);
+      const more = status.actions.length - shown.length;
       return card.children(
-        h.h2
-          .class('display display-2 problem')
-          .children(icon(h, 'warning', 'warn'), h.span(title(first!))),
-        h.p.children(detail(model, first!)),
-        still !== undefined && muted(h, still),
         shown.map((action, index) =>
           h.div
             .key(`${action.kind}-${index}`)
-            .class('action-row')
+            .class('stack')
             .children(
-              index > 0 && h.p.class('small strong').children(title(action)),
-              index > 0 && muted(h, detail(model, action)),
-              actionButton(h, model, action),
+              problemTitle(h, title(action)),
+              h.p.children(detail(model, action)),
+              index === 0 && still !== undefined && muted(h, still),
+              action.kind !== 'unreadableBrowser' && h.div.children(actionButton(h, model, action)),
             ),
         ),
+        more > 0 &&
+          h.div.children(
+            h.button
+              .attr('type', 'button')
+              .class('link')
+              .on('click', Message.SelectedPane({ pane: 'settings' }))
+              .children(`${more} more in Settings`),
+          ),
       );
     }
   }
