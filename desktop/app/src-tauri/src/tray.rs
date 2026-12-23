@@ -40,10 +40,14 @@ pub fn view(
     browser_rules: bool,
     light_taskbar: bool,
 ) -> View {
-    let warning = readiness.browser_read_warning.clone().or_else(|| {
-        (browser_rules && !(readiness.running && readiness.pause_page_url.is_some()))
-            .then(|| "Browser checks need attention — Open Hard Pause".to_owned())
-    });
+    let warning = if browser_rules && readiness.access == Some(false) {
+        Some("Browser checks need access — Open Hard Pause".to_owned())
+    } else {
+        readiness.browser_read_warning.clone().or_else(|| {
+            (browser_rules && !(readiness.running && readiness.pause_page_url.is_some()))
+                .then(|| "Browser checks need attention — Open Hard Pause".to_owned())
+        })
+    };
     let active = live.map(policy::active_count);
     let healthy = live.is_some_and(|snapshot| {
         snapshot.protection.is_enforcing && snapshot.protection.issues.is_empty()
@@ -188,6 +192,16 @@ mod tests {
         assert_eq!(view.status, "Cannot check pages in Edge.");
         assert_eq!(view.icon, Icon::Warning);
         assert_eq!(view.plans, "Plan status unavailable");
+        let locked = Readiness {
+            access: Some(false),
+            ..readiness(true, None)
+        };
+        let locked = super::view(None, &locked, true, false);
+        assert_eq!(
+            locked.status,
+            "Browser checks need access — Open Hard Pause"
+        );
+        assert_eq!(locked.icon, Icon::Warning);
         let stopped = super::view(None, &readiness(false, None), true, false);
         assert_eq!(
             stopped.status,

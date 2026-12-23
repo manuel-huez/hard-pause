@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { App } from './app/App.ts';
-import { Notice, Reminder } from './app/Notice.ts';
+import { AccessReminder, Notice, ScreenTimeReminder } from './app/Notice.ts';
 import { MockBackend } from './backend/MockBackend.ts';
 import { isTauri, TauriBackend } from './backend/TauriBackend.ts';
 import './styles.css';
@@ -20,10 +20,12 @@ const backend = isTauri()
 const root = document.getElementById('root')!;
 const query = new URLSearchParams(location.search);
 const browser = query.get('notice');
-const Main = query.has('reminder')
-  ? BrowserHost.mount(Reminder, {}, root)
-  : browser === null
-    ? BrowserHost.mount(App, {}, root).pipe(Layer.provide(backend))
-    : BrowserHost.mount(Notice(browser, query.get('lockout') ?? ''), {}, root);
+const reminder = query.get('reminder');
+const Main =
+  reminder !== null
+    ? BrowserHost.mount(reminder === 'access' ? AccessReminder : ScreenTimeReminder, {}, root)
+    : browser === null
+      ? BrowserHost.mount(App, {}, root).pipe(Layer.provide(backend))
+      : BrowserHost.mount(Notice(browser, query.get('lockout') ?? ''), {}, root);
 
 Layer.launch(Main).pipe(Effect.runFork);

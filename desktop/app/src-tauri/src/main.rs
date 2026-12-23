@@ -30,6 +30,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
 use hard_pause_agent::{
     Agent, AgentEvent, AgentHandle, BrowserRules, Lockout, Readiness, UrlPolicy,
@@ -53,6 +55,11 @@ const MAIN: &str = "main";
 const NOTICE: &str = "notice";
 #[cfg(target_os = "macos")]
 const REMINDER: &str = "reminder";
+#[cfg(target_os = "macos")]
+const ACCESS: &str = "access";
+/// Time to allow Hard Pause in System Settings before the message comes back.
+#[cfg(target_os = "macos")]
+const ACCESS_REMINDER: Duration = Duration::from_secs(60);
 
 /// False in a downloaded copy on Mac, which only installs the protected copy or hands over
 /// to it.
@@ -82,6 +89,9 @@ struct AppState {
     update: tokio::sync::Mutex<()>,
     #[cfg(target_os = "macos")]
     screen_time: screen_time::Host,
+    /// When the user last opened System Settings from the message about access.
+    #[cfg(target_os = "macos")]
+    access_asked: Mutex<Option<Instant>>,
 }
 
 impl AppState {
@@ -148,9 +158,9 @@ fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
         .append_pair(
             "lockout",
             match lockout {
-                None => "",
                 Some(Lockout::Administrator) => "administrator",
-                Some(Lockout::Accessibility) => "accessibility",
+                // Missing access has its own message.
+                None | Some(Lockout::Accessibility) => "",
             },
         )
         .finish();
@@ -166,6 +176,10 @@ fn show_message(app: &AppHandle, label: &str, query: &str) {
                 url.set_query(Some(query));
                 let _ = window.navigate(url);
             }
+        }
+        // Cmd+W only hides it.
+        if !window.is_visible().unwrap_or(true) {
+            let _ = window.show();
         }
         return;
     }
@@ -248,8 +262,31 @@ fn refresh(app: &AppHandle, announce: bool) {
         let _ = app.emit("rules-changed", ());
     }
     #[cfg(target_os = "macos")]
-    refresh_screen_time(app);
+    {
+        refresh_access(app);
+        refresh_screen_time(app);
+    }
     update_tray(app);
+}
+
+/// Shows the message about Accessibility while website rules need it. It comes back until
+/// the user allows access.
+#[cfg(target_os = "macos")]
+fn refresh_access(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if hard_pause_agent::screen_time::is_allowed()
+        || state.policy.browser_rules() != BrowserRules::Apply
+    {
+        close_message(app, ACCESS);
+        return;
+    }
+    let asked = *state
+        .access_asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if asked.is_none_or(|at| at.elapsed() >= ACCESS_REMINDER) {
+        show_message(app, ACCESS, "reminder=access");
+    }
 }
 
 /// Tells the UI about Screen Time, and shows the message while its protection is gone.
@@ -324,6 +361,11 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
                     let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
                     update_tray(&handle);
                 }
+                #[cfg(target_os = "macos")]
+                AgentEvent::BrowserUnreadable {
+                    lockout: Some(Lockout::Accessibility),
+                    ..
+                } => refresh_access(&handle),
                 AgentEvent::BrowserUnreadable { name, lockout } => {
                     show_notice(&handle, &name, lockout);
                 }
@@ -545,6 +587,18 @@ fn screen_time_show_report(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// The answer to the message about Accessibility.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn access_answer(app: AppHandle) {
+    *app.state::<AppState>()
+        .access_asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    close_message(&app, ACCESS);
+    open_access_settings();
+}
+
 /// The answer to the message about removed Screen Time protection.
 #[cfg(target_os = "macos")]
 #[tauri::command]
@@ -708,6 +762,8 @@ fn main() {
                 update: tokio::sync::Mutex::new(()),
                 #[cfg(target_os = "macos")]
                 screen_time: screen_time::Host::default(),
+                #[cfg(target_os = "macos")]
+                access_asked: Mutex::new(None),
             });
 
             #[cfg(target_os = "macos")]
@@ -794,6 +850,8 @@ fn main() {
             screen_time_show_report,
             #[cfg(target_os = "macos")]
             screen_time_answer,
+            #[cfg(target_os = "macos")]
+            access_answer,
         ])
         .build(tauri::generate_context!())
         .expect("Hard Pause could not start");

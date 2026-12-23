@@ -5,8 +5,9 @@ import { Html } from 'effect/ui/html';
 import { MountMascot } from './Mascot.ts';
 
 // Messages in their own small window, above every other window: a browser that
-// Hard Pause cannot read (`index.html?notice=<browser>`), and removed Screen
-// Time protection on Mac (`index.html?reminder=screen-time`).
+// Hard Pause cannot read (`index.html?notice=<browser>`), and on Mac missing
+// Accessibility access (`?reminder=access`) and removed Screen Time protection
+// (`?reminder=screen-time`).
 
 const Message = UiSchema.TaggedEnum({ Chose: { restore: Schema.Boolean }, Closed: {} });
 
@@ -60,12 +61,8 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
     })
     .pipe(Component.provide([Answer.layer]));
 
-const details = {
-  administrator:
-    'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.',
-  accessibility:
-    'Hard Pause has no Accessibility access, so it closes this browser after 30 seconds. Allow Hard Pause in System Settings, Privacy & Security, Accessibility.',
-};
+const administrator =
+  'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.';
 const unreadable =
   'Some website rules may not work there. Your plan is still active. Use another browser.';
 
@@ -74,11 +71,19 @@ export const Notice = (browser: string, lockout: string) =>
   message({
     command: 'close_notice',
     title: `Hard Pause cannot check pages in ${browser}`,
-    detail: lockout in details ? details[lockout as keyof typeof details] : unreadable,
+    detail: lockout === 'administrator' ? administrator : unreadable,
     confirm: 'OK',
   });
 
-export const Reminder = message({
+export const AccessReminder = message({
+  command: 'access_answer',
+  title: 'Hard Pause needs Accessibility access',
+  detail:
+    'Your plan blocks websites, but Hard Pause cannot check them. Until you turn on Hard Pause in the Accessibility list, it closes your browsers after 30 seconds.',
+  confirm: 'Open Accessibility Settings',
+});
+
+export const ScreenTimeReminder = message({
   command: 'screen_time_answer',
   title: 'Screen Time protection was removed outside Hard Pause',
   detail: 'You set up this protection. Restore it to keep your plan working.',
