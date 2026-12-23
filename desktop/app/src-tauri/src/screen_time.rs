@@ -24,9 +24,11 @@ use crate::service::{self, HostError};
 const SNOOZE: Duration = Duration::from_secs(600);
 /// The filter that the service reads can be old just after a run.
 const QUIET_AFTER_RUN: Duration = Duration::from_secs(65);
+/// The service needs a moment after a start or an update before it can check.
+const CHECK_GRACE: Duration = Duration::from_secs(60);
 
 const REMOVED: &str = "The Screen Time code was removed.";
-const RESTORED: &str = "Screen Time protection was restored.";
+const RESTORED: &str = "Screen Time protection is on, and its code works.";
 const SET: &str = "The Screen Time code is set. Hard Pause keeps it.";
 const SYNCED: &str = "The websites in Screen Time match your plans.";
 
@@ -112,6 +114,8 @@ pub struct Status {
     pub in_use: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needed: Option<Needed>,
+    /// Protection must be on, but the service cannot check it.
+    pub unchecked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupStatus>,
     /// The text of the step that runs now.
@@ -123,6 +127,10 @@ pub struct Status {
 struct Local {
     /// A run found that the protection is gone from Screen Time.
     missing: bool,
+    /// The last known answer said that protection must be on.
+    expected: bool,
+    /// Since when nothing can tell whether protection is on.
+    unchecked_since: Option<Instant>,
     /// The unfinished setup whose saved code Screen Time does not have.
     checked_setup: Option<Id>,
     /// What the last look at the backup was for.
@@ -132,6 +140,22 @@ struct Local {
     ended_at: Option<Instant>,
     snoozed_until: Option<Instant>,
     report: Option<PathBuf>,
+}
+
+impl Local {
+    /// True when the check failed for longer than a restart takes.
+    fn unchecked(&mut self, failed: bool) -> bool {
+        self.unchecked_since = failed.then(|| self.unchecked_since.unwrap_or_else(Instant::now));
+        self.unchecked_since
+            .is_some_and(|since| since.elapsed() >= CHECK_GRACE)
+    }
+}
+
+/// The messages that come back until Screen Time protection is right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reminder {
+    Removed,
+    Unchecked,
 }
 
 /// Runs one operation at a time.
@@ -336,7 +360,11 @@ impl Host {
             }
             self.refresh_backup(&state, plans);
         }
-        let local = self.local();
+        let mut local = self.local();
+        local.expected = expects_protection(&state);
+        // Without the web filter, macOS has nothing to check quietly.
+        let failed = local.expected && filters(&state) && state.drift.is_none();
+        let unchecked = local.unchecked(failed);
         Ok(Status {
             phase: state.phase,
             full_unlock_delay: delay(&state),
@@ -347,21 +375,36 @@ impl Host {
                 .as_ref()
                 .is_some_and(|it| plans.blocks.iter().any(|block| it.is_used_by(block))),
             needed: needed(&state, plans, local.missing),
+            unchecked,
             backup: local.backup.clone(),
             activity: local.activity,
         })
     }
 
-    /// True when the message about removed protection must show now.
-    pub fn must_remind(&self, status: &Status) -> bool {
-        let local = self.local();
-        let now = Instant::now();
-        status.needed == Some(Needed::Repair)
-            && local.activity.is_none()
-            && local
+    /// The message that must show now.
+    pub fn reminder(&self, status: &Result<Status, HostError>) -> Option<Reminder> {
+        let mut local = self.local();
+        let reminder = match status {
+            Ok(status) if status.needed == Some(Needed::Repair) => Some(Reminder::Removed),
+            Ok(status) => status.unchecked.then_some(Reminder::Unchecked),
+            Err(error) => {
+                // A service that answers with an error has a Screen Time state it cannot use.
+                let answered = !matches!(
+                    error.code.as_str(),
+                    "service_unavailable" | "service_not_installed"
+                );
+                let failed = local.expected || answered;
+                local.unchecked(failed).then_some(Reminder::Unchecked)
+            }
+        };
+        let is_quiet = local.activity.is_some()
+            || local
                 .ended_at
-                .is_none_or(|at| at.elapsed() >= QUIET_AFTER_RUN)
-            && local.snoozed_until.is_none_or(|until| now >= until)
+                .is_some_and(|at| at.elapsed() < QUIET_AFTER_RUN)
+            || local
+                .snoozed_until
+                .is_some_and(|until| Instant::now() < until);
+        reminder.filter(|_| !is_quiet)
     }
 
     pub fn snooze(&self) {
@@ -941,5 +984,25 @@ mod tests {
         assert_eq!(needed(&ready, &plans, true), Some(Needed::Remove));
         let inactive = state("inactive", json!({}));
         assert_eq!(needed(&inactive, &plans, true), None);
+    }
+
+    #[test]
+    fn reminds_while_protection_cannot_be_checked() {
+        let host = Host::default();
+        let long_ago = Instant::now().checked_sub(CHECK_GRACE);
+        let down = Err(HostError::unavailable("No answer."));
+        let unreadable = Err(HostError::new("state_unavailable", "Not readable."));
+
+        // Nothing says that Screen Time was on.
+        host.local().unchecked_since = long_ago;
+        assert_eq!(host.reminder(&down), None);
+        // A restart of the service is no problem yet.
+        assert_eq!(host.reminder(&unreadable), None);
+        host.local().unchecked_since = long_ago;
+        assert_eq!(host.reminder(&unreadable), Some(Reminder::Unchecked));
+        host.local().expected = true;
+        assert_eq!(host.reminder(&down), Some(Reminder::Unchecked));
+        host.snooze();
+        assert_eq!(host.reminder(&down), None);
     }
 }

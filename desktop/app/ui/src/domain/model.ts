@@ -162,6 +162,8 @@ export const ScreenTime = Schema.Struct({
   /** An active plan needs it. */
   inUse: Schema.Boolean,
   needed: Schema.optional(Schema.Literals(['repair', 'remove', 'syncWebsites'])),
+  /** Protection must be on, but the service cannot check it. */
+  unchecked: Schema.Boolean,
   backup: Schema.optional(
     Schema.Struct({
       state: Schema.Literals(['saved', 'restorable', 'unavailable']),

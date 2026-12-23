@@ -1,7 +1,7 @@
 import { longDuration } from '../../domain/format.ts';
 import type { ScreenTime, WebsiteEntries } from '../../domain/model.ts';
 import { type Dialog, Message, type Model } from '../model.ts';
-import { isBusy } from '../status.ts';
+import { isBusy, screenTimeState } from '../status.ts';
 import {
   button,
   type H,
@@ -13,6 +13,7 @@ import {
   toggle,
   warningLine,
 } from './common.ts';
+import { checkScreenTime } from './status.ts';
 
 // Screen Time protection on Mac: the Settings card and its dialogs. The host
 // works in System Settings and tells how far it is (README.md).
@@ -23,7 +24,6 @@ const HANDS_OFF = 'This opens System Settings. Do not use the keyboard or mouse 
 
 const stateLabel = (screenTime: ScreenTime | undefined) => {
   if (screenTime === undefined) return 'Checking';
-  if (screenTime.needed === 'repair') return 'Needs attention';
   switch (screenTime.phase) {
     case 'inactive':
       return 'Not set up';
@@ -55,9 +55,15 @@ const statusText = (screenTime: ScreenTime | undefined): string => {
       if (screenTime.needed === 'syncWebsites') {
         return 'The websites in Screen Time do not match your plans yet.';
       }
-      return screenTime.inUse
-        ? 'Screen Time protection stays on until the last plan that needs it ends.'
-        : 'No active plan needs Screen Time protection.';
+      return `Hard Pause set the Screen Time code and keeps it. ${
+        screenTime.inUse
+          ? 'It stays on until the last plan that needs it ends.'
+          : 'No active plan needs it now.'
+      }${
+        screenTime.filtersWebsites
+          ? ''
+          : ' Hard Pause cannot notice by itself if the code is removed, so check it from time to time.'
+      }`;
     case 'waitingForFullUnlock':
       return screenTime.remainingDelay === undefined
         ? 'You can remove the code after all plans that need it have ended.'
@@ -102,10 +108,13 @@ const actions = (h: H, model: Model, screenTime: ScreenTime | undefined) => {
       if (screenTime.needed === 'syncWebsites') {
         return button(h, 'Update Screen Time', Message.ClickedScreenTimeUpdate(), primary);
       }
-      return (
+      return h.div.class('actions').children(
+        checkScreenTime(h, model),
         screenTime.phase === 'active' &&
-        !screenTime.inUse &&
-        button(h, 'Remove Screen Time protection', Message.ClickedScreenTimeRemove(), { disabled })
+          !screenTime.inUse &&
+          button(h, 'Remove Screen Time protection', Message.ClickedScreenTimeRemove(), {
+            disabled,
+          }),
       );
     case 'readyForRelease':
     case 'releaseInProgress':
@@ -128,7 +137,8 @@ const backupText = (screenTime: ScreenTime) => {
 };
 
 export const screenTimeCard = (h: H, model: Model) => {
-  const { screenTime, screenTimeError: error } = model;
+  const { screenTime } = model;
+  const state = screenTimeState(model);
   if (screenTime === undefined && model.service !== 'ready') return false;
   const backup = screenTime === undefined ? undefined : backupText(screenTime);
   return panel(h).children(
@@ -137,10 +147,19 @@ export const screenTimeCard = (h: H, model: Model) => {
       .children(
         heading(h, 3, 'Screen Time protection'),
         h.span
-          .class('small strong', error || screenTime?.needed === 'repair' ? 'warn' : 'muted')
-          .children(error ? 'Needs attention' : stateLabel(screenTime)),
+          .class(
+            'small strong',
+            state.kind === 'on' ? 'accent' : state.kind === 'none' ? 'muted' : 'warn',
+          )
+          .children(
+            state.kind === 'off'
+              ? 'Off'
+              : state.kind === 'unchecked'
+                ? 'Cannot check'
+                : stateLabel(screenTime),
+          ),
       ),
-    error ? warningLine(h, error) : muted(h, statusText(screenTime)),
+    state.kind === 'unchecked' ? warningLine(h, state.message) : muted(h, statusText(screenTime)),
     actions(h, model, screenTime),
     h.details.class('disclosure small muted').children(
       h.summary('Details'),

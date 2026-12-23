@@ -37,7 +37,7 @@ import {
   summaryLine,
 } from './common.ts';
 import { alsoWaiting, syncLine } from './devices.ts';
-import { statusCard } from './status.ts';
+import { screenTimeLine, statusCard } from './status.ts';
 
 /** The name of a plan and what it does now. */
 export const planStatus = (h: H, model: Model, block: Block) => {
@@ -177,6 +177,7 @@ export const homePane = (h: H, model: Model) => {
           h.div.class('actions').children(unlockButtons(h, model, block)),
         ),
     ),
+    screenTimeLine(h, model),
     syncLine(h, model),
   );
 };

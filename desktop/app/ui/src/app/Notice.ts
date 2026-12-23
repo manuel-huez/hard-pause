@@ -6,8 +6,8 @@ import { MountMascot } from './Mascot.ts';
 
 // Messages in their own small window, above every other window: a browser that
 // Hard Pause cannot read (`index.html?notice=<browser>`), and on Mac missing
-// Accessibility access (`?reminder=access`) and removed Screen Time protection
-// (`?reminder=screen-time`).
+// Accessibility access (`?reminder=access`) and Screen Time protection that was
+// removed (`?reminder=screen-time`) or cannot be checked (`?reminder=screen-time-unchecked`).
 
 const Message = UiSchema.TaggedEnum({ Chose: { restore: Schema.Boolean }, Closed: {} });
 
@@ -89,4 +89,12 @@ export const ScreenTimeReminder = message({
   detail: 'It was removed outside Hard Pause. Your plan needs it.',
   later: 'Remind me in 10 minutes',
   confirm: 'Restore',
+});
+
+export const ScreenTimeUnchecked = message({
+  command: 'screen_time_answer',
+  title: 'Hard Pause cannot check Screen Time',
+  detail: 'Screen Time protection must be on, but Hard Pause cannot tell if it is.',
+  later: 'Remind me in 10 minutes',
+  confirm: 'Check now',
 });

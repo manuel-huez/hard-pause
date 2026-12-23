@@ -289,19 +289,24 @@ fn refresh_access(app: &AppHandle) {
     }
 }
 
-/// Tells the UI about Screen Time, and shows the message while its protection is gone.
+/// Tells the UI about Screen Time, and shows a message while its protection is gone or
+/// cannot be checked.
 #[cfg(target_os = "macos")]
 fn refresh_screen_time(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let Ok(status) = screen_time_status_now(&state) else {
-        return;
-    };
-    if state.screen_time.must_remind(&status) {
-        show_message(app, REMINDER, "reminder=screen-time");
-    } else {
-        close_message(app, REMINDER);
+    let status = screen_time_status_now(&state);
+    match state.screen_time.reminder(&status) {
+        Some(screen_time::Reminder::Removed) => {
+            show_message(app, REMINDER, "reminder=screen-time");
+        }
+        Some(screen_time::Reminder::Unchecked) => {
+            show_message(app, REMINDER, "reminder=screen-time-unchecked");
+        }
+        None => close_message(app, REMINDER),
     }
-    let _ = app.emit("screen-time", status);
+    if let Ok(status) = status {
+        let _ = app.emit("screen-time", status);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -599,7 +604,7 @@ fn access_answer(app: AppHandle) {
     open_access_settings();
 }
 
-/// The answer to the message about removed Screen Time protection.
+/// The answer to a message about Screen Time.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn screen_time_answer(app: AppHandle, restore: bool) {

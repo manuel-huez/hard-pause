@@ -33,14 +33,14 @@ The mascot and font come from `web/mascot` and `web/fonts` through Vite aliases.
 
 On Mac there are also these commands. The types are in `src/domain/model.ts`.
 
-| Command                   | Arguments       | Returns                                                                                          |
-| ------------------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| `open_access_settings`    | —               | Nothing. Opens the Accessibility list                                                            |
-| `screen_time_status`      | —               | `ScreenTime`                                                                                     |
-| `screen_time_run`         | `{ operation }` | `ScreenTimeOutcome`, after the work in System Settings                                           |
-| `screen_time_show_report` | —               | Nothing. Shows the last problem report in Finder                                                 |
-| `access_answer`           | —               | Nothing. Answers the missing-access message, `index.html?reminder=access`. Opens System Settings |
-| `screen_time_answer`      | `{ restore }`   | Nothing. Answers the removed-protection message, `index.html?reminder=screen-time`               |
+| Command                   | Arguments       | Returns                                                                                                                                     |
+| ------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open_access_settings`    | —               | Nothing. Opens the Accessibility list                                                                                                       |
+| `screen_time_status`      | —               | `ScreenTime`                                                                                                                                |
+| `screen_time_run`         | `{ operation }` | `ScreenTimeOutcome`, after the work in System Settings                                                                                      |
+| `screen_time_show_report` | —               | Nothing. Shows the last problem report in Finder                                                                                            |
+| `access_answer`           | —               | Nothing. Answers the missing-access message, `index.html?reminder=access`. Opens System Settings                                            |
+| `screen_time_answer`      | `{ restore }`   | Nothing. Answers the Screen Time messages, `index.html?reminder=screen-time` (removed) and `?reminder=screen-time-unchecked` (cannot check) |
 
 A rejected command returns `{ code, message }`. The UI reads these codes:
 

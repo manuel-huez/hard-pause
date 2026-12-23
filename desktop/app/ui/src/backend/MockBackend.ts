@@ -119,6 +119,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
         filtersWebsites: screenTime.filtersWebsites,
         fullUnlockDelay: 0,
         inUse: service.plans.hardPauseActive(),
+        unchecked: false,
         backup: screenTime.phase === 'active' ? { state: 'saved' } : undefined,
       })),
       screenTimeRun: (operation) =>

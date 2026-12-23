@@ -1029,10 +1029,10 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
         &self.state
     }
 
-    /// Returns true when the drift result changed.
-    pub fn set_filter(&mut self, filter: WebFilter) -> bool {
+    /// `None` when macOS does not say. Returns true when the drift result changed.
+    pub fn set_filter(&mut self, filter: Option<WebFilter>) -> bool {
         let before = self.drift();
-        self.filter = Some(filter);
+        self.filter = filter;
         before != self.drift()
     }
 
@@ -1606,13 +1606,16 @@ mod tests {
         assert_eq!(error(partial), "invalid_request");
         let done = engine.handle(&completion(second.operation_id, &all), &plans);
         assert!(!done.screen_time.unwrap().website_sync_pending);
-        engine.set_filter(WebFilter {
+        engine.set_filter(Some(WebFilter {
             enabled: true,
             denied: BTreeSet::from(["a.example".to_owned()]),
             allowed: BTreeSet::new(),
-        });
+        }));
         let status = engine.handle(&ScreenTimeRequest::Status, &plans);
         assert_eq!(status.screen_time.unwrap().drift, Some(true));
+        engine.set_filter(None);
+        let status = engine.handle(&ScreenTimeRequest::Status, &plans);
+        assert_eq!(status.screen_time.unwrap().drift, None);
     }
 
     /// The state that the Swift service of 0.2.41 saves.

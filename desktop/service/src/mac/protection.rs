@@ -40,6 +40,8 @@ pub struct Protection {
     engine: Result<ScreenTime, Error>,
     last_load: Instant,
     filter: Option<FileWatch>,
+    /// The last look at the filter failed, so look again.
+    filter_unread: bool,
 }
 
 fn load(data_dir: &Path) -> Result<ScreenTime, Error> {
@@ -61,6 +63,7 @@ impl Protection {
                         .join("com.apple.familycontrols.contentfilter.plist"),
                 )
             }),
+            filter_unread: false,
         }
     }
 
@@ -143,15 +146,17 @@ impl Protection {
         }
         self.rules_changed(snapshot);
         let Some(file) = &mut self.filter else { return };
-        // An unreadable file says nothing, so the last known filter stays.
-        if let Some(filter) = file.changed().then(|| read_filter(file.path())).flatten() {
-            if self
-                .engine
-                .as_mut()
-                .is_ok_and(|engine| engine.set_filter(filter))
-            {
-                notify::post(RULES_CHANGED_NOTIFICATION);
-            }
+        if !file.changed() && !self.filter_unread {
+            return;
+        }
+        let filter = read_filter(file.path());
+        self.filter_unread = filter.is_none();
+        if self
+            .engine
+            .as_mut()
+            .is_ok_and(|engine| engine.set_filter(filter))
+        {
+            notify::post(RULES_CHANGED_NOTIFICATION);
         }
     }
 

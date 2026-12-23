@@ -108,6 +108,11 @@ it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
         .toExist();
       yield* play.click('OK');
       yield* play.expect(Locator.text('On')).toExist();
+      yield* play.click('Home');
+      yield* play
+        .expect(Locator.text('Screen Time is on. Hard Pause set the code and keeps it.'))
+        .toExist();
+      yield* play.click('Settings');
       yield* play.click('Remove Screen Time protection');
       yield* play.expect(Locator.text('The Screen Time code was removed.')).toExist();
     }),
@@ -375,12 +380,33 @@ const UnreadableScreenTime = changed({ ready: true, platform: 'mac' }, () => ({
 }));
 
 it.layer(UnreadableScreenTime, { buildPerTest: true })('Screen Time that cannot be read', (it) => {
-  it.effect('says why, and offers no new setup', () =>
+  it.effect('says why on Home, and offers no new setup', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, {});
-      yield* play.click(planButton('Settings'));
+      yield* play.expect(Locator.text('Hard Pause cannot check Screen Time')).toExist();
       yield* play.expect(Locator.text('Hard Pause cannot read its Screen Time state.')).toExist();
+      yield* play.expect(planButton('Check now')).toExist();
+      yield* play.click(planButton('Settings'));
       yield* play.expect(planButton('Set up Screen Time')).toBeAbsent();
+    }),
+  );
+});
+
+const ScreenTimeRemoved = changed({ ready: true, platform: 'mac' }, (backend) => ({
+  screenTimeStatus: Effect.map(backend.screenTimeStatus, (status) => ({
+    ...(status as object),
+    phase: 'active',
+    needed: 'repair',
+  })),
+}));
+
+it.layer(ScreenTimeRemoved, { buildPerTest: true })('Screen Time that was removed', (it) => {
+  it.effect('keeps saying so on Home after "Not now"', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.click('Not now');
+      yield* play.expect(Locator.text('Screen Time protection is off')).toExist();
+      yield* play.expect(planButton('Restore Screen Time')).toExist();
     }),
   );
 });

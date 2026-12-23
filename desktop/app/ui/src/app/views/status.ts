@@ -5,6 +5,7 @@ import {
   isBusy,
   type ProtectionAction,
   protectionStatus,
+  screenTimeState,
   stillOn,
 } from '../status.ts';
 import { button, type H, heading, icon, muted, panel, spinner } from './common.ts';
@@ -93,6 +94,10 @@ const title = (action: ProtectionAction): string => {
       return 'Hard Pause cannot check your browsers';
     case 'retryBrowsers':
       return 'Browser checks are not running';
+    case 'screenTimeOff':
+      return 'Screen Time protection is off';
+    case 'screenTimeUnchecked':
+      return 'Hard Pause cannot check Screen Time';
     case 'browserPolicies':
       return 'Browser policies have a problem';
     case 'enableLogin':
@@ -118,12 +123,29 @@ const detail = (model: Model, action: ProtectionAction): string => {
       }`;
     case 'retryBrowsers':
       return 'Some website rules do not work without them.';
+    case 'screenTimeOff':
+      return 'It was removed outside Hard Pause, but it must be on.';
+    case 'screenTimeUnchecked':
     case 'browserPolicies':
       return action.message;
     case 'enableLogin':
       return 'Your plans need it after a restart.';
   }
 };
+
+/** Types the code in System Settings, and puts the protection back if it is gone. */
+export const checkScreenTime = (h: H, model: Model) =>
+  button(h, 'Check now', Message.ConfirmedScreenTime({ operation: { op: 'repair' } }), {
+    disabled: isBusy(model),
+  });
+
+/** On Home, while Screen Time protection is on. */
+export const screenTimeLine = (h: H, model: Model) =>
+  protectionStatus(model).kind !== 'unknown' &&
+  screenTimeState(model).kind === 'on' &&
+  h.p
+    .class('sync-line small accent')
+    .children(icon(h, 'lock'), h.span('Screen Time is on. Hard Pause set the code and keeps it.'));
 
 const actionButton = (
   h: H,
@@ -135,6 +157,13 @@ const actionButton = (
     case 'retryService':
     case 'browserPolicies':
       return button(h, 'Try again', Message.ClickedRetry(), { primary: true });
+    case 'screenTimeOff':
+      return button(h, 'Restore Screen Time', Message.ClickedScreenTimeUpdate(), {
+        primary: true,
+        disabled,
+      });
+    case 'screenTimeUnchecked':
+      return checkScreenTime(h, model);
     case 'finishUpdate':
       return model.busy === 'update'
         ? spinner(h, 'Checking for updates…')

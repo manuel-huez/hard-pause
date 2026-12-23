@@ -92,8 +92,27 @@ export type ProtectionAction =
   | { readonly kind: 'unreadableBrowser'; readonly warning: string }
   | { readonly kind: 'allowAccess' }
   | { readonly kind: 'retryBrowsers' }
+  | { readonly kind: 'screenTimeOff' }
+  | { readonly kind: 'screenTimeUnchecked'; readonly message: string }
   | { readonly kind: 'browserPolicies'; readonly message: string }
   | { readonly kind: 'enableLogin' };
+
+/** Whether Screen Time protection is really on. `none`: not set up, not on a Mac, or ending. */
+export const screenTimeState = (
+  model: Model,
+):
+  | { readonly kind: 'none' | 'on' | 'off' }
+  | { readonly kind: 'unchecked'; readonly message: string } => {
+  const { screenTime, screenTimeError } = model;
+  if (screenTimeError !== undefined) return { kind: 'unchecked', message: screenTimeError };
+  if (screenTime?.needed === 'repair') return { kind: 'off' };
+  if (screenTime?.unchecked) {
+    return { kind: 'unchecked', message: 'It must be on, but macOS does not say if it is.' };
+  }
+  return screenTime?.phase === 'active' || screenTime?.phase === 'waitingForFullUnlock'
+    ? { kind: 'on' }
+    : { kind: 'none' };
+};
 
 export type ProtectionStatus =
   | { readonly kind: 'updating' }
@@ -107,6 +126,11 @@ export const protectionStatus = (model: Model): ProtectionStatus => {
   if (model.service !== 'ready' || serviceVersion(model) === 'unknown') return { kind: 'unknown' };
   if (!serviceHealthy(model)) return { kind: 'needsAction', actions: [{ kind: 'retryService' }] };
   const actions: Array<ProtectionAction> = [];
+  const screenTime = screenTimeState(model);
+  if (screenTime.kind === 'off') actions.push({ kind: 'screenTimeOff' });
+  if (screenTime.kind === 'unchecked') {
+    actions.push({ kind: 'screenTimeUnchecked', message: screenTime.message });
+  }
   if (!browserChecksReady(model)) {
     const warning = model.agent?.browserReadWarning;
     actions.push(
