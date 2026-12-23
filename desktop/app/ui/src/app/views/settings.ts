@@ -12,9 +12,9 @@ import {
   spinner,
   summaryLine,
   toggle,
+  sheet,
 } from './common.ts';
 import { devicesCard } from './devices.ts';
-import { sheet } from './plans.ts';
 import { screenTimeCard } from './screen-time.ts';
 import { statusCard } from './status.ts';
 

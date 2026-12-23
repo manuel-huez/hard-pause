@@ -129,7 +129,6 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
           });
         });
 
-      /** Creates the plan, finds it in the reply, and starts it with its revision. */
       const createAndStart = (draft: Draft) =>
         Effect.gen(function* () {
           if (draft.rules.blocksAdultWebsites) {

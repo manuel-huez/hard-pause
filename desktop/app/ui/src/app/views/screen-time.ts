@@ -2,8 +2,17 @@ import { longDuration } from '../../domain/format.ts';
 import type { ScreenTime, WebsiteEntries } from '../../domain/model.ts';
 import { type Dialog, Message, type Model } from '../model.ts';
 import { isBusy } from '../status.ts';
-import { button, type H, heading, muted, panel, spinner, toggle, warningLine } from './common.ts';
-import { sheet } from './plans.ts';
+import {
+  button,
+  type H,
+  heading,
+  muted,
+  panel,
+  sheet,
+  spinner,
+  toggle,
+  warningLine,
+} from './common.ts';
 
 // Screen Time protection on Mac: the Settings card and its dialogs. The host
 // works in System Settings and tells how far it is (README.md).

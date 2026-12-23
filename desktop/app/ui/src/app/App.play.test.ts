@@ -3,7 +3,8 @@ import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
-import { MockBackend } from '../backend/MockBackend.ts';
+import { type Backend, BackendError, HardPauseBackend } from '../backend/Backend.ts';
+import { makeMockBackend, MockBackend, type MockOptions } from '../backend/MockBackend.ts';
 import { App } from './App.ts';
 
 // Plays the app against the in-memory service. Time moves only with TestClock.
@@ -24,15 +25,6 @@ const createAndStartFocusPlan = Effect.gen(function* () {
 });
 
 it.layer(AppTest, { buildPerTest: true })('App', (it) => {
-  it.effect('creates and starts a plan', () =>
-    Effect.gen(function* () {
-      const play = yield* createAndStartFocusPlan;
-      yield* play.expect(Locator.text('Focus time')).toExist();
-      yield* play.expect(Locator.text('Active')).toExist();
-      yield* play.expect(Locator.text('Ends by itself in 1h 00m')).toExist();
-    }),
-  );
-
   it.effect('unlock guidance follows the plan through its wait', () =>
     Effect.gen(function* () {
       const play = yield* createAndStartFocusPlan;
@@ -41,7 +33,11 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
       yield* play.expect(Locator.text('Give your choice a little time.')).toExist();
       yield* play.expect(Locator.text('Wait to end the plan: 15 minutes')).toExist();
 
-      yield* play.click(HtmlLocator.role('button', { name: 'Request to end for plan Focus time' }));
+      yield* play.click(
+        HtmlLocator.role('button', {
+          name: 'Request to end for plan Focus time',
+        }),
+      );
       yield* play
         .expect(
           Locator.text(
@@ -77,7 +73,11 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
 
       yield* play.click(HtmlLocator.role('button', { name: 'Plans' }));
       yield* play.click(HtmlLocator.role('button', { name: 'Looking to unlock?' }));
-      yield* play.click(HtmlLocator.role('button', { name: 'Request to end for plan Focus time' }));
+      yield* play.click(
+        HtmlLocator.role('button', {
+          name: 'Request to end for plan Focus time',
+        }),
+      );
       yield* play.click(HtmlLocator.role('button', { name: 'Close unlock guidance' }));
       yield* play.expect(Locator.text('Also waiting on Studio MacBook')).toExist();
 
@@ -87,18 +87,6 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
       yield* play
         .expect(HtmlLocator.role('button', { name: 'Remove Studio MacBook' }))
         .toBeAbsent();
-    }),
-  );
-});
-
-it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, serviceInstalled: false })), {
-  buildPerTest: true,
-})('App after a reinstall', (it) => {
-  it.effect('offers setup again when the service is missing', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, {});
-      yield* play.click(HtmlLocator.role('button', { name: 'Install protection' }));
-      yield* play.expect(Locator.text('No plans yet')).toExist();
     }),
   );
 });
@@ -122,6 +110,275 @@ it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
       yield* play.expect(Locator.text('On')).toExist();
       yield* play.click('Remove Screen Time protection');
       yield* play.expect(Locator.text('The Screen Time code was removed.')).toExist();
+    }),
+  );
+});
+
+const changed = (options: MockOptions, change: (backend: Backend) => Partial<Backend>) =>
+  Layer.merge(
+    TestHost.layer(),
+    Layer.effect(
+      HardPauseBackend,
+      Effect.map(makeMockBackend(options), (backend) => ({
+        ...backend,
+        ...change(backend),
+      })),
+    ),
+  );
+
+const planButton = (name: string) => HtmlLocator.role('button', { name });
+type AppPlay = Effect.Success<typeof createAndStartFocusPlan>;
+
+const fillPlan = (play: AppPlay, goal: string) =>
+  Effect.gen(function* () {
+    yield* play.click(planButton('New plan'));
+    yield* play.click(goal);
+    yield* play.click('Continue');
+    yield* play.type(HtmlLocator.label('Website'), 'example.com');
+    yield* play.click('Continue');
+  });
+
+const turnOnPolicies = (play: AppPlay) =>
+  Effect.gen(function* () {
+    yield* play.click(planButton('Turn on'));
+    yield* play.click('Replace and turn on');
+  });
+
+it.layer(AppTest, { buildPerTest: true })('Plan rules', (it) => {
+  it.effect('a break can be cancelled, and the plan can only be ended during a break', () =>
+    Effect.gen(function* () {
+      const play = yield* createAndStartFocusPlan;
+      yield* play.click(planButton('Request a break from plan Focus time'));
+      yield* play.click(planButton('Request a break'));
+      yield* play.expect(Locator.text('Break in 5m 00s')).toExist();
+      yield* play.click(planButton('Cancel break request for plan Focus time'));
+      yield* play.expect(Locator.text('Active')).toExist();
+
+      yield* play.click(planButton('Request a break from plan Focus time'));
+      yield* play.click(planButton('Request a break'));
+      yield* TestClock.adjust('4 minutes');
+      yield* play.expect(planButton('Request to end for plan Focus time')).toBeAbsent();
+      yield* TestClock.adjust('1 minute');
+      yield* play.expect(Locator.text('On a break · 5m 00s left')).toExist();
+      yield* play.click(planButton('Request to end for plan Focus time'));
+      yield* play.expect(Locator.text('On a break · plan ends in 15m 00s')).toExist();
+    }),
+  );
+
+  it.effect('a plan starts, and can then only get more rules', () =>
+    Effect.gen(function* () {
+      const play = yield* createAndStartFocusPlan;
+      yield* play.expect(Locator.text('Active')).toExist();
+      yield* play.expect(Locator.text('Ends by itself in 1h 00m')).toExist();
+      yield* play.expect(planButton('Edit plan Focus time')).toBeAbsent();
+      yield* play.expect(planButton('Delete plan Focus time')).toBeAbsent();
+      yield* play.click(planButton('Add rules to plan Focus time'));
+      yield* play.expect(planButton('Remove example.com')).toBeAbsent();
+      yield* play.type(HtmlLocator.label('Website to add'), 'news.com');
+      yield* play.click(planButton('Add rules'));
+      yield* play.expect(Locator.text('Rules and waits · Pause · 2 websites')).toExist();
+      yield* play.expect(Locator.text('Active')).toExist();
+    }),
+  );
+
+  it.effect('a draft is not lost by accident; a saved plan can be edited and deleted', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* fillPlan(play, 'Spend less time');
+      yield* play.click('Cancel');
+      yield* play.click('Keep editing');
+      yield* play.click('Save for later');
+      yield* play.expect(Locator.text('Not active')).toExist();
+      yield* play.click(planButton('Edit plan Less time'));
+      yield* play.type(HtmlLocator.label('Plan name'), 'Evenings');
+      yield* play.click('Continue');
+      yield* play.click('Cancel');
+      yield* play.click(planButton('Discard'));
+      yield* play.click(planButton('Edit plan Less time'));
+      yield* play.type(HtmlLocator.label('Plan name'), 'Evenings');
+      yield* play.click('Continue');
+      yield* play.click('Save changes');
+      yield* play.click(planButton('Delete plan Evenings'));
+      yield* play.click(planButton('Delete'));
+      yield* play.expect(Locator.text('No plans yet')).toExist();
+    }),
+  );
+
+  it.effect('blocks websites, pages and patterns, and refuses anything else', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.click(planButton('New plan'));
+      yield* play.click('Spend less time');
+      yield* play.click('Continue');
+      const website = HtmlLocator.label('Website');
+      const add = (text: string) =>
+        Effect.andThen(play.type(website, text), play.keydown(website, 'Enter'));
+      yield* add(' HTTPS://YouTube.com/ ');
+      yield* add('Reddit.com/r/focus/');
+      yield* add('*.news.com');
+      for (const refused of ['not a site', 'ftp://example.com', 'user@example.com']) {
+        yield* add(refused);
+        yield* play
+          .expect(
+            Locator.text(
+              'Enter a website or pattern such as example.com, example.com/page, or *.example.com.',
+            ),
+          )
+          .toExist();
+      }
+      yield* play.type(website, '');
+      yield* play.expect(planButton('Remove youtube.com')).toExist();
+      yield* play.expect(planButton('Remove reddit.com/r/focus')).toExist();
+      yield* play.expect(planButton('Remove *.news.com')).toExist();
+      yield* play.click(HtmlLocator.role('switch', { name: 'Include subdomains for youtube.com' }));
+      yield* play.click(planButton('Remove *.news.com'));
+      yield* play.click('Continue');
+      yield* play.click('Save for later');
+      yield* play.expect(Locator.text('Rules and waits · Pause · 2 websites')).toExist();
+    }),
+  );
+
+  it.effect('a Hard Pause plan needs browser policies, and has no breaks', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* fillPlan(play, 'Stay away');
+      yield* play.click('Hard Pause');
+      yield* play.click(HtmlLocator.role('button', { name: /^Start plan/ }));
+      yield* play.expect(Locator.text('Turn on browser policies?')).toExist();
+      yield* turnOnPolicies(play);
+      yield* play.click(HtmlLocator.role('button', { name: /^Start plan/ }));
+      yield* play.expect(Locator.text('Active')).toExist();
+      yield* play.expect(planButton('Request a break from plan Stay away')).toBeAbsent();
+
+      // The policies stay on while the plan needs them.
+      yield* play.click(planButton('Settings'));
+      yield* play.expect(planButton('Remove browser policies')).toBeAbsent();
+      yield* play.click(planButton('Plans'));
+      yield* play.click(planButton('Request to end for plan Stay away'));
+      yield* play.expect(Locator.text('Plan ends in 7d 0h')).toExist();
+    }),
+  );
+
+  it.effect('a Hard Pause plan does not start while the browser policies are ending', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* fillPlan(play, 'Stay away');
+      yield* play.click('Hard Pause');
+      yield* play.click('Save for later');
+      yield* play.click(planButton('Settings'));
+      yield* play.click(planButton('Turn on browser policies'));
+      yield* turnOnPolicies(play);
+      yield* play.click(planButton('Remove browser policies'));
+      yield* play.expect(Locator.text('Ready to remove')).toExist();
+      yield* play.click(planButton('Plans'));
+      yield* play.click(planButton('Start plan Stay away'));
+      yield* play.expect(Locator.text('You cannot start this plan yet')).toExist();
+    }),
+  );
+});
+
+it.layer(Layer.mergeAll(TestHost.layer(), MockBackend()), {
+  buildPerTest: true,
+})('Setup', (it) => {
+  it.effect('goes from the first start to the first plan', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.click(planButton('Install protection'));
+      yield* play.click(planButton('Turn on'));
+      yield* play.expect(Locator.text('No plans yet')).toExist();
+    }),
+  );
+});
+
+it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, updateAvailable: true })), {
+  buildPerTest: true,
+})('Update', (it) => {
+  it.effect('a failed update does not lock the plans', () =>
+    Effect.gen(function* () {
+      const play = yield* createAndStartFocusPlan;
+      yield* play.click(planButton('Settings'));
+      yield* play.click('Check for updates');
+      yield* play.expect(Locator.text('The update did not finish')).toExist();
+      yield* play.click(planButton('Home'));
+      yield* play.click(planButton('Request a break from plan Focus time'));
+      yield* play.click(planButton('Request a break'));
+      yield* play.expect(Locator.text('Break in 5m 00s')).toExist();
+      yield* play.click('Not now');
+      yield* play.expect(Locator.text('The update did not finish')).toBeAbsent();
+    }),
+  );
+});
+
+let serviceDown = false;
+const Unreliable = changed({ ready: true }, (backend) => ({
+  serviceCall: (op, payload) =>
+    Effect.suspend(() =>
+      serviceDown
+        ? Effect.fail(
+            new BackendError({
+              code: 'service_unavailable',
+              message: 'No answer.',
+            }),
+          )
+        : backend.serviceCall(op, payload),
+    ),
+}));
+
+it.layer(Unreliable, { buildPerTest: true })('Protection that stops answering', (it) => {
+  it.effect('keeps showing the plans, never as ended, and recovers', () =>
+    Effect.gen(function* () {
+      yield* Effect.addFinalizer(() => Effect.sync(() => (serviceDown = false)));
+      const play = yield* createAndStartFocusPlan;
+      yield* play.click(planButton('Home'));
+      serviceDown = true;
+      yield* TestClock.adjust('2 seconds');
+      yield* play.expect(Locator.text('Cannot reach protection. Trying again…')).toExist();
+      yield* play.expect(Locator.text('Active')).toExist();
+      yield* play.expect(planButton('Request a break from plan Focus time')).toBeDisabled();
+      serviceDown = false;
+      yield* TestClock.adjust('2 seconds');
+      yield* play.expect(planButton('Request a break from plan Focus time')).toBeDisabled(false);
+    }),
+  );
+});
+
+it.layer(AppTest, { buildPerTest: true })('Paired devices', (it) => {
+  it.effect('a confirmation closes when another device deletes its plan', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      const backend = yield* HardPauseBackend;
+      yield* fillPlan(play, 'Spend less time');
+      yield* play.click('Save for later');
+      yield* play.click(planButton('Start plan Less time'));
+      // An open dialog blocks the shortcut for a new plan.
+      yield* Effect.exit(play.press('n', { ctrl: true }));
+      yield* play.expect(Locator.text('What do you want to do?')).toBeAbsent();
+      yield* backend.serviceCall('delete', {
+        id: '00000000-0000-4000-8000-000000000001',
+        expectedRevision: 1,
+      });
+      yield* TestClock.adjust('2 seconds');
+      yield* play.expect(planButton('Start plan')).toBeAbsent();
+      yield* play.press('n', { ctrl: true });
+      yield* play.expect(Locator.text('What do you want to do?')).toExist();
+    }),
+  );
+});
+
+const NoAccess = changed({ ready: true, platform: 'mac' }, (backend) => ({
+  agentStatus: Effect.map(backend.agentStatus, (status) => ({
+    ...(status as object),
+    access: false,
+  })),
+}));
+
+it.layer(NoAccess, { buildPerTest: true })('Mac without Accessibility', (it) => {
+  it.effect('says so, and starts no plan', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.expect(Locator.text('Hard Pause cannot check your browsers')).toExist();
+      yield* play.click(planButton('Plans'));
+      yield* play.expect(planButton('New plan')).toBeDisabled();
     }),
   );
 });

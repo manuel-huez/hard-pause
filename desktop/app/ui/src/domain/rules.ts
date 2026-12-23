@@ -77,43 +77,28 @@ const percentDecode = (value: string): string | undefined => {
 
 const trimTrailingDots = (value: string): string => value.replace(/\.+$/, '');
 
-/** A canonical domain or literal IP, or `undefined` when the input is not one. */
-export const normalizeDomain = (input: string): string | undefined => {
-  let value = input.trim().toLowerCase();
-  if (value === '' || value.includes('*')) return undefined;
-  value = trimTrailingDots(value);
-  if (value === '') return undefined;
-  if (isLiteralIPAddress(value)) return value;
-  if (value.startsWith('[') && value.endsWith(']')) {
-    const unwrapped = value.slice(1, -1);
-    return isLiteralIPAddress(unwrapped) ? unwrapped : undefined;
-  }
-  let authority = value;
-  const schemeEnd = value.indexOf('://');
+/** The host of an address, without its scheme, user, port and path. */
+const hostOf = (address: string): string | undefined => {
+  let authority = address;
+  const schemeEnd = address.indexOf('://');
   if (schemeEnd >= 0) {
-    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(value.slice(0, schemeEnd))) return undefined;
-    authority = value.slice(schemeEnd + 3);
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(address.slice(0, schemeEnd))) return undefined;
+    authority = address.slice(schemeEnd + 3);
   }
   authority = authority.split(/[/?#]/)[0]!;
   authority = authority.slice(authority.lastIndexOf('@') + 1);
-  let host: string;
-  if (authority.startsWith('[')) {
-    const close = authority.indexOf(']');
-    if (close < 0) return undefined;
-    const suffix = authority.slice(close + 1);
-    if (suffix !== '' && !validPortSuffix(suffix)) return undefined;
-    host = authority.slice(1, close);
-  } else {
-    const colon = authority.indexOf(':');
-    if (colon >= 0 && !validPortSuffix(authority.slice(colon))) return undefined;
-    host = colon >= 0 ? authority.slice(0, colon) : authority;
-  }
-  const decoded = percentDecode(host);
-  if (decoded === undefined) return undefined;
-  host = trimTrailingDots(decoded.toLowerCase().normalize('NFC'));
-  if (isLiteralIPAddress(host)) return host;
-  if (host === '' || graphemeCount(host) > 253 || /[_ ]/.test(host)) return undefined;
-  const valid = host.split('.').every((label) => {
+  const bracketed = authority.startsWith('[');
+  const end = authority.indexOf(bracketed ? ']' : ':');
+  if (end < 0) return bracketed ? undefined : authority;
+  const suffix = authority.slice(bracketed ? end + 1 : end);
+  if (suffix !== '' && !validPortSuffix(suffix)) return undefined;
+  return authority.slice(bracketed ? 1 : 0, end);
+};
+
+const isDomainName = (host: string): boolean =>
+  host !== '' &&
+  graphemeCount(host) <= 253 &&
+  host.split('.').every((label) => {
     const characters = graphemes(label);
     return (
       label !== '' &&
@@ -123,7 +108,21 @@ export const normalizeDomain = (input: string): string | undefined => {
       characters.every(validDomainCharacter)
     );
   });
-  return valid ? host : undefined;
+
+/** A canonical domain or literal IP, or `undefined` when the input is not one. */
+export const normalizeDomain = (input: string): string | undefined => {
+  const value = trimTrailingDots(input.trim().toLowerCase());
+  if (value === '' || value.includes('*')) return undefined;
+  if (isLiteralIPAddress(value)) return value;
+  if (value.startsWith('[') && value.endsWith(']')) {
+    const unwrapped = value.slice(1, -1);
+    return isLiteralIPAddress(unwrapped) ? unwrapped : undefined;
+  }
+  const encoded = hostOf(value);
+  const decoded = encoded === undefined ? undefined : percentDecode(encoded);
+  if (decoded === undefined) return undefined;
+  const host = trimTrailingDots(decoded.toLowerCase().normalize('NFC'));
+  return isLiteralIPAddress(host) || isDomainName(host) ? host : undefined;
 };
 
 export interface ParsedPattern {
@@ -141,24 +140,20 @@ const parsePort = (input: string): number | undefined => {
   return port > 0 && port <= 65_535 ? port : undefined;
 };
 
-const parseAuthority = (
-  authority: string,
-): [host: string, subdomains: boolean, canonical: string, port: number | undefined] | undefined => {
-  if (authority.startsWith('[')) {
-    const close = authority.indexOf(']');
-    if (close < 0) return undefined;
-    const address = authority.slice(1, close);
-    const suffix = authority.slice(close + 1);
-    let port: number | undefined;
-    if (suffix !== '') {
-      if (!suffix.startsWith(':')) return undefined;
-      port = parsePort(suffix.slice(1));
-      if (port === undefined) return undefined;
-    }
-    if (!isLiteralIPAddress(address)) return undefined;
-    const host = address.toLowerCase();
-    return [host, false, `[${host}]`, port];
-  }
+type Authority = [host: string, subdomains: boolean, canonical: string, port: number | undefined];
+
+const parseBracketedIPv6Authority = (authority: string): Authority | undefined => {
+  const close = authority.indexOf(']');
+  const host = authority.slice(1, close).toLowerCase();
+  if (close < 0 || !isLiteralIPAddress(host)) return undefined;
+  const suffix = authority.slice(close + 1);
+  if (suffix === '') return [host, false, `[${host}]`, undefined];
+  const port = suffix.startsWith(':') ? parsePort(suffix.slice(1)) : undefined;
+  return port === undefined ? undefined : [host, false, `[${host}]`, port];
+};
+
+const parseAuthority = (authority: string): Authority | undefined => {
+  if (authority.startsWith('[')) return parseBracketedIPv6Authority(authority);
   if (isLiteralIPAddress(authority)) {
     const host = authority.toLowerCase();
     return [host, false, host.includes(':') ? `[${host}]` : host, undefined];

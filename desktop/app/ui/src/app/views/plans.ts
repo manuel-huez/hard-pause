@@ -33,6 +33,7 @@ import {
   type IconName,
   muted,
   panel,
+  sheet,
   summaryLine,
 } from './common.ts';
 import { alsoWaiting, syncLine } from './devices.ts';
@@ -89,7 +90,6 @@ const unlockButtons = (h: H, model: Model, block: Block) => {
   ];
 };
 
-/** The fixed times of a plan. */
 const waits = (h: H, draft: Draft) => {
   const breaks = allowsBreaks(draft);
   return [
@@ -250,36 +250,29 @@ export const plansPane = (h: H, model: Model) => {
   );
 };
 
-/** A modal sheet. Escape asks to close it; the Model decides. */
-export const sheet = (h: H, id: string, className: string, onClose: Message | undefined) =>
-  h.dialog
-    .modal(true)
-    .class('sheet', className)
-    .attr('aria-labelledby', id)
-    .on('cancel', onClose ?? Message.ClosedDialog());
+interface Confirmation {
+  readonly title: string;
+  readonly body: View.Content<Message, never>;
+  readonly cancel?: string;
+  readonly confirm: string;
+  readonly onConfirm: Message;
+  readonly destructive?: boolean;
+}
 
-const confirmation = (
-  h: H,
-  title: string,
-  body: View.Content<Message, never>,
-  cancel: string,
-  confirm: string,
-  onConfirm: Message,
-  destructive = false,
-) =>
+const confirmation = (h: H, options: Confirmation) =>
   sheet(h, 'confirm-title', 'alert', Message.ClosedDialog())
     .attr('role', 'alertdialog')
     .attr('aria-describedby', 'confirm-body')
     .children(
-      h.h2.id('confirm-title').class('display display-2').children(title),
-      h.div.id('confirm-body').children(body),
+      h.h2.id('confirm-title').class('display display-2').children(options.title),
+      h.div.id('confirm-body').children(options.body),
       h.div.class('actions end').children(
-        button(h, cancel, Message.ClosedDialog()),
+        button(h, options.cancel ?? 'Cancel', Message.ClosedDialog()),
         h.button
           .attr('type', 'button')
-          .class('button', destructive ? 'destructive' : 'primary')
-          .on('click', onConfirm)
-          .children(confirm),
+          .class('button', options.destructive ? 'destructive' : 'primary')
+          .on('click', options.onConfirm)
+          .children(options.confirm),
       ),
     );
 
@@ -289,14 +282,12 @@ export const confirmBreak = (h: H, model: Model, id: string) => {
   const block = findBlock(model, id);
   return (
     block !== undefined &&
-    confirmation(
-      h,
-      'Request a break?',
-      h.p(breakConfirmation(block.draft)),
-      'Cancel',
-      'Request a break',
-      Message.ConfirmedBreak({ id }),
-    )
+    confirmation(h, {
+      title: 'Request a break?',
+      body: h.p(breakConfirmation(block.draft)),
+      confirm: 'Request a break',
+      onConfirm: Message.ConfirmedBreak({ id }),
+    })
   );
 };
 
@@ -304,10 +295,9 @@ export const confirmStart = (h: H, model: Model, id: string) => {
   const block = findBlock(model, id);
   return (
     block !== undefined &&
-    confirmation(
-      h,
-      `Start “${block.draft.name}”?`,
-      h.div
+    confirmation(h, {
+      title: `Start “${block.draft.name}”?`,
+      body: h.div
         .class('stack')
         .children(
           h.p(
@@ -317,10 +307,9 @@ export const confirmStart = (h: H, model: Model, id: string) => {
           ),
           h.div.class('stack small-gap').children(waits(h, block.draft)),
         ),
-      'Cancel',
-      'Start plan',
-      Message.ConfirmedStart({ id }),
-    )
+      confirm: 'Start plan',
+      onConfirm: Message.ConfirmedStart({ id }),
+    })
   );
 };
 
@@ -328,15 +317,13 @@ export const confirmDelete = (h: H, model: Model, id: string) => {
   const block = findBlock(model, id);
   return (
     block !== undefined &&
-    confirmation(
-      h,
-      `Delete “${block.draft.name}”?`,
-      h.p('You cannot undo this.'),
-      'Cancel',
-      'Delete',
-      Message.ConfirmedDelete({ id }),
-      true,
-    )
+    confirmation(h, {
+      title: `Delete “${block.draft.name}”?`,
+      body: h.p('You cannot undo this.'),
+      confirm: 'Delete',
+      onConfirm: Message.ConfirmedDelete({ id }),
+      destructive: true,
+    })
   );
 };
 
@@ -344,15 +331,14 @@ export const confirmDiscard = (h: H, model: Model) => {
   const mode = model.editor?.mode;
   return (
     mode !== undefined &&
-    confirmation(
-      h,
-      mode === 'create' ? 'Discard this plan?' : 'Discard your changes?',
-      h.p(mode === 'create' ? 'It is not saved.' : 'They are not saved.'),
-      'Keep editing',
-      'Discard',
-      Message.ConfirmedDiscard(),
-      true,
-    )
+    confirmation(h, {
+      title: mode === 'create' ? 'Discard this plan?' : 'Discard your changes?',
+      body: h.p(mode === 'create' ? 'It is not saved.' : 'They are not saved.'),
+      cancel: 'Keep editing',
+      confirm: 'Discard',
+      onConfirm: Message.ConfirmedDiscard(),
+      destructive: true,
+    })
   );
 };
 

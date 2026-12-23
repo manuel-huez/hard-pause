@@ -44,6 +44,9 @@ For browser checks, run `npx playwright install chromium` then
 `npm run test:browser`. The app has [its own checks](desktop/README.md#checks). None of
 these install the service or start real blocks.
 
+Before you push, run [`slopelint ./...`](https://github.com/manuel-huez/slopelint). CI runs it
+too, but takes the model results from your run.
+
 | Folder              | Contents                                          |
 | ------------------- | ------------------------------------------------- |
 | [desktop](desktop/) | Mac and Windows app, service, command line        |

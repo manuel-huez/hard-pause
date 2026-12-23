@@ -5,7 +5,6 @@ import { defineConfig } from 'vitest/config';
 
 const web = fileURLToPath(new URL('../../../web/', import.meta.url));
 
-// Ship the licenses of the bundled font and mascot artwork beside the build.
 const licenses = (): Plugin => ({
   name: 'hard-pause-licenses',
   apply: 'build',

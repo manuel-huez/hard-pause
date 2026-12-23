@@ -352,8 +352,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
     DismissedUpdate: ($) => $.evolve({ update: undefined }),
 
-    // Navigation and dialogs
-
     SelectedPane: ($, { pane }) => $.evolve({ pane }),
 
     ClosedDialog: ($) => $.evolve({ dialog: undefined }),
@@ -377,8 +375,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
     ClickedOpenAccessSettings: ($) => $.set($.model).run(call(Request.OpenAccessSettings())),
 
     ClickedGuidance: ($, { id }) => $.evolve({ dialog: { kind: 'guidance', id } }),
-
-    // Plans
 
     ClickedNewPlan: ($) =>
       canChangeBlocks($.model) && $.model.editor === undefined
@@ -447,8 +443,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       $.model.busy !== undefined
         ? $.model
         : $.evolve({ busy: 'mutating' }).run(call(Request.Mutate({ op: 'requestEnd', id }))),
-
-    // Editor
 
     EditorCancelled: ($) => {
       const { editor } = $.model;
@@ -534,8 +528,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       );
     },
 
-    // Settings
-
     ClickedRefreshAdultList: ($) =>
       $.model.busy !== undefined
         ? $.model
@@ -595,8 +587,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
               }),
             ),
           ),
-
-    // Screen Time
 
     ClickedScreenTimeSetup: ($) => strongerRulesSetup($.model),
 
@@ -696,8 +686,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       };
       return $.set(next).run(refresh(next));
     },
-
-    // Devices
 
     ClickedAddDevice: ($) => $.evolve({ dialog: { kind: 'addDevice' } }),
 

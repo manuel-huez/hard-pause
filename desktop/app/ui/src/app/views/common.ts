@@ -1,5 +1,5 @@
 import type { Html } from 'effect/ui/html';
-import type { Message } from '../model.ts';
+import { Message } from '../model.ts';
 
 export type H = Html.H<Message>;
 
@@ -69,6 +69,14 @@ export const toggle = (h: H, text: string, on: boolean, onClick: Message, label?
     .attrs({ role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label })
     .on('click', onClick)
     .children(h.span(text), h.span.class('switch').attr('aria-hidden', 'true'));
+
+/** A modal sheet. Escape asks to close it; the Model decides. */
+export const sheet = (h: H, id: string, className: string, onClose: Message | undefined) =>
+  h.dialog
+    .modal(true)
+    .class('sheet', className)
+    .attr('aria-labelledby', id)
+    .on('cancel', onClose ?? Message.ClosedDialog());
 
 /** Numbered steps with the current one marked. */
 export const stepList = (h: H, label: string, titles: ReadonlyArray<string>, current: number) =>

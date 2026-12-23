@@ -39,6 +39,10 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Test the UI
+        id: pre_push_ui_test
+        working-directory: desktop/app/ui
+        run: npm test
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p hard-pause-service -p hard-pause-cli

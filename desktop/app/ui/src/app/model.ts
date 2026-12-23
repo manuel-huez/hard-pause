@@ -137,7 +137,6 @@ export const Request = UiSchema.TaggedEnum({
 export type Request = typeof Request.Type;
 
 export const Message = UiSchema.TaggedEnum({
-  // Time and host events
   Ticked: { now: Schema.Number },
   PollDue: {},
   RulesChanged: {},
@@ -145,7 +144,6 @@ export const Message = UiSchema.TaggedEnum({
   ScreenTimeChanged: { value: ScreenTime },
   Navigated: { pane: Schema.String, action: Schema.optional(Schema.String) },
   UpdateProgressed: { progress: UpdateProgress },
-  // Replies
   Refreshed: {
     at: Schema.Number,
     service: ServiceState,
@@ -176,7 +174,6 @@ export const Message = UiSchema.TaggedEnum({
   AdultListChanged: { value: AdultDatabase },
   DismissedUpdate: {},
   UpdateChecked: { available: Schema.Boolean },
-  // Navigation and dialogs
   SelectedPane: { pane: Pane },
   ClosedDialog: {},
   ClickedRetry: {},
@@ -185,7 +182,6 @@ export const Message = UiSchema.TaggedEnum({
   ClickedRetryBrowsers: {},
   ClickedOpenAccessSettings: {},
   ClickedGuidance: { id: Schema.String },
-  // Plans
   ClickedNewPlan: {},
   ClickedEditPlan: { id: Schema.String },
   ClickedStartPlan: { id: Schema.String },
@@ -196,7 +192,6 @@ export const Message = UiSchema.TaggedEnum({
   ConfirmedBreak: { id: Schema.String },
   ClickedCancelBreak: { id: Schema.String },
   ClickedRequestEnd: { id: Schema.String },
-  // Editor
   EditorCancelled: {},
   ConfirmedDiscard: {},
   EditorSelectedIntention: { intention: Intention },
@@ -218,7 +213,6 @@ export const Message = UiSchema.TaggedEnum({
   EditorWentBack: {},
   EditorSaved: { startNow: Schema.Boolean },
   EditorSavedAdded: {},
-  // Settings
   ClickedRefreshAdultList: {},
   ClickedCheckForUpdates: {},
   ClickedBrowserProtectionSetup: {},
@@ -226,7 +220,6 @@ export const Message = UiSchema.TaggedEnum({
   ConfirmedBrowserProtectionSetup: {},
   ClickedBrowserProtectionEnd: {},
   ClickedBrowserProtectionRelease: {},
-  // Screen Time
   ClickedScreenTimeSetup: {},
   ToggledScreenTimeFilter: {},
   ChangedScreenTimeCode: { value: Schema.String },
@@ -237,7 +230,6 @@ export const Message = UiSchema.TaggedEnum({
   ConfirmedScreenTime: { operation: ScreenTimeOperation },
   ClickedLastScreenTimeCode: {},
   ClickedScreenTimeReport: {},
-  // Devices
   ClickedAddDevice: {},
   ClickedPair: { id: Schema.String },
   ClickedCodesMatch: {},

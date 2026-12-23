@@ -43,8 +43,9 @@ import {
   summaryLine,
   toggle,
   warningLine,
+  sheet,
 } from './common.ts';
-import { fixedRules, sheet, shortcut } from './plans.ts';
+import { fixedRules, shortcut } from './plans.ts';
 
 // The plan editor sheet.
 
@@ -64,15 +65,16 @@ const headerTitle = (editor: Editor) =>
 const section = (h: H, title: string) =>
   h.section.class('editor-section').children(heading(h, 3, title));
 
-const textField = (
-  h: H,
-  label: string,
-  placeholder: string,
-  value: string,
-  onInput: (value: string) => Message,
-  onEnter?: Message,
-  invalid = false,
-) =>
+interface TextField {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly value: string;
+  readonly onInput: (value: string) => Message;
+  readonly onEnter?: Message;
+  readonly invalid?: boolean;
+}
+
+const textField = (h: H, { label, placeholder, value, onInput, onEnter, invalid }: TextField) =>
   h.input
     .attrs({
       type: 'text',
@@ -190,15 +192,14 @@ const intentionStep = (h: H, editor: Editor) =>
 
 const websiteField = (h: H, editor: Editor, label: string) =>
   h.div.class('field-row').children(
-    textField(
-      h,
+    textField(h, {
       label,
-      'example.com or example.com/page',
-      editor.websiteInput,
-      (value) => Message.EditorChangedWebsite({ value }),
-      Message.EditorAddedWebsite(),
-      editor.validation === INVALID_WEBSITE,
-    ),
+      placeholder: 'example.com or example.com/page',
+      value: editor.websiteInput,
+      onInput: (value) => Message.EditorChangedWebsite({ value }),
+      onEnter: Message.EditorAddedWebsite(),
+      invalid: editor.validation === INVALID_WEBSITE,
+    }),
     button(h, 'Add', Message.EditorAddedWebsite(), { disabled: editor.websiteInput.trim() === '' }),
   );
 
@@ -215,9 +216,12 @@ const adultInfo = (h: H) =>
 const boundariesStep = (h: H, editor: Editor) =>
   h.div.class('stack').children(
     section(h, 'Plan name').children(
-      textField(h, 'Plan name', 'e.g. Focus time', editor.name, (value) =>
-        Message.EditorChangedName({ value }),
-      ),
+      textField(h, {
+        label: 'Plan name',
+        placeholder: 'e.g. Focus time',
+        value: editor.name,
+        onInput: (value) => Message.EditorChangedName({ value }),
+      }),
     ),
     section(h, 'Websites').children(
       websiteField(h, editor, 'Website'),
@@ -265,15 +269,14 @@ const boundariesStep = (h: H, editor: Editor) =>
           'This plan never blocks these. Another active plan still can. You cannot add more after the plan starts.',
         ),
       h.div.class('field-row').children(
-        textField(
-          h,
-          'Allowed website',
-          'example.com',
-          editor.allowedInput,
-          (value) => Message.EditorChangedAllowed({ value }),
-          Message.EditorAddedAllowed(),
-          editor.validation === INVALID_ALLOWED,
-        ),
+        textField(h, {
+          label: 'Allowed website',
+          placeholder: 'example.com',
+          value: editor.allowedInput,
+          onInput: (value) => Message.EditorChangedAllowed({ value }),
+          onEnter: Message.EditorAddedAllowed(),
+          invalid: editor.validation === INVALID_ALLOWED,
+        }),
         button(h, 'Add', Message.EditorAddedAllowed(), {
           disabled: editor.allowedInput.trim() === '',
           label: 'Add allowed website',

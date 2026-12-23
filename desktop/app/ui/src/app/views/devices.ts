@@ -1,8 +1,17 @@
 import type { Block, Device, Pairing, Peer } from '../../domain/model.ts';
 import { Message, type Model } from '../model.ts';
 import { isBusy } from '../status.ts';
-import { button, type H, heading, icon, muted, panel, spinner, warningLine } from './common.ts';
-import { sheet } from './plans.ts';
+import {
+  button,
+  type H,
+  heading,
+  icon,
+  muted,
+  panel,
+  sheet,
+  spinner,
+  warningLine,
+} from './common.ts';
 
 // Device sync: the card in Settings, the pairing sheets, and the sync lines on
 // Home and on waiting plans.
