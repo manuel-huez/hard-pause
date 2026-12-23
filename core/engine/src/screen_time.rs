@@ -982,7 +982,9 @@ impl<S: ScreenTimeStorage, V: PasscodeVault, C: Clock> ScreenTimeEngine<S, V, C>
             }
             R::LastCode => {
                 if self.state.phase != StoredPhase::Inactive {
-                    return Err(ScreenTimeError::ProtectionNotActive);
+                    return Err(ScreenTimeError::InvalidRequest(
+                        "The last removed code shows only while Screen Time protection is off.",
+                    ));
                 }
                 reply.last_code = self.vault.read_last_released()?;
             }

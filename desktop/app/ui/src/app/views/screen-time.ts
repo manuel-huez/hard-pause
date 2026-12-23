@@ -168,13 +168,15 @@ export const screenTimeCard = (h: H, model: Model) => {
           'If Share Across Devices is on in Screen Time, the code applies to all your Apple devices.',
         ),
         backup !== undefined && h.p(backup),
-        h.p('If a device still asks for a code after removal, use the last removed code.'),
-        h.div.children(
-          button(h, 'Show last removed code', Message.ClickedLastScreenTimeCode(), {
-            compact: true,
-            disabled: isBusy(model),
-          }),
-        ),
+        screenTime?.phase === 'inactive' && [
+          h.p('If a device still asks for a code after removal, use the last removed code.'),
+          h.div.children(
+            button(h, 'Show last removed code', Message.ClickedLastScreenTimeCode(), {
+              compact: true,
+              disabled: isBusy(model),
+            }),
+          ),
+        ],
       ),
     ),
   );

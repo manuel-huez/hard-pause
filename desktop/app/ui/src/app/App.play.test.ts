@@ -108,6 +108,9 @@ it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
         .toExist();
       yield* play.click('OK');
       yield* play.expect(Locator.text('On')).toExist();
+      const lastCodeHelp =
+        'If a device still asks for a code after removal, use the last removed code.';
+      yield* play.expect(Locator.text(lastCodeHelp)).toBeAbsent();
       yield* play.click('Home');
       yield* play
         .expect(Locator.text('Screen Time is on. Hard Pause set the code and keeps it.'))
@@ -115,6 +118,8 @@ it.layer(MacTest, { buildPerTest: true })('App on Mac', (it) => {
       yield* play.click('Settings');
       yield* play.click('Remove Screen Time protection');
       yield* play.expect(Locator.text('The Screen Time code was removed.')).toExist();
+      yield* play.click('OK');
+      yield* play.expect(Locator.text(lastCodeHelp)).toExist();
     }),
   );
 });
