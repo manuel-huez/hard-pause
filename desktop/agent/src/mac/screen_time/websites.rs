@@ -222,17 +222,24 @@ impl ScreenTime {
         }
         *phase = "opening the URL form";
         self.0.press(&list.add)?;
-        settle();
+        let form = || self.website_form().map(Some);
+        wait_for(3, || {
+            Ok((self.asks_for_code() || form().is_ok()).then_some(()))
+        });
         if self.asks_for_code() {
             *phase = "authorizing the website change";
             self.authorize(code)?;
-            if self.website_form().is_err() {
-                self.0.press(&self.website_list(kind)?.add)?;
-                settle();
+            // Some macOS versions open the form now, others need a second press.
+            if wait_for(1, form).is_none() {
+                // Without a list, the form is still opening.
+                if let Some(list) = wait_for(2, || self.website_list(kind).map(Some)) {
+                    *phase = "opening the URL form again";
+                    self.0.press(&list.add)?;
+                }
             }
         }
         *phase = "recognizing the URL form";
-        let form = self.website_form()?;
+        let form = wait_for(3, form).ok_or(UNAVAILABLE)?;
         let is_on = |node: &Element, name| self.0.flag(node, name) == Some(true);
 
         *phase = "waiting for the URL field";
@@ -259,13 +266,21 @@ impl ScreenTime {
         self.0.press(&form.done)?;
         self.confirm_website(kind, phase)?;
         settle();
+        let is_listed = || Ok(self.website_list(kind)?.has(domain).then_some(()));
+        wait_for(3, || {
+            if self.asks_for_code() {
+                Ok(Some(()))
+            } else {
+                is_listed()
+            }
+        });
         if self.asks_for_code() {
             *phase = "authorizing the website change";
             self.authorize(code)?;
         }
         *phase = "verifying the website list";
         // The list can change a moment after the form closes.
-        wait_for(3, || Ok(self.website_list(kind)?.has(domain).then_some(()))).ok_or(UNAVAILABLE)
+        wait_for(3, is_listed).ok_or(UNAVAILABLE)
     }
 
     fn wait_for_url(&self, form: &Form, url: &str) -> Result {

@@ -242,13 +242,16 @@ impl ScreenTime {
         for digit in code.bytes() {
             // macOS 27 replaces the box by one dot for each digit. Follow the focus inside
             // the same window.
-            let prompt = self.prompt()?.ok_or(Failure::VerificationRequired)?;
-            if self.stage(&self.0.nodes(&prompt)?, Some(start.stage)) != Some(start.stage) {
-                return Err(Failure::VerificationRequired);
-            }
-            let field = self
-                .focused_field(&prompt, start.pid)
-                .ok_or(Failure::VerificationRequired)?;
+            let field = wait_for(1, || {
+                let Some(prompt) = self.prompt()? else {
+                    return Ok(None);
+                };
+                let stage = self.stage(&self.0.nodes(&prompt)?, Some(start.stage));
+                Ok((stage == Some(start.stage))
+                    .then(|| self.focused_field(&prompt, start.pid))
+                    .flatten())
+            })
+            .ok_or(Failure::VerificationRequired)?;
             let key = KEYPAD[usize::from(digit - b'0')];
             press_key(key, Some(digit), start.pid, Some(&field))?;
             sleep(Duration::from_millis(90));
@@ -277,15 +280,25 @@ impl ScreenTime {
         let mut skipped = 0;
         for sample in 0..25 {
             sleep(POLL);
-            let Some(prompt) = self.prompt()? else {
-                closed += 1;
-                if closed >= 5 && matches!(next, Next::Closed | Next::Authenticated) {
-                    return Ok(());
+            // A window that closes or changes can fail to answer. That means "not yet".
+            let prompt = match self.prompt() {
+                Ok(Some(prompt)) => prompt,
+                Ok(None) => {
+                    closed += 1;
+                    if closed >= 5 && matches!(next, Next::Closed | Next::Authenticated) {
+                        return Ok(());
+                    }
+                    continue;
                 }
-                continue;
+                Err(_) => {
+                    closed = 0;
+                    continue;
+                }
             };
             closed = 0;
-            let controls = self.0.nodes(&prompt)?;
+            let Ok(controls) = self.0.nodes(&prompt) else {
+                continue;
+            };
             if matches!(
                 self.stage(&controls, None),
                 Some(Stage::Recovery | Stage::ConfirmRecoverySkip)
