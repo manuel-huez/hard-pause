@@ -1,6 +1,6 @@
 //! Tracks browsers whose current tab cannot be read.
 //!
-//! Only a second failure in the same window, at least 2 s after the first, marks a
+//! Only a second failure in the same window, at least 5 s after the first, marks a
 //! browser unreadable. Browsers that run with higher rights are unreadable at once.
 
 use std::collections::HashMap;
@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use crate::address::join_names;
 
-pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Chromium apps need more than two seconds after a start before their page can be read.
+pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub(crate) struct ReadRecovery<B> {
     unreadable: HashMap<B, String>,
@@ -123,7 +124,10 @@ mod tests {
         recovery.failed(&1, "Edge", 10, start);
         recovery.failed(&1, "Edge", 11, start + Duration::from_secs(3));
         assert_eq!(recovery.warning(), None);
-        assert_eq!(recovery.retry_at(), Some(start + Duration::from_secs(5)));
+        assert_eq!(
+            recovery.retry_at(),
+            Some(start + Duration::from_secs(3) + RETRY_DELAY)
+        );
     }
 
     #[test]

@@ -378,8 +378,8 @@ impl ScreenTime {
     // MARK: - Pages
 
     /// Does `work` from the first Screen Time page. When the screen stops it, starts again
-    /// once with a new System Settings, so `work` must be safe to repeat. After some days
-    /// macOS can show a page that Accessibility sees as empty. ONLY a restart ends that.
+    /// once with a new System Settings, so `work` must be safe to repeat. macOS can
+    /// show a page that Accessibility sees as empty until System Settings restarts.
     fn run<T>(&self, step: &str, mut work: impl FnMut() -> Result<T>) -> Result<T> {
         let mut attempt = || {
             self.reported(step, || {
