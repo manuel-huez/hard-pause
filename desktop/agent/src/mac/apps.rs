@@ -36,8 +36,11 @@ const KNOWN_BROWSERS: &[&str] = &[
 
 static BROWSERS: Mutex<Option<(HashSet<String>, Instant)>> = Mutex::new(None);
 
-/// True for every installed app that can open web links and every known browser, except
-/// Hard Pause.
+/// AI apps such as T3 Code and Codex also open web links, but they are no browsers.
+const DEVELOPER_TOOLS: &str = "public.app-category.developer-tools";
+
+/// True for every known browser and every installed app that can open web links, except
+/// developer tools and Hard Pause.
 fn is_browser(identifier: &str) -> bool {
     if identifier.starts_with("org.hardpause.") {
         return false;
@@ -60,11 +63,14 @@ fn discover() -> HashSet<String> {
             .URLsForApplicationsToOpenURL(&probe)
             .iter()
             .filter_map(|url| {
-                Some(
-                    NSBundle::bundleWithURL(&url)?
-                        .bundleIdentifier()?
-                        .to_string(),
-                )
+                let bundle = NSBundle::bundleWithURL(&url)?;
+                let category = bundle
+                    .objectForInfoDictionaryKey(&NSString::from_str("LSApplicationCategoryType"))
+                    .and_then(|value| value.downcast::<NSString>().ok());
+                if category.is_some_and(|category| category.to_string() == DEVELOPER_TOOLS) {
+                    return None;
+                }
+                Some(bundle.bundleIdentifier()?.to_string())
             })
             .collect::<Vec<_>>()
     });
