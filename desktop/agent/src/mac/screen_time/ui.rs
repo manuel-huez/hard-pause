@@ -20,7 +20,7 @@ use objc2_foundation::{NSBundle, NSString};
 
 use super::strings::{row_parts, Strings};
 use super::Failure;
-use crate::mac::{apps, ax::Element};
+use crate::mac::{apps, ax::Element, process};
 
 const SETTINGS: &str = "com.apple.systempreferences";
 /// The only programs that show Screen Time controls, and where macOS keeps them.
@@ -159,14 +159,25 @@ pub(super) fn is_secure(role: &str, subrole: &str) -> bool {
 impl Screen {
     /// System Settings, if Apple's own copy runs.
     pub(super) fn application() -> Option<Element> {
+        Self::settings_pid().map(Element::application)
+    }
+
+    /// Ends System Settings. True when it no longer runs.
+    pub(super) fn quit() -> bool {
+        Self::settings_pid()
+            .and_then(process::identity)
+            .is_none_or(|settings| process::terminate(&settings))
+    }
+
+    fn settings_pid() -> Option<i32> {
         let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(
             &NSString::from_str(SETTINGS),
         );
         let pid = running
             .iter()
             .map(|app| app.processIdentifier())
-            .find(|pid| is_screen_time_process(*pid))?;
-        Some(Element::application(pid))
+            .find(|pid| is_screen_time_process(*pid));
+        pid
     }
 
     pub(super) fn read(&self, node: &Element, name: &str) -> Result<Option<CFRetained<CFType>>> {

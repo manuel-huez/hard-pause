@@ -112,11 +112,12 @@ fn covers_whole_website(text: &str) -> bool {
 
 impl ScreenTime {
     /// Reads the lists, asks `plan` for the changes and makes them in the same visit. After a
-    /// change it reads the lists again from the start. Returns the final lists.
+    /// change it reads the lists again from the start. Returns the final lists. A second
+    /// attempt asks `plan` again.
     pub fn sync_websites<E>(
         &self,
         code: &str,
-        plan: impl FnOnce(&Websites) -> std::result::Result<WebsiteChanges, E>,
+        mut plan: impl FnMut(&Websites) -> std::result::Result<WebsiteChanges, E>,
     ) -> Result<std::result::Result<Websites, E>> {
         self.run("sync_websites", || {
             self.open_websites(code)?;

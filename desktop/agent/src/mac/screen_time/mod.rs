@@ -79,6 +79,21 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
+impl Failure {
+    /// The screen was not as expected. The other failures are clear answers.
+    fn is_from_screen(&self) -> bool {
+        match self {
+            Self::NotResponding
+            | Self::UnsupportedScreen
+            | Self::UnsupportedPasscodeFlow
+            | Self::MissingControl(_)
+            | Self::WebsiteSyncUnavailable => true,
+            Self::WebsiteEntry { reason, .. } => reason.is_from_screen(),
+            _ => false,
+        }
+    }
+}
+
 /// What Screen Time uses now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inspection {
@@ -362,27 +377,34 @@ impl ScreenTime {
 
     // MARK: - Pages
 
-    fn run<T>(&self, step: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.reported(step, || {
-            if !ax::trusted() {
-                return Err(Failure::AccessibilityRequired);
+    /// Does `work` from the first Screen Time page. When the screen stops it, starts again
+    /// once with a new System Settings, so `work` must be safe to repeat. After some days
+    /// macOS can show a page that Accessibility sees as empty. ONLY a restart ends that.
+    fn run<T>(&self, step: &str, mut work: impl FnMut() -> Result<T>) -> Result<T> {
+        let mut attempt = || {
+            self.reported(step, || {
+                if !ax::trusted() {
+                    return Err(Failure::AccessibilityRequired);
+                }
+                // macOS refuses for a moment after System Settings ended.
+                wait_for(5, || Ok(open_settings(SCREEN_TIME_URL).then_some(())))
+                    .ok_or(Failure::NotResponding)?;
+                self.wait_for_home()?;
+                work()
+            })
+        };
+        match attempt() {
+            Err(failure) if failure.is_from_screen() && Screen::quit() => {
+                self.0.report.take();
+                attempt()
             }
-            if !open_settings(SCREEN_TIME_URL) {
-                return Err(Failure::UnsupportedScreen);
-            }
-            self.wait_for_home()?;
-            work()
-        })
+            result => result,
+        }
     }
 
     fn reported<T>(&self, step: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
         let result = work();
-        if let Err(
-            Failure::UnsupportedScreen
-            | Failure::UnsupportedPasscodeFlow
-            | Failure::MissingControl(_),
-        ) = &result
-        {
+        if result.as_ref().is_err_and(Failure::is_from_screen) {
             self.0.save_report(step);
         }
         result

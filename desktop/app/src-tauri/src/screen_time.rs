@@ -827,7 +827,7 @@ impl Host {
         &self,
         screen: &ScreenTime,
         sync: &WebsiteSync,
-        plan: impl FnOnce(&Websites) -> Run<(Changes, Changes)>,
+        plan: impl Fn(&Websites) -> Run<(Changes, Changes)>,
         verify: impl Fn(&Websites) -> bool,
     ) -> Run<bool> {
         let mut claimed = None;
