@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"restates","advice":"Delete the comment on finds_the_words_of_this_macos_version; its name states the purpose."}]}
