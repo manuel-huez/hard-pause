@@ -47,7 +47,8 @@ jobs:
         shell: pwsh
         run: |
           cargo build --locked -p hard-pause-app
-          $exe = "target/debug/HardPause.exe"
+          Copy-Item target/debug/hard-pause-app.exe target/debug/HardPause.exe
+          $exe = (Resolve-Path target/debug/HardPause.exe).Path
           function Show($label) {
             $before = @{}; $all = Get-Process HardPause, msedgewebview2 -ErrorAction SilentlyContinue
             foreach ($p in $all) { $before[$p.Id] = $p.TotalProcessorTime.TotalSeconds }
