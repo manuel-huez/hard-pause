@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"restates","advice":"Delete the comment above Writers; its name states what the enum describes."},{"id":"i2","verdict":"keep","advice":""}]}

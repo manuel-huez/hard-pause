@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Return the missing-service error from wait_for unless absence is an explicit success contract."}]}
