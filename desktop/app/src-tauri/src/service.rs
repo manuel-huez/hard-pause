@@ -39,7 +39,7 @@ impl std::fmt::Display for HostError {
 }
 
 /// The ops the UI sends (`ui/src/app/commands.ts`). Others never reach the service.
-const UI_OPS: [&str; 17] = [
+const UI_OPS: [&str; 13] = [
     "list",
     "create",
     "update",
@@ -48,10 +48,6 @@ const UI_OPS: [&str; 17] = [
     "requestBreak",
     "cancelBreak",
     "requestEnd",
-    "browserProtectionStatus",
-    "beginBrowserProtectionSetup",
-    "requestBrowserProtectionEnd",
-    "releaseBrowserProtection",
     "syncStatus",
     "beginPairing",
     "confirmPairing",
@@ -125,20 +121,9 @@ mod tests {
             serde_json::from_slice(&encode_ui_request(op, payload).unwrap()).unwrap()
         };
         assert_eq!(encoded("list", Some(json!({}))), json!({ "op": "list" }));
-        assert_eq!(
-            encoded("browserProtectionStatus", Some(json!({}))),
-            json!({ "op": "browserProtectionStatus" })
-        );
         for op in ["confirmPairing", "cancelPairing"] {
             assert_eq!(encoded(op, Some(json!({}))), json!({ "op": op }));
         }
-        assert_eq!(
-            encoded(
-                "beginBrowserProtectionSetup",
-                Some(json!({ "replaceForeign": false, "safeSearch": true }))
-            )["request"]["safeSearch"],
-            json!(true)
-        );
         let id = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
         assert_eq!(
             encoded("requestBreak", Some(json!({ "id": id }))),
@@ -148,12 +133,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_ops_and_bad_bodies_as_replies() {
-        for op in [
-            "format",
-            "closeUnreadableBrowser",
-            "prepareUpdate",
-            "repairBrowserProtection",
-        ] {
+        for op in ["format", "closeUnreadableBrowser", "prepareUpdate"] {
             let error = encode_ui_request(op, Some(json!({}))).unwrap_err();
             assert_eq!(error["error"]["code"], "invalid_request", "{op}");
         }

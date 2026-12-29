@@ -9,26 +9,10 @@ use hard_pause_engine::ipc::{
     UpdateRequest, MAXIMUM_PAYLOAD_BYTES,
 };
 use hard_pause_engine::{Id, Phase, Snapshot};
-use serde_json::Value;
 
 const EX_USAGE: u8 = 64;
 const EX_UNAVAILABLE: u8 = 69;
 const EX_UNINSTALL_BLOCKED: u8 = 3;
-
-/// The status request of the system's own protection, its name, and where the reply has
-/// the phase.
-#[cfg(not(target_os = "macos"))]
-const PROTECTION: (Request, &str, &str) = (
-    Request::BrowserProtection(ipc::BrowserProtectionRequest::Status),
-    "Browser protection",
-    "/browserProtection/phase",
-);
-#[cfg(target_os = "macos")]
-const PROTECTION: (Request, &str, &str) = (
-    Request::ScreenTime(hard_pause_engine::screen_time::ScreenTimeRequest::Status),
-    "Screen Time protection",
-    "/screenTime/phase",
-);
 
 #[derive(Debug, PartialEq)]
 enum CliError {
@@ -176,7 +160,7 @@ fn pretty(snapshot: &Snapshot) -> Result<String, CliError> {
     Ok(format!("{text}\n"))
 }
 
-/// Fails with the names of blocks that are not inactive, then with the system's own protection.
+/// Fails with the names of blocks that are not inactive, then with Screen Time protection.
 fn check_uninstall(service: &dyn Service) -> Result<(), CliError> {
     let snapshot = snapshot_from(&service.call(&Request::Protected(ProtectedRequest::List))?)?;
     let active: Vec<String> = snapshot
@@ -188,16 +172,32 @@ fn check_uninstall(service: &dyn Service) -> Result<(), CliError> {
     if !active.is_empty() {
         return Err(CliError::UninstallBlocked(active));
     }
-    let (request, name, phase) = PROTECTION;
+    check_screen_time(service)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn check_screen_time(_: &dyn Service) -> Result<(), CliError> {
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_screen_time(service: &dyn Service) -> Result<(), CliError> {
+    let request = Request::ScreenTime(hard_pause_engine::screen_time::ScreenTimeRequest::Status);
     let reply = service.call(&request)?;
-    let reply: Value = ipc::decode(&reply).map_err(|_| CliError::failed(INVALID_REPLY))?;
+    let reply: serde_json::Value =
+        ipc::decode(&reply).map_err(|_| CliError::failed(INVALID_REPLY))?;
     if let Some(error) = reply.get("error") {
-        let message = error.get("message").and_then(Value::as_str);
+        let message = error.get("message").and_then(serde_json::Value::as_str);
         return Err(CliError::failed(message.unwrap_or(INVALID_REPLY)));
     }
-    match reply.pointer(phase).and_then(Value::as_str) {
+    match reply
+        .pointer("/screenTime/phase")
+        .and_then(serde_json::Value::as_str)
+    {
         Some("inactive") => Ok(()),
-        Some(_) => Err(CliError::UninstallBlocked(vec![name.to_owned()])),
+        Some(_) => Err(CliError::UninstallBlocked(vec![
+            "Screen Time protection".to_owned()
+        ])),
         None => Err(CliError::failed(INVALID_REPLY)),
     }
 }
@@ -264,7 +264,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     struct FakeService {
         replies: RefCell<Vec<Value>>,
@@ -297,11 +297,6 @@ mod tests {
             "effectiveRestrictions": {"blockedDomains": [], "contributingBlockIDs": [], "blockedURLPatterns": []},
             "protection": {"serviceVersion": "19", "isEnforcing": true, "issues": []}
         }})
-    }
-
-    fn protection(phase: &str) -> Value {
-        let key = PROTECTION.2.split('/').nth(1).unwrap();
-        json!({ key: { "phase": phase } })
     }
 
     fn block(name: &str, phase: Value) -> Value {
@@ -380,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_is_blocked_by_active_blocks_and_protection() {
+    fn uninstall_is_blocked_by_active_blocks() {
         let active = FakeService::new(vec![snapshot(json!([
             block("Work", json!({"active": {}})),
             block("Old", json!({"inactive": {}})),
@@ -389,26 +384,33 @@ mod tests {
             check_uninstall(&active),
             Err(CliError::UninstallBlocked(vec!["Work".to_owned()]))
         );
+    }
 
-        let browser = FakeService::new(vec![
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn uninstall_is_blocked_by_screen_time_protection() {
+        let screen_time = |phase: &str| json!({ "screenTime": { "phase": phase } });
+        let waiting = FakeService::new(vec![
             snapshot(json!([block("Old", json!({"inactive": {}}))])),
-            protection("waitingForFullUnlock"),
+            screen_time("waitingForFullUnlock"),
         ]);
         assert_eq!(
-            check_uninstall(&browser),
-            Err(CliError::UninstallBlocked(vec![PROTECTION.1.to_owned()]))
+            check_uninstall(&waiting),
+            Err(CliError::UninstallBlocked(vec![
+                "Screen Time protection".to_owned()
+            ]))
         );
 
         let unreadable = FakeService::new(vec![
             snapshot(json!([])),
-            json!({"error": {"code": "service_error", "message": "Browser protection cannot be read."}}),
+            json!({"error": {"code": "service_error", "message": "Screen Time cannot be read."}}),
         ]);
         assert_eq!(
             check_uninstall(&unreadable),
-            Err(CliError::failed("Browser protection cannot be read."))
+            Err(CliError::failed("Screen Time cannot be read."))
         );
 
-        let inactive = FakeService::new(vec![snapshot(json!([])), protection("inactive")]);
+        let inactive = FakeService::new(vec![snapshot(json!([])), screen_time("inactive")]);
         assert_eq!(check_uninstall(&inactive), Ok(()));
 
         let unknown = FakeService::new(vec![snapshot(json!([])), json!({})]);

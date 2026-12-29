@@ -1939,15 +1939,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hard-pause-policies"
-version = "0.1.0"
-dependencies = [
- "hard-pause-engine",
- "windows 0.101.0",
- "windows-registry 0.101.0",
-]
-
-[[package]]
 name = "hard-pause-service"
 version = "0.1.0"
 dependencies = [
@@ -1957,7 +1948,6 @@ dependencies = [
  "hard-pause-core",
  "hard-pause-desktop",
  "hard-pause-engine",
- "hard-pause-policies",
  "hard-pause-sync",
  "idna 0.5.0",
  "libc",

@@ -1,5 +1,5 @@
 //! The running service: one lock around the protected engine and the protection that its
-//! strictest plans need (browser policies on Windows, Screen Time on Mac).
+//! strictest plans need (Screen Time on Mac, nothing on Windows).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -208,7 +208,7 @@ impl Runtime {
             .is_ok_and(|snapshot| !rules_from(&snapshot).is_empty())
     }
 
-    /// Every second: protected time, enforcement retries and browser policies. While the
+    /// Every second: protected time, enforcement retries and Screen Time. While the
     /// state is unreadable, it is loaded again every 5 seconds.
     pub fn tick(&self) {
         self.with_core(|core| {
@@ -222,7 +222,7 @@ impl Runtime {
             if let Ok(engine) = &mut core.engine {
                 engine.tick();
                 // Rules must not change while the installer replaces the service, and no
-                // plan may start while browser protection is being released.
+                // plan may start while Screen Time protection is being released.
                 if !core.update_in_progress && core.protection.allows_sync() {
                     self.synchronize(engine, &mut core.protection);
                 }
@@ -279,24 +279,14 @@ impl Runtime {
     }
 
     /// Holds the in-memory update gate until the installer stops this service, or ends
-    /// while it still runs. The service must be healthy, but blocks may be active: hosts
-    /// entries and IP filters persist while the installer replaces the service. Browser
-    /// protection must be inactive.
+    /// while it still runs. Blocks may be active: the saved state, hosts entries and IP
+    /// filters persist while the installer replaces the service. A protection problem does
+    /// not refuse the update, because the update can be its fix. Screen Time must not be in
+    /// the middle of a setup or a release.
     pub fn begin_update(&self) -> Result<(), Error> {
         self.with_core(|core| {
-            let engine = core
-                .engine
-                .as_mut()
-                .map_err(|detail| Error::UnreadableState(detail.clone()))?;
             if core.update_in_progress || core.removed {
                 return Err(Error::UpdateInProgress);
-            }
-            let snapshot = engine.list();
-            let healthy = snapshot.protection.is_enforcing
-                && snapshot.protection.last_applied_at.is_some()
-                && snapshot.protection.issues.is_empty();
-            if !healthy {
-                return Err(Error::UpdateUnavailable);
             }
             core.protection.require_safe_update()?;
             core.update_in_progress = true;
@@ -320,7 +310,7 @@ impl Runtime {
         self.lock().update_in_progress = false;
     }
 
-    /// Uninstall control: only when every block and browser protection are inactive.
+    /// Uninstall control: only when every block and Screen Time protection are inactive.
     /// Removes the hosts section, the IP filters and their provider, the data folder and
     /// the secrets, like the Mac uninstall removes its support folder, and marks the
     /// service for deletion. Returns a control result code on failure.

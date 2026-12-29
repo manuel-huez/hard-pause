@@ -191,7 +191,7 @@ fn activation_does_not_apply_when_durable_intent_cannot_be_saved() {
 }
 
 #[test]
-fn lockdown_plan_needs_browser_protection() {
+fn lockdown_plan_needs_its_protection() {
     let harness = Harness::new(State::default(), 0.0);
     let mut engine = harness.engine().unwrap();
     let (id, revision) = create(

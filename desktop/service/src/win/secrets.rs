@@ -3,7 +3,6 @@
 
 use hard_pause_desktop::names::SECRETS_KEY;
 use hard_pause_desktop::security::SecurityDescriptor;
-use hard_pause_engine::browser_protection::{BrowserProtectionSecrets, ANCHOR_SECRET_NAME};
 use hard_pause_engine::store::{SecretItem, SecretStore};
 use hard_pause_engine::Error;
 use windows::core::{HSTRING, PCWSTR};
@@ -148,16 +147,6 @@ impl SecretStore for RegistrySecrets {
 
     fn write(&mut self, item: SecretItem, value: &[u8]) -> Result<(), Error> {
         write(item.name(), value)
-    }
-}
-
-impl BrowserProtectionSecrets for RegistrySecrets {
-    fn read_anchor(&self) -> Result<Option<Vec<u8>>, Error> {
-        read(ANCHOR_SECRET_NAME)
-    }
-
-    fn write_anchor(&mut self, value: &[u8]) -> Result<(), Error> {
-        write(ANCHOR_SECRET_NAME, value)
     }
 }
 

@@ -20,7 +20,7 @@ The mascot and font come from `web/mascot` and `web/fonts` through Vite aliases.
 
 | Command                               | Arguments         | Returns                                                                                                         |
 | ------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `service_call`                        | `{ op, payload }` | The service's JSON reply: `{ snapshot }`, `{ browserProtection }` or `{ error: { code, message } }`             |
+| `service_call`                        | `{ op, payload }` | The service's JSON reply: `{ snapshot }` or `{ error: { code, message } }`                                      |
 | `agent_status`                        | —                 | `{ running, browsers: [{ id, name, running, readable, status }], browserReadWarning?, pausePageURL?, access? }` |
 | `install_service`                     | —                 | Nothing. Installs or updates the service with one administrator approval                                        |
 | `autostart_get`                       | —                 | `boolean`                                                                                                       |
@@ -62,19 +62,6 @@ Events:
 ### Service operations
 
 `service_call` sends `{ op, request }` to the service: `payload` becomes `request`, and ops without a body omit it. The host accepts only the ops listed here and rejects others with `invalid_request`. Plans use the ops in `core/engine/src/ipc.rs`: `list`, `create`, `update`, `delete`, `activate`, `requestBreak`, `cancelBreak` and `requestEnd`.
-
-Browser protection policies (Windows) use these ops. Each returns `{ browserProtection }`:
-
-| Op                            | Payload                          |
-| ----------------------------- | -------------------------------- |
-| `browserProtectionStatus`     | —                                |
-| `beginBrowserProtectionSetup` | `{ replaceForeign, safeSearch }` |
-| `requestBrowserProtectionEnd` | —                                |
-| `releaseBrowserProtection`    | —                                |
-
-`browserProtection` is `{ phase: inactive|active|waitingForFullUnlock|readyForRelease|releaseInProgress, fullUnlockDelay, remainingDelay?, enforcesSafeSearch, browsers: [{ id, name, applied }], issues: [{ code, message }] }`.
-
-If another program already set a policy that Hard Pause needs, `beginBrowserProtectionSetup` without `replaceForeign` returns `{ error: { code: "foreign_policies", message, foreignPolicies: [{ browser, policy, value }] } }`. The UI lists them and asks before it sends `replaceForeign: true`.
 
 Device sync uses `syncStatus` `{ looking }`, `beginPairing` `{ id }`, `confirmPairing`, `cancelPairing` and `removeDevice` `{ id }`. Each returns `{ sync }`; `core/engine/src/sync.rs` defines it.
 

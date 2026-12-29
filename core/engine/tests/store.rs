@@ -4,8 +4,8 @@ use hard_pause_engine::store::memory::{MemoryFiles, MemorySecrets};
 use hard_pause_engine::store::{
     require_safe_uninstall, Anchor, ProtectedFile, SecretItem, SecretStore, StateStore,
 };
-use hard_pause_engine::{json, Error, RequestKind, State, StateStorage};
-use support::{draft, named, reading};
+use hard_pause_engine::{json, Engine, EngineConfig, Error, RequestKind, State, StateStorage};
+use support::{draft, named, reading, CountingNotifier, FakeClock, FakeEnforcer};
 
 type Store = StateStore<MemorySecrets, MemoryFiles>;
 
@@ -287,6 +287,36 @@ fn failed_primary_write_keeps_the_journal_for_recovery() {
     ));
     assert!(file(&files, ProtectedFile::Pending).is_some());
     assert_eq!(store.load().unwrap(), candidate);
+}
+
+/// The first plan of a new installation, such as one from a paired device, when the hosts
+/// file cannot be changed at that moment.
+#[test]
+fn first_commit_finishes_after_enforcement_failed_once() {
+    let (store, _, files) = store();
+    let mut plans = State::default();
+    let block = plans.create(&named("Base", &["base.example"])).unwrap();
+    plans
+        .activate(block.id, block.revision, &reading(0.0))
+        .unwrap();
+    let enforcer = FakeEnforcer::default();
+    let clock = FakeClock::at(0.0);
+    let mut engine = Engine::new(
+        store,
+        enforcer.clone(),
+        clock.clone(),
+        CountingNotifier::default(),
+        EngineConfig::default(),
+    )
+    .unwrap();
+    enforcer.inner.borrow_mut().apply_failures = 1;
+    engine.synchronize(|_, _| Some(plans.clone())).unwrap_err();
+
+    clock.set(1.0);
+    let status = engine.protection_status();
+    assert_eq!(status.issues, []);
+    assert!(engine.state().has_active_blocks());
+    assert!(file(&files, ProtectedFile::Primary).is_some());
 }
 
 #[test]

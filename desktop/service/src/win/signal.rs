@@ -26,8 +26,8 @@ use crate::wake::Wake;
 const EVENT_SDDL: &str = "O:SYD:P(A;;GA;;;SY)(A;;0x00120000;;;AU)";
 const SYSTEM_ONLY_SDDL: &str = "O:SYD:P(A;;GA;;;SY)";
 
-/// Pulses `Global\HardPause.RulesChanged`, marks the rules dirty for browser protection
-/// and wakes the agent keeper. Clones share one event.
+/// Pulses `Global\HardPause.RulesChanged`, marks the rules dirty and
+/// wakes the agent keeper. Clones share one event.
 #[derive(Clone)]
 pub struct RulesChanged(Arc<Shared>);
 

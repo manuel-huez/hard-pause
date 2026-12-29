@@ -3,9 +3,7 @@ import {
   AdultDatabase,
   AgentStatus,
   AppInfo,
-  BrowserProtection,
   type Draft,
-  ForeignPolicy,
   type Phase,
   type Snapshot,
   ScreenTime,
@@ -76,13 +74,11 @@ const WireSnapshot = Schema.Struct({
 
 const WireReply = Schema.Struct({
   snapshot: Schema.optional(Schema.Unknown),
-  browserProtection: Schema.optional(Schema.Unknown),
   sync: Schema.optional(Schema.Unknown),
   error: Schema.optional(
     Schema.Struct({
       code: Schema.String,
       message: Schema.optional(Schema.String),
-      foreignPolicies: Schema.optional(Schema.Array(ForeignPolicy)),
     }),
   ),
 });
@@ -172,7 +168,6 @@ const reply = (input: unknown) =>
             new BackendError({
               code: value.error.code,
               message: value.error.message ?? 'Protection reported a problem.',
-              foreignPolicies: value.error.foreignPolicies,
             }),
           ),
     ),
@@ -183,14 +178,6 @@ export const decodeSnapshotReply = (input: unknown): Effect.Effect<Snapshot, Bac
   reply(input).pipe(
     Effect.flatMap((value) => decode(WireSnapshot, 'service')(value.snapshot)),
     Effect.flatMap(snapshotOf),
-  );
-
-/** A browser protection reply: `{browserProtection}` or `{error}`. */
-export const decodeBrowserProtectionReply = (input: unknown) =>
-  reply(input).pipe(
-    Effect.flatMap((value) =>
-      decode(BrowserProtection, 'browser protection')(value.browserProtection),
-    ),
   );
 
 /** A device sync reply: `{sync}` or `{error}`. */

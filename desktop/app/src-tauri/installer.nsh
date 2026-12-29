@@ -3,7 +3,7 @@
 ; - First install: the app enrolls the user and installs the service (setup screen).
 ; - Update: the service runs this installer silently as SYSTEM. The service is stopped
 ;   before files are replaced, then registered again with the new programs.
-; - Uninstall: refused while any block or browser protection is not inactive.
+; - Uninstall: refused while any block is not inactive.
 
 !define HP_SERVICE "$INSTDIR\hard-pause-service.exe"
 !define HP_CLI "$INSTDIR\hard-pause.exe"
@@ -72,7 +72,7 @@
   Pop $0
   Pop $1
   ${If} $0 == 3
-    MessageBox MB_ICONSTOP|MB_OK "Hard Pause protection is still active. End your plans and browser protection in Hard Pause, wait for the full unlock, then uninstall." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_OK "Hard Pause protection is still active. End your plans in Hard Pause, wait for the full unlock, then uninstall." /SD IDOK
     Pop $1
     Pop $0
     Abort

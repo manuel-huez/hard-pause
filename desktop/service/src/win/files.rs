@@ -10,7 +10,6 @@ use std::path::Path;
 
 use hard_pause_desktop::names::ENROLLMENT_FILE;
 use hard_pause_desktop::security::SecurityDescriptor;
-use hard_pause_engine::browser_protection::STATE_FILE_NAME;
 use hard_pause_engine::store::BACKUP_PREFIX;
 use hard_pause_engine::Error;
 
@@ -74,13 +73,7 @@ enum Writers {
 fn is_own_entry(name: &str) -> bool {
     matches!(
         name,
-        PRIMARY_FILE
-            | PENDING_FILE
-            | STATE_FILE_NAME
-            | ENROLLMENT_FILE
-            | BACKUPS_DIR
-            | UPDATES_DIR
-            | SYNC_DIR
+        PRIMARY_FILE | PENDING_FILE | ENROLLMENT_FILE | BACKUPS_DIR | UPDATES_DIR | SYNC_DIR
     ) || (name.starts_with('.') && name.ends_with(".tmp"))
         || [BACKUP_PREFIX, "recovered-", "HardPause-update-"]
             .iter()

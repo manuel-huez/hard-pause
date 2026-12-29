@@ -148,12 +148,6 @@ const fillPlan = (play: AppPlay, goal: string) =>
     yield* play.click('Continue');
   });
 
-const turnOnPolicies = (play: AppPlay) =>
-  Effect.gen(function* () {
-    yield* play.click(planButton('Turn on'));
-    yield* play.click('Replace and turn on');
-  });
-
 it.layer(AppTest, { buildPerTest: true })('Plan rules', (it) => {
   it.effect('a break can be cancelled, and the plan can only be ended during a break', () =>
     Effect.gen(function* () {
@@ -248,41 +242,17 @@ it.layer(AppTest, { buildPerTest: true })('Plan rules', (it) => {
     }),
   );
 
-  it.effect('a Hard Pause plan needs browser policies, and has no breaks', () =>
+  it.effect('a Hard Pause plan has no breaks', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, {});
       yield* fillPlan(play, 'Stay away');
       yield* play.click('Hard Pause');
-      yield* play.click(HtmlLocator.role('button', { name: /^Start plan/ }));
-      yield* play.expect(Locator.text('Turn on browser policies?')).toExist();
-      yield* turnOnPolicies(play);
       yield* play.click(HtmlLocator.role('button', { name: /^Start plan/ }));
       yield* play.expect(Locator.text('Active')).toExist();
       yield* play.expect(planButton('Request a break from plan Stay away')).toBeAbsent();
 
-      // The policies stay on while the plan needs them.
-      yield* play.click(planButton('Settings'));
-      yield* play.expect(planButton('Remove browser policies')).toBeAbsent();
-      yield* play.click(planButton('Plans'));
       yield* play.click(planButton('Request to end for plan Stay away'));
       yield* play.expect(Locator.text('Plan ends in 7d 0h')).toExist();
-    }),
-  );
-
-  it.effect('a Hard Pause plan does not start while the browser policies are ending', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, {});
-      yield* fillPlan(play, 'Stay away');
-      yield* play.click('Hard Pause');
-      yield* play.click('Save for later');
-      yield* play.click(planButton('Settings'));
-      yield* play.click(planButton('Turn on browser policies'));
-      yield* turnOnPolicies(play);
-      yield* play.click(planButton('Remove browser policies'));
-      yield* play.expect(Locator.text('Ready to remove')).toExist();
-      yield* play.click(planButton('Plans'));
-      yield* play.click(planButton('Start plan Stay away'));
-      yield* play.expect(Locator.text('You cannot start this plan yet')).toExist();
     }),
   );
 });

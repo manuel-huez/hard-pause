@@ -116,36 +116,6 @@ export const AdultDatabase = Schema.Struct({
 });
 export type AdultDatabase = typeof AdultDatabase.Type;
 
-export const BrowserProtectionPhase = Schema.Literals([
-  'inactive',
-  'active',
-  'waitingForFullUnlock',
-  'readyForRelease',
-  'releaseInProgress',
-]);
-export type BrowserProtectionPhase = typeof BrowserProtectionPhase.Type;
-
-export const ForeignPolicy = Schema.Struct({
-  browser: Schema.String,
-  policy: Schema.String,
-  value: Schema.String,
-});
-export type ForeignPolicy = typeof ForeignPolicy.Type;
-
-/** On Windows: browser policies that the service owns. */
-export const BrowserProtection = Schema.Struct({
-  phase: BrowserProtectionPhase,
-  /** 0 means protection ends with its last dependent plan. */
-  fullUnlockDelay: Schema.Number,
-  remainingDelay: Schema.optional(Schema.Number),
-  enforcesSafeSearch: Schema.Boolean,
-  browsers: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String, applied: Schema.Boolean }),
-  ),
-  issues: Schema.Array(Issue),
-});
-export type BrowserProtection = typeof BrowserProtection.Type;
-
 export const WebsiteEntries = Schema.Struct({
   restricted: Schema.Array(Schema.String),
   allowed: Schema.Array(Schema.String),
@@ -154,7 +124,14 @@ export type WebsiteEntries = typeof WebsiteEntries.Type;
 
 /** On Mac: Screen Time with a private code that the service keeps. */
 export const ScreenTime = Schema.Struct({
-  phase: Schema.Literals(['pendingSetup', ...BrowserProtectionPhase.literals]),
+  phase: Schema.Literals([
+    'inactive',
+    'pendingSetup',
+    'active',
+    'waitingForFullUnlock',
+    'readyForRelease',
+    'releaseInProgress',
+  ]),
   /** 0 means protection ends with its last dependent plan. */
   fullUnlockDelay: Schema.Number,
   remainingDelay: Schema.optional(Schema.Number),

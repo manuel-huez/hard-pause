@@ -94,7 +94,6 @@ export type ProtectionAction =
   | { readonly kind: 'retryBrowsers' }
   | { readonly kind: 'screenTimeOff' }
   | { readonly kind: 'screenTimeUnchecked'; readonly message: string }
-  | { readonly kind: 'browserPolicies'; readonly message: string }
   | { readonly kind: 'enableLogin' };
 
 /** Whether Screen Time protection is really on. `none`: not set up, not on a Mac, or ending. */
@@ -141,10 +140,6 @@ export const protectionStatus = (model: Model): ProtectionStatus => {
           : { kind: 'unreadableBrowser', warning },
     );
   }
-  const policyIssue = model.browserProtection?.issues[0];
-  if (policyIssue !== undefined) {
-    actions.push({ kind: 'browserPolicies', message: policyIssue.message });
-  }
   if (serviceVersion(model) === 'older') actions.push({ kind: 'updateProtection' });
   if (model.autostart !== true) actions.push({ kind: 'enableLogin' });
   return actions.length === 0 ? { kind: 'protected' } : { kind: 'needsAction', actions };
@@ -160,40 +155,23 @@ export const stillOn = (model: Model): string | undefined => {
   return parts.length === 0 ? undefined : `Still working: ${parts.join(' and ')}.`;
 };
 
-export const strongerRulesPhase = (model: Model) =>
-  isMac(model) ? model.screenTime?.phase : model.browserProtection?.phase;
-
-/** Screen Time protection or the browser policies are on their way out, so no plan can start with them. */
-export const strongerRulesEnding = (model: Model): boolean => {
-  const phase = strongerRulesPhase(model);
+/** Screen Time protection is on its way out, so no plan can start with it. */
+export const screenTimeEnding = (model: Model): boolean => {
+  const phase = model.screenTime?.phase;
   return (
-    !lockdownReady(model) &&
-    (phase === 'waitingForFullUnlock' ||
-      phase === 'readyForRelease' ||
-      phase === 'releaseInProgress')
+    phase === 'waitingForFullUnlock' || phase === 'readyForRelease' || phase === 'releaseInProgress'
   );
 };
 
-export const endingText = (model: Model): string => {
-  const [name, it] = isMac(model)
-    ? ['Screen Time protection is', 'it']
-    : ['The browser policies are', 'them'];
-  return strongerRulesPhase(model) === 'waitingForFullUnlock'
-    ? `${name} ending. When the wait is over, remove ${it} in Settings. Then start this plan.`
-    : `${name} ending. Remove ${it} in Settings first, then start this plan.`;
-};
+export const endingText = (model: Model): string =>
+  model.screenTime?.phase === 'waitingForFullUnlock'
+    ? 'Screen Time protection is ending. When the wait is over, remove it in Settings. Then start this plan.'
+    : 'Screen Time protection is ending. Remove it in Settings first, then start this plan.';
 
 /** Whether a plan with this protection can start now, or can ask for the setup it needs. */
 export const canStartNow = (model: Model, plan: { readonly protectionMode: ProtectionMode }) =>
-  plan.protectionMode !== 'lockdown' || !strongerRulesEnding(model);
+  plan.protectionMode !== 'lockdown' || !screenTimeEnding(model);
 
-/** A Hard Pause plan needs Screen Time or browser policies on, as the service checks on start. */
-export const lockdownReady = (model: Model): boolean => {
-  if (isMac(model)) return model.screenTime?.phase === 'active';
-  const protection = model.browserProtection;
-  return (
-    protection !== undefined &&
-    (protection.phase === 'active' ||
-      (protection.phase === 'waitingForFullUnlock' && protection.fullUnlockDelay > 0))
-  );
-};
+/** On Mac, a Hard Pause plan needs Screen Time on, as the service checks on start. */
+export const lockdownReady = (model: Model): boolean =>
+  !isMac(model) || model.screenTime?.phase === 'active';

@@ -5,7 +5,6 @@ import {
   decodeAdultDatabase,
   decodeAgentStatus,
   decodeAppInfo,
-  decodeBrowserProtectionReply,
   decodeScreenTime,
   decodeScreenTimeOutcome,
   decodeSnapshotReply,
@@ -71,49 +70,33 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
         Effect.map(Effect.option(effect), Option.getOrUndefined);
 
       const appInfo = Effect.flatMap(backend.appInfo, decodeAppInfo);
-      const onlyOn = <A>(platform: 'mac' | 'windows', effect: Effect.Effect<A, BackendError>) =>
+      const onlyOnMac = <A>(effect: Effect.Effect<A, BackendError>) =>
         Effect.flatMap(optional(appInfo), (info) =>
-          info?.platform === platform ? optional(effect) : Effect.succeed(undefined),
+          info?.platform === 'mac' ? optional(effect) : Effect.succeed(undefined),
         );
 
       const refresh = (looking: boolean) =>
         Effect.gen(function* () {
-          const [
-            list,
-            agent,
-            autostart,
-            info,
-            browserProtection,
-            screenTime,
-            adultDb,
-            sync,
-            setupCompleted,
-          ] = yield* Effect.all(
-            [
-              Effect.result(service('list')),
-              optional(Effect.flatMap(backend.agentStatus, decodeAgentStatus)),
-              optional(backend.autostartGet),
-              optional(appInfo),
-              onlyOn(
-                'windows',
-                backend
-                  .serviceCall('browserProtectionStatus')
-                  .pipe(Effect.flatMap(decodeBrowserProtectionReply)),
-              ),
-              onlyOn(
-                'mac',
-                Effect.result(Effect.flatMap(backend.screenTimeStatus, decodeScreenTime)),
-              ),
-              optional(Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase)),
-              optional(
-                backend
-                  .serviceCall('syncStatus', { looking })
-                  .pipe(Effect.flatMap(decodeSyncReply)),
-              ),
-              backend.setupCompleted,
-            ],
-            { concurrency: 'unbounded' },
-          );
+          const [list, agent, autostart, info, screenTime, adultDb, sync, setupCompleted] =
+            yield* Effect.all(
+              [
+                Effect.result(service('list')),
+                optional(Effect.flatMap(backend.agentStatus, decodeAgentStatus)),
+                optional(backend.autostartGet),
+                optional(appInfo),
+                onlyOnMac(
+                  Effect.result(Effect.flatMap(backend.screenTimeStatus, decodeScreenTime)),
+                ),
+                optional(Effect.flatMap(backend.adultDbStatus, decodeAdultDatabase)),
+                optional(
+                  backend
+                    .serviceCall('syncStatus', { looking })
+                    .pipe(Effect.flatMap(decodeSyncReply)),
+                ),
+                backend.setupCompleted,
+              ],
+              { concurrency: 'unbounded' },
+            );
           const at = yield* Clock.currentTimeMillis;
           const state = list._tag === 'Success' ? 'ready' : serviceState(list.failure);
           return Message.Refreshed({
@@ -124,7 +107,6 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
             agent,
             autostart,
             appInfo: info,
-            browserProtection,
             screenTime: screenTime?._tag === 'Success' ? screenTime.success : undefined,
             screenTimeError:
               screenTime?._tag === 'Failure' ? screenTime.failure.message : undefined,
@@ -177,31 +159,6 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
           );
         }).pipe(Effect.catch((error: BackendError) => failed(messageOf(error))));
 
-      const browserProtection = (
-        request: Extract<Request, { readonly _tag: 'BrowserProtection' }>,
-      ) => {
-        const [op, payload] =
-          request.op === 'begin'
-            ? [
-                'beginBrowserProtectionSetup',
-                { replaceForeign: request.replaceForeign, safeSearch: request.safeSearch },
-              ]
-            : request.op === 'requestEnd'
-              ? ['requestBrowserProtectionEnd', {}]
-              : ['releaseBrowserProtection', {}];
-        return backend.serviceCall(op, payload).pipe(
-          Effect.flatMap(decodeBrowserProtectionReply),
-          Effect.map((value) => Message.BrowserProtectionChanged({ value })),
-          Effect.catch((error: BackendError) =>
-            Effect.succeed(
-              error.code === 'foreign_policies' && error.foreignPolicies !== undefined
-                ? Message.BrowserProtectionConflict({ foreign: error.foreignPolicies })
-                : Message.HostDone({ message: error.message }),
-            ),
-          ),
-        );
-      };
-
       return ({ request }: { readonly request: Request }): Effect.Effect<Message> => {
         switch (request._tag) {
           case 'Refresh':
@@ -243,8 +200,6 @@ export class Call extends Command.Service<Call>()('hardpause/Call', {
                 Effect.succeed(Message.HostDone({ message: error.message })),
               ),
             );
-          case 'BrowserProtection':
-            return browserProtection(request);
           case 'Sync':
             return backend
               .serviceCall(request.op, request.id === undefined ? {} : { id: request.id })

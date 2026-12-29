@@ -300,9 +300,10 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         let primary_exists = primary.is_some();
         let base_digest = match primary {
             Some((stored, _)) => stored.digest,
-            None => json::digest(&self.empty_state_if_never_committed(false)?)?,
+            // An earlier first commit may not have finished; this one replaces it.
+            None => json::digest(&self.empty_state_if_never_committed(true)?)?,
         };
-        if let Some(anchor) = self.read_anchor()? {
+        if let Some(anchor) = self.read_anchor()?.filter(|_| primary_exists) {
             if anchor.current_digest.as_ref() != Some(&base_digest) {
                 return Err(Error::UnreadableState(
                     "the primary protected state does not match the secret anchor".to_owned(),

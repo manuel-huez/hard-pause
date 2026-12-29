@@ -2,7 +2,6 @@
 //! of each system supplies storage, secrets, enforcement, clock and signals through traits.
 
 pub mod browser;
-pub mod browser_protection;
 pub mod engine;
 mod error;
 pub mod hosts;
