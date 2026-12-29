@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Return the error from window.hide() so the caller can report failure."},{"id":"i2","verdict":"swallowed","advice":"Return the error from app.set_activation_policy() so the caller can report failure."}]}

@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"handled","advice":""},{"id":"i2","verdict":"swallowed","advice":"Return the SetEvent error from rules_changed so callers can detect a missed notification."},{"id":"i3","verdict":"swallowed","advice":"Return the ResetEvent error from rules_changed so callers can detect a failed reset."}]}

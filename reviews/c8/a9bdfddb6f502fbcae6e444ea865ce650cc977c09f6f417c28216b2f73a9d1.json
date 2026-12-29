@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"handled","advice":""},{"id":"i2","verdict":"swallowed","advice":"Return directory entry errors from list_backups instead of silently omitting backups."}]}

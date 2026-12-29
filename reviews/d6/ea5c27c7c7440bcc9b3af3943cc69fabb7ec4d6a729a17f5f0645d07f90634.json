@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Return the EnumWindows error from visible_windows so callers cannot mistake partial results for all windows."}]}

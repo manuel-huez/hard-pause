@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"excuse","advice":"Delete the dead_code suppression if the check passes without it; otherwise remove unused code."}]}
