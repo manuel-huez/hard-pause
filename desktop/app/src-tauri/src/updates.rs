@@ -17,6 +17,8 @@ use crate::service::{self, HostError};
 /// The release update key (Tauri updater format). Without it, updates are off.
 pub const PUBLIC_KEY: Option<&str> = option_env!("HARD_PAUSE_UPDATE_PUBKEY");
 const OVERALL: Duration = Duration::from_secs(300);
+/// An update that works closes this app much sooner.
+const RESTART: Duration = Duration::from_secs(90);
 const TOO_LONG: &str = "This step took too long. Keep Hard Pause open and try again.";
 
 #[derive(Serialize)]
@@ -182,9 +184,13 @@ async fn run(app: &AppHandle, folder: &Path, step: &mut Step) -> Result<(), Host
     .await?;
 
     *step = Step::Restart;
-    // The installer replaces and restarts Hard Pause; the service starts it again.
+    // The installer closes and replaces Hard Pause; the service starts it again.
     emit(app, Step::Restart, "running", None, None);
-    Ok(())
+    tokio::time::sleep(RESTART).await;
+    Err(HostError::new(
+        "update_failed",
+        "The update was not installed. Your plans did not change. Try again.",
+    ))
 }
 
 /// The path as the service compares it: no `\\?\` prefix and no trailing `\`.

@@ -151,7 +151,8 @@ fn start(
         .skip(1)
         .map(|value| value.to_string_lossy().into_owned())
         .collect();
-    if !arguments.is_empty() {
+    let installed = !arguments.is_empty();
+    if installed {
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         match args::parse_enrollment(&arguments) {
             Ok(enrollment) => {
@@ -191,6 +192,7 @@ fn start(
                     enrollment.approved_clients[0].path.clone(),
                     enrollment.enrolled_sid.clone(),
                     wake,
+                    installed,
                 );
                 server::serve(
                     runtime.clone(),
