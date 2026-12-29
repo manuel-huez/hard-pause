@@ -38,7 +38,9 @@ use hard_pause_agent::{
 };
 use hard_pause_engine::model::Snapshot;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(target_os = "macos")]
+use tauri::WindowEvent;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 #[cfg(windows)]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
@@ -84,7 +86,7 @@ struct AppState {
     agent: Mutex<Option<AgentHandle>>,
     live: Mutex<Live>,
     tray: Mutex<Option<Tray>>,
-    /// A link that arrived before the UI could listen.
+    /// Where the window goes when its page has loaded.
     pending_route: Mutex<Option<Navigate>>,
     update: tokio::sync::Mutex<()>,
     #[cfg(target_os = "macos")]
@@ -131,23 +133,32 @@ fn local_data(app: &AppHandle) -> PathBuf {
         .join("HardPause")
 }
 
+/// Opens the main window, or brings it to the front.
 fn show_window(app: &AppHandle) {
+    // The Dock shows the app only while its window is open.
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window(MAIN) {
-        // The Dock shows the app only while its window is open.
-        #[cfg(target_os = "macos")]
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        return;
     }
+    let app = app.clone();
+    // On Windows, a window made on the main thread blocks forever.
+    std::thread::spawn(move || {
+        let window = WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0])
+            .and_then(|builder| builder.build());
+        if let Ok(window) = window {
+            let _ = window.set_focus();
+        }
+    });
 }
 
-/// Hides to the tray; browser checks keep running.
-fn hide_window(app: &AppHandle) {
+/// Closes the window with its page, so that only the tray and the browser checks run.
+fn close_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.hide();
-        #[cfg(target_os = "macos")]
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        let _ = window.destroy();
     }
 }
 
@@ -177,10 +188,6 @@ fn show_message(app: &AppHandle, label: &str, query: &str) {
                 let _ = window.navigate(url);
             }
         }
-        // Cmd+W only hides it.
-        if !window.is_visible().unwrap_or(true) {
-            let _ = window.show();
-        }
         return;
     }
     let page = WebviewUrl::App(format!("index.html?{query}").into());
@@ -199,7 +206,6 @@ fn show_message(app: &AppHandle, label: &str, query: &str) {
 
 fn close_message(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
-        // `close` only hides windows here.
         let _ = window.destroy();
     }
 }
@@ -210,8 +216,15 @@ fn close_notice(app: AppHandle) {
 }
 
 fn navigate(app: &AppHandle, route: Navigate) {
+    if app.get_webview_window(MAIN).is_some() {
+        let _ = app.emit("navigate", route);
+    } else {
+        *app.state::<AppState>()
+            .pending_route
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(route);
+    }
     show_window(app);
-    let _ = app.emit("navigate", route);
 }
 
 fn open_links(app: &AppHandle, links: impl IntoIterator<Item = String>) {
@@ -332,11 +345,8 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
     let handle = app.clone();
     spawn_loop("service-poll", move || loop {
         refresh(&handle, false);
-        let visible = handle
-            .get_webview_window(MAIN)
-            .and_then(|window| window.is_visible().ok())
-            .unwrap_or(false);
-        std::thread::sleep(Duration::from_secs(if visible { 2 } else { 10 }));
+        let open = handle.get_webview_window(MAIN).is_some();
+        std::thread::sleep(Duration::from_secs(if open { 2 } else { 10 }));
     });
 
     let handle = app.clone();
@@ -415,7 +425,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             if is_protected()
                 && app.state::<AppState>().policy.browser_rules() != BrowserRules::None
             {
-                hide_window(app);
+                close_window(app);
             } else {
                 app.exit(0);
             }
@@ -727,7 +737,15 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     {
-        builder = builder.menu(mac::app_menu);
+        builder = builder
+            .menu(mac::app_menu)
+            .on_window_event(|window, event| {
+                if window.label() == MAIN && matches!(event, WindowEvent::Destroyed) {
+                    let _ = window
+                        .app_handle()
+                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                }
+            });
     }
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
@@ -787,7 +805,6 @@ fn main() {
             app.deep_link().on_open_url(move |event| {
                 open_links(&links, event.urls().into_iter().map(String::from));
             });
-            // A link that started the app waits until the page has loaded.
             let first = app
                 .deep_link()
                 .get_current()
@@ -796,18 +813,17 @@ fn main() {
                 .unwrap_or_default()
                 .into_iter()
                 .find_map(|link| routes::route(link.as_str()));
-            *app.state::<AppState>()
-                .pending_route
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = first.clone();
-            if !background || first.is_some() {
+            if let Some(route) = first {
+                navigate(&handle, route);
+            } else if !background {
                 show_window(&handle);
             }
             start_agent(&handle);
             Ok(())
         })
         .on_page_load(|webview, payload| {
-            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+            if webview.label() != MAIN || payload.event() != tauri::webview::PageLoadEvent::Finished
+            {
                 return;
             }
             let app = webview.app_handle().clone();
@@ -823,14 +839,6 @@ fn main() {
                     std::thread::sleep(Duration::from_secs(1));
                     let _ = app.emit("navigate", route);
                 });
-            }
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if is_protected() {
-                    api.prevent_close();
-                    hide_window(window.app_handle());
-                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -864,6 +872,15 @@ fn main() {
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen { .. } = event {
             show_window(app);
+        }
+        // The last window closed; the tray and the browser checks keep running.
+        if let RunEvent::ExitRequested {
+            code: None, api, ..
+        } = &event
+        {
+            if is_protected() {
+                api.prevent_exit();
+            }
         }
         if let RunEvent::Exit = event {
             if let Some(agent) = app

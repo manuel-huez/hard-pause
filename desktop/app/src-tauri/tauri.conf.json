@@ -18,7 +18,8 @@
         "minWidth": 760,
         "minHeight": 520,
         "center": true,
-        "visible": false,
+        "create": false,
+        "backgroundColor": "#1c1d29",
         "theme": "Dark"
       }
     ],

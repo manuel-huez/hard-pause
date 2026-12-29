@@ -115,7 +115,7 @@ Limits:
 - HTTPS uses the pure-Rust graviola provider, which needs an x86_64 CPU from about 2014
   (AVX2, ADX, BMI2). On older CPUs the list download, site ratings and updates are off.
 - The tray menu has "Quit Hard Pause"; while blocks have browser rules, or while the
-  rules are unknown, it only hides the window.
+  rules are unknown, it only closes the window.
 - The adult website list (`%LOCALAPPDATA%\HardPause\AdultWebsites`) and the saved
   rules are in the user's folder. The app checks the list on load like a download, but
   the user can edit both files. The service's hosts and IP rules do not depend on them.
