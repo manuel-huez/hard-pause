@@ -33,6 +33,12 @@
       Pop $0
       Abort
     ${EndIf}
+    ; The Tauri installer closes the app with the Restart Manager, which cannot close
+    ; programs of another session than the service's.
+    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM HardPause.exe'
+    Pop $0
+    Pop $1
+    Sleep 1000
   ${EndIf}
   Pop $1
   Pop $0

@@ -1,5 +1,6 @@
 //! Keeps the app (the browser agent) running in the enrolled user's console session
-//! while browser rules apply. Checks every 10 seconds and when a session changes.
+//! while browser rules apply, and once after an installation or update, which closes it.
+//! Checks every 10 seconds and when a session changes.
 
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
@@ -20,10 +21,16 @@ use crate::wake::Wake;
 
 const INTERVAL: Duration = Duration::from_secs(10);
 
-pub fn spawn(runtime: Arc<Runtime>, app: String, enrolled_sid: String, wake: Arc<Wake>) {
+pub fn spawn(
+    runtime: Arc<Runtime>,
+    app: String,
+    enrolled_sid: String,
+    wake: Arc<Wake>,
+    mut installed: bool,
+) {
     std::thread::spawn(move || loop {
         wake.wait(INTERVAL);
-        if !runtime.browser_rules_apply() {
+        if !installed && !runtime.browser_rules_apply() {
             continue;
         }
         let Some((session, token)) = console_user() else {
@@ -32,7 +39,11 @@ pub fn spawn(runtime: Arc<Runtime>, app: String, enrolled_sid: String, wake: Arc
         let token_handle = HANDLE(token.as_raw_handle());
         let enrolled =
             token_user_sid(token_handle).is_some_and(|sid| sid.eq_ignore_ascii_case(&enrolled_sid));
-        if !enrolled || runs_in_session(&app, session) {
+        if !enrolled {
+            continue;
+        }
+        installed = false;
+        if runs_in_session(&app, session) {
             continue;
         }
         match launch(&token, &app) {
