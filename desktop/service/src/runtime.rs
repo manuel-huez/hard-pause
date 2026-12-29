@@ -279,24 +279,14 @@ impl Runtime {
     }
 
     /// Holds the in-memory update gate until the installer stops this service, or ends
-    /// while it still runs. The service must be healthy, but blocks may be active: hosts
-    /// entries and IP filters persist while the installer replaces the service. Screen
-    /// Time must not be in the middle of a setup or a release.
+    /// while it still runs. Blocks may be active: the saved state, hosts entries and IP
+    /// filters persist while the installer replaces the service. A protection problem does
+    /// not refuse the update, because the update can be its fix. Screen Time must not be in
+    /// the middle of a setup or a release.
     pub fn begin_update(&self) -> Result<(), Error> {
         self.with_core(|core| {
-            let engine = core
-                .engine
-                .as_mut()
-                .map_err(|detail| Error::UnreadableState(detail.clone()))?;
             if core.update_in_progress || core.removed {
                 return Err(Error::UpdateInProgress);
-            }
-            let snapshot = engine.list();
-            let healthy = snapshot.protection.is_enforcing
-                && snapshot.protection.last_applied_at.is_some()
-                && snapshot.protection.issues.is_empty();
-            if !healthy {
-                return Err(Error::UpdateUnavailable);
             }
             core.protection.require_safe_update()?;
             core.update_in_progress = true;

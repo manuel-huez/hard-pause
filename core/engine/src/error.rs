@@ -78,7 +78,7 @@ impl fmt::Display for Error {
                 f.write_str("Your plans have too many rules together. Remove some rules.")
             }
             Self::UpdateUnavailable => {
-                f.write_str("Protection has a problem, so Hard Pause cannot update now.")
+                f.write_str("Finish the Screen Time setup or removal first, then update.")
             }
             Self::UpdateInProgress => {
                 f.write_str("Another Hard Pause update is already in progress.")

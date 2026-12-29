@@ -190,14 +190,14 @@ impl Protection {
     }
 
     /// An update may run while Screen Time protection is active, but not in the middle of
-    /// a setup or a release.
+    /// a setup or a release. An update can fix a state that this version cannot read.
     pub fn require_safe_update(&self) -> Result<(), Error> {
-        let engine = self.engine.as_ref().map_err(|error| error.clone())?;
-        match engine.state().phase {
-            StoredPhase::Inactive | StoredPhase::Active | StoredPhase::WaitingForFullUnlock => {
+        match self.engine.as_ref().map(|engine| engine.state().phase) {
+            Err(_)
+            | Ok(StoredPhase::Inactive | StoredPhase::Active | StoredPhase::WaitingForFullUnlock) => {
                 Ok(())
             }
-            _ => Err(Error::UpdateUnavailable),
+            Ok(_) => Err(Error::UpdateUnavailable),
         }
     }
 
