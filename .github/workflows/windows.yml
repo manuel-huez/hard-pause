@@ -43,6 +43,43 @@ jobs:
         id: pre_push_ui_test
         working-directory: desktop/app/ui
         run: npm test
+      - name: TEMPORARY measure the closed window
+        shell: pwsh
+        run: |
+          cargo build --locked -p hard-pause-app
+          $exe = "target/debug/HardPause.exe"
+          function Show($label) {
+            $before = @{}; $all = Get-Process HardPause, msedgewebview2 -ErrorAction SilentlyContinue
+            foreach ($p in $all) { $before[$p.Id] = $p.TotalProcessorTime.TotalSeconds }
+            Start-Sleep 10
+            Write-Host "== $label"
+            foreach ($p in Get-Process HardPause, msedgewebview2 -ErrorAction SilentlyContinue) {
+              $cpu = ($p.TotalProcessorTime.TotalSeconds - $before[$p.Id]) * 10
+              Write-Host ("{0} {1} one-core cpu {2:n1}% memory {3:n0} MB window '{4}'" -f $p.Name, $p.Id, $cpu, ($p.WorkingSet64 / 1MB), $p.MainWindowTitle)
+            }
+          }
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+            [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$env:RUNNER_TEMP/$name.png")
+          }
+          $app = Start-Process $exe --background -PassThru; Start-Sleep 5
+          Show 'started in the tray'
+          Start-Process $exe; Start-Sleep 8
+          Show 'window open'; Shot 'open'
+          $app.Refresh(); Write-Host "close sent: $($app.CloseMainWindow())"; Start-Sleep 5
+          Show 'window closed'
+          Start-Process $exe; Start-Sleep 8
+          Show 'window open again'; Shot 'again'
+          $app.Refresh(); Write-Host "still running: $(-not $app.HasExited)"
+          Stop-Process -Name HardPause -Force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-shots
+          path: ${{ runner.temp }}/*.png
+          retention-days: 1
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p hard-pause-service -p hard-pause-cli
