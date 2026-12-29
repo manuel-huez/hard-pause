@@ -70,3 +70,36 @@ jobs:
       - name: Test the installed service
         shell: pwsh
         run: desktop/scripts/e2e.ps1 -BinDir "$env:RUNNER_TEMP/windows-binaries"
+  update-trial:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: TEMPORARY update 0.3.7 to 0.3.8 as the service does
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TO: 0.3.8
+        run: |
+          gh release download v0.3.7 -R manuel-huez/hard-pause -p '*setup.exe' -D $env:RUNNER_TEMP
+          gh release download v$env:TO -R manuel-huez/hard-pause -p '*setup.exe' -D $env:RUNNER_TEMP
+          $dir = "$env:ProgramFiles\HardPause"
+          Start-Process "$env:RUNNER_TEMP\HardPause_0.3.7_x64-setup.exe" /S -Wait
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          & "$dir\hard-pause-service.exe" install --enroll-sid $sid --client "$dir\HardPause.exe" --client "$dir\hard-pause.exe"
+          Start-Process "$dir\HardPause.exe"; Start-Sleep 8
+          function State($at) {
+            $p = Get-Process HardPause -ErrorAction SilentlyContinue | Select-Object -First 1
+            "{0,4}s service {1} files {2} app {3} session {4} installer {5}" -f $at, (Get-Service HardPause).Status, (Get-Item "$dir\HardPause.exe").VersionInfo.ProductVersion, $p.Id, $p.SessionId, [bool](Get-Process HardPause_* -ErrorAction SilentlyContinue)
+          }
+          State 0
+          $a = New-ScheduledTaskAction -Execute "$env:RUNNER_TEMP\HardPause_$($env:TO)_x64-setup.exe" -Argument '/S'
+          Register-ScheduledTask trial -Action $a -User SYSTEM -RunLevel Highest | Out-Null
+          Start-ScheduledTask trial
+          $t = Get-Date; $last = ''
+          while (((Get-Date) - $t).TotalSeconds -lt 85) {
+            $now = [int]((Get-Date) - $t).TotalSeconds; $s = State $now
+            if ($s.Substring(5) -ne $last) { $s; $last = $s.Substring(5) }
+            Start-Sleep -Milliseconds 300
+          }
+          "installer result $((Get-ScheduledTaskInfo trial).LastTaskResult)"
+          Get-WinEvent -LogName Application -MaxEvents 60 | Where-Object { $_.ProviderName -match 'RestartManager|HardPause' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $($_.Properties.Value -join ' | ')" }
