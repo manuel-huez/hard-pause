@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"keep","advice":""},{"id":"i2","verdict":"keep","advice":""},{"id":"i3","verdict":"restates","advice":"Delete the comment on close; its signature already identifies the operation."}]}

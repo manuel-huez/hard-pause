@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"restates","advice":"Delete the comment and let the ended setup describe the cases."},{"id":"i2","verdict":"restates","advice":"Delete the comment and let the weaker setup describe the changes."},{"id":"i3","verdict":"keep","advice":""}]}
