@@ -310,9 +310,7 @@ fn first_commit_finishes_after_enforcement_failed_once() {
     )
     .unwrap();
     enforcer.inner.borrow_mut().apply_failures = 1;
-    engine
-        .synchronize(|_, _| Some(plans.clone()))
-        .unwrap_err();
+    engine.synchronize(|_, _| Some(plans.clone())).unwrap_err();
 
     clock.set(1.0);
     let status = engine.protection_status();

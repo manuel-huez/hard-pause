@@ -29,8 +29,7 @@ import {
   isBusy,
   isMac,
   lockdownReady,
-  strongerRulesEnding,
-  strongerRulesPhase,
+  screenTimeEnding,
 } from '../status.ts';
 import {
   button,
@@ -339,35 +338,27 @@ const modeCard = (h: H, editor: Editor, mode: 'softLock' | 'lockdown') => {
     );
 };
 
-/** Stronger website rules: Screen Time on Mac, browser policies on Windows. */
-const protectionPanel = (h: H, model: Model, editor: Editor) => {
+/** On Mac, a Hard Pause plan needs Screen Time. */
+const screenTimePanel = (h: H, model: Model, editor: Editor) => {
   const ready = lockdownReady(model);
-  const mac = isMac(model);
-  const name = mac ? 'Screen Time protection' : 'Browser policies';
-  const phase = strongerRulesPhase(model);
-  const ending = strongerRulesEnding(model);
+  const phase = model.screenTime?.phase;
   return h.div.class('policy-panel').children(
     h.div.class('summary-line').children(
-      h.span.class('strong icon-text').children(icon(h, 'shield'), h.span(name)),
+      h.span
+        .class('strong icon-text')
+        .children(icon(h, 'shield'), h.span('Screen Time protection')),
       ready
         ? h.span.class('accent icon-text').children(icon(h, 'check'), h.span('Ready'))
         : (phase === 'inactive' || phase === 'pendingSetup') &&
-            button(
-              h,
-              mac ? 'Set up' : 'Turn on',
-              mac ? Message.ClickedScreenTimeSetup() : Message.ClickedBrowserProtectionSetup(),
-              {
-                primary: editor.protectionMode === 'lockdown',
-                compact: true,
-                label: mac ? 'Set up Screen Time' : 'Turn on browser policies',
-              },
-            ),
+            button(h, 'Set up', Message.ClickedScreenTimeSetup(), {
+              primary: editor.protectionMode === 'lockdown',
+              compact: true,
+              label: 'Set up Screen Time',
+            }),
     ),
     muted(
       h,
-      mac
-        ? 'Hard Pause sets a Screen Time code and keeps it. Screen Time can also block your plan’s websites.'
-        : 'Browsers block your plan’s websites themselves, and private windows are off.',
+      'Hard Pause sets a Screen Time code and keeps it. Screen Time can also block your plan’s websites.',
     ),
     !ready &&
       h.p
@@ -375,7 +366,7 @@ const protectionPanel = (h: H, model: Model, editor: Editor) => {
         .children(
           editor.protectionMode === 'softLock'
             ? 'Optional for a Pause plan.'
-            : ending
+            : screenTimeEnding(model)
               ? endingText(model)
               : 'A Hard Pause plan needs this.',
         ),
@@ -442,7 +433,7 @@ const commitmentStep = (h: H, model: Model, editor: Editor) => {
           ? `The plan ends by itself after ${longDuration(editor.fixedDuration)}.`
           : 'The plan stays active until you request to end it and the wait is over.',
       ),
-    protectionPanel(h, model, editor),
+    isMac(model) && screenTimePanel(h, model, editor),
   );
 };
 

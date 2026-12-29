@@ -7,13 +7,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hard_pause_agent::screen_time::{self, Failure, ScreenTime, Website, WebsiteChanges, Websites};
-use hard_pause_engine::browser_protection::{WebsiteTargets, MAXIMUM_DELAY};
 use hard_pause_engine::ipc::Request;
 use hard_pause_engine::model::{Phase, ProtectionMode, Snapshot};
 use hard_pause_engine::screen_time::{
     Configuration, Credential, OperationRequest, PublicPhase, RestoreRequest, ScreenTimeReply,
     ScreenTimeRequest, ScreenTimeSnapshot, WebsiteSync, WebsiteSyncClaim, WebsiteSyncCompletion,
-    MINIMUM_RESTORED_WAIT,
+    WebsiteTargets, MAXIMUM_DELAY, MINIMUM_RESTORED_WAIT,
 };
 use hard_pause_engine::Id;
 use serde::{Deserialize, Serialize};

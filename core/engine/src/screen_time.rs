@@ -14,16 +14,15 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use hard_pause_core::clock::{self, ClockCheckpoint};
-use hard_pause_core::policy::normalize_domain;
+use hard_pause_core::policy::{normalize_domain, parse_pattern};
 use serde::{Deserialize, Serialize};
 
-use crate::browser_protection::{has_website_rules, WebsiteTargets, MAXIMUM_DELAY, MINIMUM_DELAY};
 use crate::engine::Clock;
 use crate::ipc::{self, ErrorPayload, MAXIMUM_ERROR_MESSAGE_BYTES};
 use crate::json;
 use crate::model::{
-    utf8_prefix, AppleDate, BlockSnapshot, ClockReading, Id, Phase, ProtectionMode, Snapshot,
-    MAXIMUM_BOOT_IDENTIFIER_LENGTH,
+    utf8_prefix, AppleDate, BlockSnapshot, ClockReading, Id, Phase, ProtectionMode, Rules,
+    Snapshot, MAXIMUM_BOOT_IDENTIFIER_LENGTH,
 };
 use crate::signed_time::{credit, SignedAnchor, SignedSample};
 use crate::store::{self, SecretStore, StateFile};
@@ -35,9 +34,102 @@ pub const STATE_PURPOSE: &str = "apple-lockdown";
 pub const STATE_FILE_NAME: &str = "apple-lockdown-state-v1.json";
 /// A restored code is never released sooner than this, whatever its backup says.
 pub const MINIMUM_RESTORED_WAIT: f64 = 24.0 * 60.0 * 60.0;
+const MINIMUM_DELAY: f64 = 60.0;
+pub const MAXIMUM_DELAY: f64 = 366.0 * 24.0 * 60.0 * 60.0;
 const STATE_SCHEMA_VERSION: i64 = 1;
 const MAXIMUM_STATE_BYTES: usize = 32 * 1024;
 const CHECKPOINT_INTERVAL: f64 = 30.0;
+
+// MARK: - Websites
+
+/// The domains mirrored into Screen Time. The lists stay in force during plan breaks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebsiteTargets {
+    pub restricted: Vec<String>,
+    pub allowed: Vec<String>,
+}
+
+impl WebsiteTargets {
+    pub fn from_snapshot(snapshot: &Snapshot) -> Self {
+        let mut restricted = BTreeSet::new();
+        let mut allowed = BTreeSet::new();
+        let mut active_rules: Vec<&Rules> = Vec::new();
+        for block in snapshot
+            .blocks
+            .iter()
+            .filter(|block| is_non_inactive(block))
+        {
+            let rules = &block.draft.rules;
+            active_rules.push(rules);
+            restricted.extend(
+                rules
+                    .blocked_domains
+                    .iter()
+                    .filter(|domain| !rules.allowed_domains.contains(domain))
+                    .cloned(),
+            );
+            allowed.extend(
+                rules
+                    .allowed_domains
+                    .iter()
+                    .filter(|domain| rule_blocks(domain, rules))
+                    .cloned(),
+            );
+        }
+        // A parent entry also covers its subdomains.
+        let restricted: Vec<String> = restricted
+            .iter()
+            .filter(|domain| !restricted.iter().any(|parent| is_subdomain(domain, parent)))
+            .cloned()
+            .collect();
+        let allowed = allowed
+            .into_iter()
+            .filter(|domain| {
+                !restricted.iter().any(|entry| {
+                    entry == domain || is_subdomain(entry, domain) || is_subdomain(domain, entry)
+                }) && !active_rules.iter().any(|rules| {
+                    !rules.allowed_domains.contains(domain) && rule_blocks(domain, rules)
+                })
+            })
+            .collect();
+        Self {
+            restricted,
+            allowed,
+        }
+    }
+}
+
+fn is_non_inactive(block: &BlockSnapshot) -> bool {
+    !matches!(block.phase, Phase::Inactive {})
+}
+
+fn is_subdomain(domain: &str, parent: &str) -> bool {
+    domain.len() > parent.len() + 1
+        && domain.ends_with(parent)
+        && domain.as_bytes()[domain.len() - parent.len() - 1] == b'.'
+}
+
+fn rule_blocks(domain: &str, rules: &Rules) -> bool {
+    if rules.blocks_adult_websites || rules.all_blocked_domains().any(|value| value == domain) {
+        return true;
+    }
+    rules
+        .blocked_url_patterns
+        .iter()
+        .any(|pattern| match parse_pattern(pattern) {
+            None => true,
+            Some(parsed) => {
+                domain == parsed.host || (parsed.subdomains && is_subdomain(domain, &parsed.host))
+            }
+        })
+}
+
+fn has_website_rules(rules: &Rules) -> bool {
+    rules.blocks_adult_websites
+        || rules.all_blocked_domains().next().is_some()
+        || !rules.blocked_url_patterns.is_empty()
+}
 
 // MARK: - State
 
@@ -1618,6 +1710,25 @@ mod tests {
         engine.set_filter(None);
         let status = engine.handle(&ScreenTimeRequest::Status, &plans);
         assert_eq!(status.screen_time.unwrap().drift, None);
+    }
+
+    #[test]
+    fn targets_drop_covered_subdomains_and_keep_only_needed_exceptions() {
+        let mut snap = snapshot(&["example.com", "www.example.com", "news.org"]);
+        let mut video = snapshot(&["video.net", "a.video.net"]).blocks.remove(0);
+        video.draft.rules.allowed_domains = vec!["a.video.net".to_owned()];
+        let mut ignored = snapshot(&["ignored.com"]).blocks.remove(0);
+        ignored.phase = Phase::Inactive {};
+        snap.blocks.extend([video, ignored]);
+        let targets = WebsiteTargets::from_snapshot(&snap);
+        assert_eq!(targets.restricted, ["example.com", "news.org", "video.net"]);
+        // a.video.net overlaps the restricted parent, so Apple's rule drops it.
+        assert!(targets.allowed.is_empty());
+
+        // b.y.com is allowed but blocked by nothing, so it is not an exception.
+        let mut snap = snapshot(&["x.com", "a.y.com"]);
+        snap.blocks[0].draft.rules.allowed_domains = vec!["b.y.com".to_owned()];
+        assert!(WebsiteTargets::from_snapshot(&snap).allowed.is_empty());
     }
 
     /// The state that the Swift service of 0.2.41 saves.

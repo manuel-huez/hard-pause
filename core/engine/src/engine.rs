@@ -194,8 +194,8 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         &mut self.enforcer
     }
 
-    /// Runs one engine operation. `lockdown_allowed` is true when browser protection is
-    /// active, which a Hard Pause (lockdown) plan needs before it can start.
+    /// Runs one engine operation. `lockdown_allowed` is false while the
+    /// protection that a Hard Pause (lockdown) plan needs before it can start is off.
     pub fn perform(
         &mut self,
         request: &ProtectedRequest,

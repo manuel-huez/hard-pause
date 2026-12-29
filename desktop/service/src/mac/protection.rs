@@ -13,14 +13,35 @@ use hard_pause_engine::screen_time::{
     WebFilter, STATE_FILE_NAME,
 };
 use hard_pause_engine::signed_time::SignedSample;
+use hard_pause_engine::store::StateFile;
 use hard_pause_engine::{Error, Snapshot};
 use plist::{Dictionary, Value};
 
 use super::clock::SystemClock;
-use super::files::FileWatch;
+use super::files::{read_protected, write_atomic, FileWatch};
 use super::keychain::{Secrets, Vault};
 use super::{enrollment, log};
-use crate::storage::SealedFile;
+
+/// The sealed Screen Time state file, with the same checks as the protected state.
+pub struct SealedFile {
+    path: PathBuf,
+}
+
+impl SealedFile {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl StateFile for SealedFile {
+    fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
+        read_protected(&self.path, maximum_bytes)
+    }
+
+    fn write_atomic(&mut self, data: &[u8]) -> Result<(), Error> {
+        write_atomic(&self.path, data)
+    }
+}
 
 type Store = SealedScreenTimeStore<Secrets, SealedFile>;
 type ScreenTime = ScreenTimeEngine<Store, Vault, SystemClock>;

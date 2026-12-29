@@ -10,7 +10,6 @@ Effect UI screens show them.
 | `agent`          | Browser checks, the local pause page, and Screen Time on Mac     |
 | `service`        | The protected service: plans, hosts file, IP rules, installation |
 | `cli`            | The `hard-pause` command-line client                             |
-| `policies`       | Browser policies on Windows                                      |
 | `shared`         | Names, paths and the connection to the service                   |
 | `../core/engine` | Rules, waits and saved state. No system calls                    |
 | `../core/sync`   | Device sync and signed time                                      |

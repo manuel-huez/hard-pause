@@ -4,7 +4,7 @@ Paired Macs and PCs keep the same plans, websites, schedules and requests. They 
 directly on the local network; there is no account or server. The merge itself is in
 [`core/engine/src/replica.rs`](../engine/src/replica.rs).
 
-Not synced: browser protection, Screen Time and start at sign-in.
+Not synced: Screen Time and start at sign-in.
 
 ## Merge rules
 
@@ -34,7 +34,7 @@ Internet is optional: without it, time spent off (and asleep, on Windows) does n
 - An administrator can still attack the service or its files.
 - A modified program on a paired device could stamp a request early and send it later.
 - Networks that block mDNS or device-to-device traffic, such as guest Wi-Fi, stop the sync.
-- Sync pauses while a browser protection or Screen Time release, or a website update, is pending.
+- Sync pauses while a Screen Time release, or a website update, is pending.
 
 ## Checks
 

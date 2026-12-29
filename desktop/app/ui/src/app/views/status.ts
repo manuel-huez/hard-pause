@@ -98,8 +98,6 @@ const title = (action: ProtectionAction): string => {
       return 'Screen Time protection is off';
     case 'screenTimeUnchecked':
       return 'Hard Pause cannot check Screen Time';
-    case 'browserPolicies':
-      return 'Browser policies have a problem';
     case 'enableLogin':
       return 'Hard Pause does not start at sign-in';
   }
@@ -126,7 +124,6 @@ const detail = (model: Model, action: ProtectionAction): string => {
     case 'screenTimeOff':
       return 'It was removed outside Hard Pause, but it must be on.';
     case 'screenTimeUnchecked':
-    case 'browserPolicies':
       return action.message;
     case 'enableLogin':
       return 'Your plans need it after a restart.';
@@ -155,7 +152,6 @@ const actionButton = (
   const disabled = isBusy(model);
   switch (action.kind) {
     case 'retryService':
-    case 'browserPolicies':
       return button(h, 'Try again', Message.ClickedRetry(), { primary: true });
     case 'screenTimeOff':
       return button(h, 'Restore Screen Time', Message.ClickedScreenTimeUpdate(), {

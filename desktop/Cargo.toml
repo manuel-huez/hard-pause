@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["agent", "app/src-tauri", "cli", "policies", "service", "shared"]
+members = ["agent", "app/src-tauri", "cli", "service", "shared"]
 
 [workspace.package]
 edition = "2021"
@@ -9,7 +9,6 @@ publish = false
 [workspace.dependencies]
 hard-pause-engine = { path = "../core/engine" }
 hard-pause-sync = { path = "../core/sync" }
-hard-pause-policies = { path = "policies" }
 hard-pause-desktop = { path = "shared" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

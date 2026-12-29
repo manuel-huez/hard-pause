@@ -44,7 +44,7 @@ mod win {
     pub const SERVICE_DESCRIPTION: &str =
         "Keeps Hard Pause blocks in force and owns their saved state.";
 
-    /// Main pipe: blocks, browser protection and the browser close request.
+    /// Main pipe: blocks and the browser close request.
     pub const SERVICE_ENDPOINT: &str = r"\\.\pipe\HardPause.Service";
     /// Update pipe: accepts only the app.
     pub const APP_ENDPOINT: &str = r"\\.\pipe\HardPause.Service.Updates";

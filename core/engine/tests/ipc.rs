@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hard_pause_engine::ipc::{
-    self, BlockRequest, BrowserProcessRequest, BrowserProtectionRequest, CreateRequest,
-    ProtectedRequest, Reply, Request, RevisionRequest, MAXIMUM_PAYLOAD_BYTES,
+    self, BlockRequest, BrowserProcessRequest, CreateRequest, ProtectedRequest, Reply, Request,
+    RevisionRequest, MAXIMUM_PAYLOAD_BYTES,
 };
 use hard_pause_engine::{
     AddressRules, CompositeEnforcer, EffectiveRestrictions, Enforcer, Error, HostsRules, Id,
@@ -25,7 +25,6 @@ fn requests_round_trip_through_the_envelope() {
             expected_revision: 2,
         })),
         Request::Protected(ProtectedRequest::RequestEnd(BlockRequest { id })),
-        Request::BrowserProtection(BrowserProtectionRequest::Status),
         Request::CloseUnreadableBrowser(BrowserProcessRequest {
             pid: 4242,
             created: 134_000_000_000_000_000,
@@ -92,10 +91,6 @@ fn close_unreadable_browser_uses_the_agent_identity_shape() {
 fn decode_failures_map_to_mac_codes() {
     let code = |bytes: &[u8]| Request::decode(bytes).unwrap_err().code();
     assert_eq!(code(br#"{"op":"explode"}"#), "invalid_request");
-    assert_eq!(
-        code(br#"{"op":"browserProtectionExplode"}"#),
-        "invalid_request"
-    );
     assert_eq!(code(b"{not json"), "service_error");
     assert_eq!(code(br#"{"op":"create","request":{}}"#), "service_error");
     let missing_mode = json!({"op": "create", "request": {"draft": {

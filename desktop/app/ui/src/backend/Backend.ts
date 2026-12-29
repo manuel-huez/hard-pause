@@ -1,12 +1,10 @@
 import { Context, Data, type Effect, type Stream } from 'effect';
-import type { ForeignPolicy, ScreenTimeOperation } from '../domain/model.ts';
+import type { ScreenTimeOperation } from '../domain/model.ts';
 
 /** A failed call. `code` is the service or host error code, such as `revision_conflict`. */
 export class BackendError extends Data.TaggedError('BackendError')<{
   readonly code: string;
   readonly message: string;
-  /** With `foreign_policies`: browser policies another program set, which setup would replace. */
-  readonly foreignPolicies?: ReadonlyArray<ForeignPolicy> | undefined;
 }> {}
 
 /**

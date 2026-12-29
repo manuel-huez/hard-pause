@@ -229,14 +229,11 @@ export class MockPlans {
     this.#plans.splice(this.#plans.indexOf(plan), 1);
   }
 
-  activate(request: PlanRequest, at: number, strongRulesOn: boolean) {
+  activate(request: PlanRequest, at: number, protectionOn: boolean) {
     const plan = this.#findRevision(request);
     if (plan.activation) throw immutable();
-    if (plan.draft.protectionMode === 'lockdown' && !strongRulesOn) {
-      throw new Refusal(
-        'service_error',
-        'Turn on stronger website rules before starting a Hard Pause plan.',
-      );
+    if (plan.draft.protectionMode === 'lockdown' && !protectionOn) {
+      throw new Refusal('service_error', 'Set up Screen Time before starting a Hard Pause plan.');
     }
     plan.activation = { startedAt: at };
     plan.revision += 1;

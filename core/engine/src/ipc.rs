@@ -9,7 +9,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::browser_protection::SetupRequest;
 use crate::model::{Draft, Id, Snapshot};
 use crate::screen_time::{ScreenTimeRequest, SCREEN_TIME_OPS};
 use crate::sync::{SyncRequest, SYNC_OPS};
@@ -21,14 +20,6 @@ pub const MAXIMUM_PAYLOAD_BYTES: usize = 1_048_576;
 /// Room kept in every reply for the protection status.
 pub const STATUS_REPLY_RESERVE_BYTES: usize = 64 * 1024;
 pub const MAXIMUM_ERROR_MESSAGE_BYTES: usize = 512;
-/// The browser-protection ops. See [`BrowserProtectionRequest`].
-pub const BROWSER_PROTECTION_OPS: [&str; 5] = [
-    "browserProtectionStatus",
-    "beginBrowserProtectionSetup",
-    "requestBrowserProtectionEnd",
-    "releaseBrowserProtection",
-    "repairBrowserProtection",
-];
 pub const CLOSE_UNREADABLE_BROWSER_OP: &str = "closeUnreadableBrowser";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,57 +74,6 @@ pub enum ProtectedRequest {
     RequestEnd(BlockRequest),
 }
 
-/// Browser-protection operations, handled by the service outside the engine.
-///
-/// Each op is listed in [`BROWSER_PROTECTION_OPS`]. Ops without a body ignore any
-/// body they get. Replies are `{"browserProtection":{...}}` or `{"error":{...}}`; see
-/// [`crate::browser_protection::BrowserProtectionReply`].
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum BrowserProtectionRequest {
-    /// `browserProtectionStatus`, no body.
-    Status,
-    /// `beginBrowserProtectionSetup` `{replaceForeign, safeSearch, fullUnlockDelay?}`.
-    BeginSetup(SetupRequest),
-    /// `requestBrowserProtectionEnd`, no body.
-    RequestEnd,
-    /// `releaseBrowserProtection`, no body.
-    Release,
-    /// `repairBrowserProtection`, no body. Drift is also repaired automatically.
-    Repair,
-}
-
-impl BrowserProtectionRequest {
-    pub fn op(&self) -> &'static str {
-        let index = match self {
-            Self::Status => 0,
-            Self::BeginSetup(_) => 1,
-            Self::RequestEnd => 2,
-            Self::Release => 3,
-            Self::Repair => 4,
-        };
-        BROWSER_PROTECTION_OPS[index]
-    }
-
-    fn decode(op: &str, body: Option<Value>) -> Result<Self, Error> {
-        match BROWSER_PROTECTION_OPS.iter().position(|name| *name == op) {
-            Some(0) => Ok(Self::Status),
-            Some(1) => body_of(body).map(Self::BeginSetup),
-            Some(2) => Ok(Self::RequestEnd),
-            Some(3) => Ok(Self::Release),
-            Some(4) => Ok(Self::Repair),
-            _ => Err(unknown_op(op)),
-        }
-    }
-
-    fn body(&self) -> Result<Option<Value>, Error> {
-        match self {
-            Self::BeginSetup(request) => to_value(request).map(Some),
-            _ => Ok(None),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
@@ -141,7 +81,6 @@ impl BrowserProtectionRequest {
 )]
 pub enum Request {
     Protected(ProtectedRequest),
-    BrowserProtection(BrowserProtectionRequest),
     /// `closeUnreadableBrowser`, handled by the service outside the engine.
     CloseUnreadableBrowser(BrowserProcessRequest),
     /// Screen Time protection on Mac, handled by the service outside the engine. Replies are
@@ -165,10 +104,6 @@ impl Request {
         check_size(bytes.len(), Error::RequestTooLarge)?;
         let envelope: Envelope = serde_json::from_slice(bytes).map_err(malformed)?;
         let op = envelope.op.as_str();
-        if BROWSER_PROTECTION_OPS.contains(&op) {
-            return BrowserProtectionRequest::decode(op, envelope.request)
-                .map(Self::BrowserProtection);
-        }
         if SCREEN_TIME_OPS.contains(&op) {
             return serde_json::from_slice(bytes)
                 .map(Self::ScreenTime)
@@ -220,7 +155,6 @@ impl Request {
                 };
                 (request.op(), body)
             }
-            Self::BrowserProtection(request) => (request.op(), request.body()?),
             Self::CloseUnreadableBrowser(request) => {
                 (CLOSE_UNREADABLE_BROWSER_OP, Some(to_value(request)?))
             }

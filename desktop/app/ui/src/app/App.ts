@@ -31,7 +31,6 @@ import {
   canStartNow,
   checking,
   endingText,
-  isMac,
   lockdownReady,
   needsAppUpdate,
   serviceVersion,
@@ -52,7 +51,7 @@ import {
   plansPane,
 } from './views/plans.ts';
 import { screenTimeDialog, screenTimeProgress } from './views/screen-time.ts';
-import { browserProtectionSetup, settingsPane } from './views/settings.ts';
+import { settingsPane } from './views/settings.ts';
 import { checkingScreen, setupScreen, sidebar } from './views/shell.ts';
 
 // The app's state machine: "Checking protection…",
@@ -78,15 +77,9 @@ const alerted = (model: Model, message: string, title = 'Something went wrong'):
   dialog: { kind: 'alert', title, message },
 });
 
-/** A Hard Pause plan needs Screen Time or browser policies first; offer to turn them on. */
-const needsStrongerRules = (model: Model, mode: string) =>
-  mode === 'lockdown' && !lockdownReady(model);
-
-const strongerRulesSetup = (model: Model): Model => ({
+const screenTimeSetupDialog = (model: Model): Model => ({
   ...model,
-  dialog: isMac(model)
-    ? { kind: 'screenTimeSetup', filter: true, needsCode: false, code: '' }
-    : { kind: 'browserProtectionSetup', safeSearch: false, foreign: [] },
+  dialog: { kind: 'screenTimeSetup', filter: true, needsCode: false, code: '' },
 });
 
 /** Offers a newly needed Screen Time step once, when nothing else is open. */
@@ -184,8 +177,6 @@ const dialog = (h: H, model: Model) => {
       return confirmDelete(h, model, open.id);
     case 'confirmDiscard':
       return confirmDiscard(h, model);
-    case 'browserProtectionSetup':
-      return browserProtectionSetup(h, model, open.safeSearch, open.foreign);
     case 'screenTimeSetup':
     case 'screenTimeUpdate':
     case 'screenTimeOverwrite':
@@ -267,7 +258,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         agent: reply.agent,
         autostart: reply.autostart,
         appInfo: reply.appInfo ?? $.model.appInfo,
-        browserProtection: reply.browserProtection,
         screenTime: reply.screenTime,
         screenTimeError: reply.screenTimeError,
         adultDb: reply.adultDb ?? $.model.adultDb,
@@ -313,23 +303,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ? $.set({ ...next, setupCompleted: true }).run(call(Request.MarkSetupCompleted()))
         : next;
     },
-
-    BrowserProtectionChanged: ($, { value }) =>
-      $.evolve({
-        browserProtection: value,
-        busy: undefined,
-        dialog: (open) => (open?.kind === 'browserProtectionSetup' ? undefined : open),
-      }),
-
-    BrowserProtectionConflict: ($, { foreign }) =>
-      $.evolve({
-        busy: undefined,
-        dialog: (open) => ({
-          kind: 'browserProtectionSetup' as const,
-          safeSearch: open?.kind === 'browserProtectionSetup' ? open.safeSearch : false,
-          foreign,
-        }),
-      }),
 
     SyncChanged: ($, { value }) => $.evolve({ sync: value, busy: undefined }),
 
@@ -394,8 +367,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       if (!canStartNow($.model, block.draft)) {
         return alerted($.model, endingText($.model), 'You cannot start this plan yet');
       }
-      if (needsStrongerRules($.model, block.draft.protectionMode)) {
-        return strongerRulesSetup($.model);
+      if (block.draft.protectionMode === 'lockdown' && !lockdownReady($.model)) {
+        return screenTimeSetupDialog($.model);
       }
       return $.evolve({ dialog: { kind: 'confirmStart', id } });
     },
@@ -494,8 +467,8 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
       if (startNow && !canStartNow($.model, current)) return $.model;
       const result = submit(current);
       if (result.kind === 'invalid') return $.evolve({ editor: result.editor });
-      if (startNow && needsStrongerRules($.model, result.draft.protectionMode)) {
-        return strongerRulesSetup({ ...$.model, editor: result.editor });
+      if (startNow && result.draft.protectionMode === 'lockdown' && !lockdownReady($.model)) {
+        return screenTimeSetupDialog({ ...$.model, editor: result.editor });
       }
       const request =
         current.mode === 'create'
@@ -540,57 +513,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
         ? $.model
         : $.evolve({ busy: 'update' }).run(call(Request.CheckForUpdate())),
 
-    ClickedBrowserProtectionSetup: ($) => strongerRulesSetup($.model),
-
-    ToggledSafeSearch: ($) =>
-      $.evolve({
-        dialog: (open) =>
-          open?.kind === 'browserProtectionSetup'
-            ? { ...open, safeSearch: !open.safeSearch }
-            : open,
-      }),
-
-    ConfirmedBrowserProtectionSetup: ($) => {
-      const open = $.model.dialog;
-      if (open?.kind !== 'browserProtectionSetup' || $.model.busy !== undefined) return $.model;
-      return $.evolve({ busy: 'browserProtection' }).run(
-        call(
-          Request.BrowserProtection({
-            op: 'begin',
-            replaceForeign: open.foreign.length > 0,
-            safeSearch: open.safeSearch,
-          }),
-        ),
-      );
-    },
-
-    ClickedBrowserProtectionEnd: ($) =>
-      $.model.busy !== undefined
-        ? $.model
-        : $.evolve({ busy: 'browserProtection' }).run(
-            call(
-              Request.BrowserProtection({
-                op: 'requestEnd',
-                replaceForeign: false,
-                safeSearch: false,
-              }),
-            ),
-          ),
-
-    ClickedBrowserProtectionRelease: ($) =>
-      $.model.busy !== undefined
-        ? $.model
-        : $.evolve({ busy: 'browserProtection' }).run(
-            call(
-              Request.BrowserProtection({
-                op: 'release',
-                replaceForeign: false,
-                safeSearch: false,
-              }),
-            ),
-          ),
-
-    ClickedScreenTimeSetup: ($) => strongerRulesSetup($.model),
+    ClickedScreenTimeSetup: ($) => screenTimeSetupDialog($.model),
 
     ToggledScreenTimeFilter: ($) =>
       $.evolve({

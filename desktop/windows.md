@@ -3,57 +3,6 @@
 **In development.** CI runs the service end to end on Windows. The app and
 installer still need testing on a real PC.
 
-## Browser protection policies
-
-While browser protection is set up, the
-service writes machine browser policies under `HKLM\SOFTWARE\Policies` and keeps
-them in place. Code: `core/engine/src/browser_protection.rs` (logic) and
-`desktop/policies` (registry and watcher).
-
-Policies written:
-
-| Browser | Key                   | Always                                                                               | With SafeSearch                                                              |
-| ------- | --------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Chrome  | `Google\Chrome`       | `IncognitoModeAvailability=1`, `BrowserGuestModeEnabled=0`, `DnsOverHttpsMode="off"` | `ForceGoogleSafeSearch=1`, `ForceYouTubeRestrict=1`                          |
-| Edge    | `Microsoft\Edge`      | `InPrivateModeAvailability=1`, `BrowserGuestModeEnabled=0`, `DnsOverHttpsMode="off"` | `ForceGoogleSafeSearch=1`, `ForceYouTubeRestrict=1`, `ForceBingSafeSearch=2` |
-| Brave   | `BraveSoftware\Brave` | Chrome's three, plus `TorDisabled=1`                                                 | as Chrome                                                                    |
-| Firefox | `Mozilla\Firefox`     | `DisablePrivateBrowsing=1`, `DNSOverHTTPS\Enabled=0`, `DNSOverHTTPS\Locked=1`        | none (Firefox has no SafeSearch policy)                                      |
-
-DNS over HTTPS is off so the hosts file applies. A stricter existing
-`ForceYouTubeRestrict` value is kept.
-
-Website lists mirror the blocked domains of all plans that are not inactive,
-including plans on a break:
-
-- Chromium: `URLBlocklist` (`example.com`, covers subdomains) and `URLAllowlist`
-  (`.example.com`, exact host).
-- Firefox: `WebsiteFilter\Block` (`*://*.example.com/*`) and
-  `WebsiteFilter\Exceptions` (`*://example.com/*`).
-- Literal IP addresses are left out; the IP filter blocks them.
-- Each list holds at most 1000 entries, other software's entries included. Extra
-  domains stay blocked by the hosts file and browser checks, and the status shows
-  the issue `browser_policy_list_limit`.
-
-Ownership:
-
-- Hard Pause records each value it writes and the value it replaced, and restores
-  those values when protection ends. It never removes entries it did not write.
-- If other software set a value that Hard Pause needs to change, setup stops
-  with `foreign_policies` until the user approves replacing them.
-- The service watches the policy keys and puts changed values back within about
-  one second, and checks them every 30 seconds.
-
-Ending protection follows the Mac rules: with delay 0 it ends with its last plan;
-otherwise the user requests the end and waits. A Hard Pause plan needs it active.
-Updates and uninstall are refused until it is inactive.
-
-Limits:
-
-- An administrator can delete or change the policies. The service restores them
-  only while it runs.
-- A domain Group Policy that sets the same values can fight the service.
-- Browsers without these policies, portable browsers and VPNs are not covered.
-
 ## Service and CLI
 
 `hard-pause-service.exe` (`service/`) runs as the `HardPause` LocalSystem service.
@@ -65,7 +14,7 @@ Service modes:
 | ---------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `install [--enroll-sid <SID>] --client <app.exe> [--client <path>]...` | installer, elevated   | Creates or updates the service, sets its ACL and restart actions (5 s, 3 times, reset after 1 day), starts it. The first `--client` is the app. `--enroll-sid` is needed only the first time. Refused unless the service is in a folder that only administrators can change, such as Program Files. Exits 69 unless the service saved exactly this user and these programs. |
 | `stop-for-update`                                                      | installer, as SYSTEM  | Stops the service with a failure exit code before files are replaced. If the installer does not start it again, the SCM does after 60 s. Administrators cannot stop it.                                                                                                                                                                                                     |
-| `uninstall`                                                            | uninstaller, elevated | Asks the service to remove itself, its rules, `%ProgramData%\HardPause` and its secrets. It refuses while a block or browser protection is not inactive (exit 3).                                                                                                                                                                                                           |
+| `uninstall`                                                            | uninstaller, elevated | Asks the service to remove itself, its rules, `%ProgramData%\HardPause` and its secrets. It refuses while a block is not inactive (exit 3).                                                                                                                                                                                                                                 |
 | `recover --corrupt-state --confirm remove-unreadable-protection`       | administrator         | Prints the agent guidance. Works only while the protected state is damaged: it was read in full but fails to decrypt, match its anchor or decode. Refused while a file or registry value cannot be read (locked or unexpected permissions). Moves the state to `backups\recovered-*`, removes the hosts section and IP filters, and starts with no blocks.                  |
 
 State lives in `%ProgramData%\HardPause` (owner SYSTEM; SYSTEM full, Administrators
@@ -93,7 +42,7 @@ Updates: the app downloads `HardPause_<version>_x64-setup.exe` into
 update key built in (`HARD_PAUSE_UPDATE_PUBKEY`, minisign format), checks the
 minisign signature, that it names the same file, a newer version, and the same
 Authenticode signer subject, then runs the installer with `/S` as SYSTEM. Blocks may be
-active; browser protection must be inactive.
+active.
 
 Limits:
 
@@ -101,6 +50,8 @@ Limits:
   key, or end the service process. The SCM restarts it 3 times a day; hosts
   entries and IP filters stay in force while it is stopped.
 - Without the service, nobody repairs an edited hosts file.
+- Hard Pause sets no browser policies, so private windows and encrypted DNS stay available.
+  The browser checks read the address there too.
 - Only IPv4 TCP connections to a newly blocked address are closed at once.
 - Protected time counts only while the computer is awake. [Signed internet
   time](../core/sync/README.md#signed-time) adds the time it was asleep or off.

@@ -19,7 +19,7 @@ pub mod wfp;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
-use hard_pause_engine::ipc::{BrowserProtectionRequest, Request};
+use hard_pause_engine::ipc::Request;
 use hard_pause_engine::Error;
 
 use windows::core::{HSTRING, PCWSTR};
@@ -69,11 +69,8 @@ pub fn device_name() -> String {
 }
 
 /// True for operations of [`Protection::handle`] that change nothing.
-pub fn only_reads(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::BrowserProtection(BrowserProtectionRequest::Status)
-    )
+pub fn only_reads(_: &Request) -> bool {
+    false
 }
 
 /// Removes what [`prepare_storage`] and the rules left in Windows.

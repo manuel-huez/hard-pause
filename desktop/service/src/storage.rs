@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use hard_pause_engine::store::{ProtectedFile, ProtectedFiles, StateFile};
+use hard_pause_engine::store::{ProtectedFile, ProtectedFiles};
 use hard_pause_engine::Error;
 
 use crate::system::files::{delete_file, read_protected, write_atomic};
@@ -76,26 +76,5 @@ impl ProtectedFiles for DataFiles {
 
     fn delete_backup(&mut self, name: &str) -> Result<(), Error> {
         delete_file(&self.backup_path(name)?)
-    }
-}
-
-/// One more sealed state file, with the same checks as the protected state.
-pub struct SealedFile {
-    path: PathBuf,
-}
-
-impl SealedFile {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-}
-
-impl StateFile for SealedFile {
-    fn read(&self, maximum_bytes: usize) -> Result<Option<Vec<u8>>, Error> {
-        read_protected(&self.path, maximum_bytes)
-    }
-
-    fn write_atomic(&mut self, data: &[u8]) -> Result<(), Error> {
-        write_atomic(&self.path, data)
     }
 }

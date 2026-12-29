@@ -83,7 +83,7 @@ impl fmt::Display for Error {
             Self::UpdateInProgress => {
                 f.write_str("Another Hard Pause update is already in progress.")
             }
-            Self::ProtectionNotActive => f.write_str("The browser policies are not on."),
+            Self::ProtectionNotActive => f.write_str("Screen Time protection is not on."),
             Self::RequestTooLarge => f.write_str("The service request is too large."),
             Self::MalformedRequest(detail) => write!(f, "The service request is invalid: {detail}"),
             Self::UnreadableState(detail) => {
