@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Return an explicit failure from rules_changed when event locking fails."},{"id":"i2","verdict":"swallowed","advice":"Return the signaled error from rules_changed so callers can handle the failed notification."}]}

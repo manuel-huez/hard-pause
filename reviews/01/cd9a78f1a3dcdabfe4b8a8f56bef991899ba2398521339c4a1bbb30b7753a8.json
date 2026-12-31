@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Return the agent error so callers know that the app was not stopped."},{"id":"i2","verdict":"swallowed","advice":"Return the bootout error so callers know that the service was not stopped."}]}
