@@ -42,7 +42,6 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
-    /// False when neither a document nor an address field was found.
     pub(crate) fn readable(&self) -> bool {
         self.document.is_some() || self.address.is_some()
     }
@@ -76,8 +75,13 @@ impl Uia {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
             if let Ok(timeouts) = automation.cast::<IUIAutomation2>() {
-                let _ = timeouts.SetConnectionTimeout(TIMEOUT_MS);
-                let _ = timeouts.SetTransactionTimeout(TIMEOUT_MS);
+                // Without them the checks still run, with the longer system timeouts.
+                if let Err(error) = timeouts.SetConnectionTimeout(TIMEOUT_MS) {
+                    eprintln!("Hard Pause could not set the connection timeout: {error}");
+                }
+                if let Err(error) = timeouts.SetTransactionTimeout(TIMEOUT_MS) {
+                    eprintln!("Hard Pause could not set the transaction timeout: {error}");
+                }
             }
             let walker = automation.ControlViewWalker()?;
             let cache = automation.CreateCacheRequest()?;

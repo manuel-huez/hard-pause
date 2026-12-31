@@ -154,7 +154,6 @@ fn read(name: &str) -> Result<Option<Vec<u8>>, Error> {
     RegistrySecrets::read_classified(name).map_err(Error::UnreadableState)?
 }
 
-/// The sealed bytes of a secret, or why the registry could not return them.
 fn read_sealed(name: &str) -> Result<Option<Vec<u8>>, String> {
     let Some(key) = open(KEY_QUERY_VALUE).map_err(|error| error.to_string())? else {
         return Ok(None);

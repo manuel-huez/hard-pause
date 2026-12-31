@@ -207,7 +207,6 @@ impl ScreenTime {
         Ok(())
     }
 
-    /// Enters `code` in the window for `stage` and waits for `next`.
     pub(super) fn enter_code(&self, code: &str, stage: Stage, next: Next) -> Result {
         let start = self.code_prompt(Some(stage))?;
         let is_known_step = matches!(

@@ -22,6 +22,7 @@ import {
   canChangeBlocks,
   canRequestUnlock,
   elapsed,
+  findBlock,
   isMac,
   protectionStatus,
 } from '../status.ts';
@@ -276,8 +277,6 @@ const confirmation = (h: H, options: Confirmation) =>
           .children(options.confirm),
       ),
     );
-
-const findBlock = (model: Model, id: string) => blocks(model).find((block) => block.id === id);
 
 export const confirmBreak = (h: H, model: Model, id: string) => {
   const block = findBlock(model, id);

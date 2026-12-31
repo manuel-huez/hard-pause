@@ -293,7 +293,7 @@ const durationPicker = (
   field: DurationField,
   selected: number,
   values: ReadonlyArray<number>,
-  untilEnded = false,
+  zeroLabel?: string,
 ) => {
   const options = [...new Set([...values, ...(selected === 0 ? [] : [selected])])].sort(
     (a, b) => a - b,
@@ -306,7 +306,7 @@ const durationPicker = (
       .value(String(selected))
       .on('change', ({ value }) => Message.EditorChangedDuration({ field, seconds: Number(value) }))
       .children(
-        untilEnded && h.option.attr('value', '0').children('No end date'),
+        zeroLabel !== undefined && h.option.attr('value', '0').children(zeroLabel),
         options.map((seconds) =>
           h.option
             .key(String(seconds))
@@ -413,7 +413,7 @@ const commitmentStep = (h: H, model: Model, editor: Editor) => {
         'fixedDuration',
         editor.hasFixedDuration ? editor.fixedDuration : 0,
         delayValues.fixed,
-        true,
+        'No end date',
       ),
     breaks &&
       durationPicker(h, 'Wait for a break', 'breakDelay', editor.breakDelay, delayValues.access),

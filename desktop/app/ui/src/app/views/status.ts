@@ -77,7 +77,7 @@ const connectionBanner = (h: H, model: Model) =>
               : 'These are the last known plans. You cannot change them until it is back.',
           ),
         ),
-      button(h, 'Try again', Message.ClickedRetry(), { disabled: model.refreshing }),
+      button(h, 'Try again', Message.RefreshDue(), { disabled: model.refreshing }),
     );
 
 const title = (action: ProtectionAction): string => {
@@ -152,7 +152,7 @@ const actionButton = (
   const disabled = isBusy(model);
   switch (action.kind) {
     case 'retryService':
-      return button(h, 'Try again', Message.ClickedRetry(), { primary: true });
+      return button(h, 'Try again', Message.RefreshDue(), { primary: true });
     case 'screenTimeOff':
       return button(h, 'Restore Screen Time', Message.ClickedScreenTimeUpdate(), {
         primary: true,
@@ -177,7 +177,7 @@ const actionButton = (
         disabled,
       });
     case 'retryBrowsers':
-      return button(h, 'Try again', Message.ClickedRetryBrowsers(), { primary: true });
+      return button(h, 'Try again', Message.RefreshDue(), { primary: true });
     case 'enableLogin':
       return button(h, 'Turn on', Message.ClickedEnableAutostart(), {
         primary: true,

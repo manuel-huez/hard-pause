@@ -1,13 +1,11 @@
-mod support;
-
 use std::collections::BTreeSet;
 
+use crate::support::{
+    domains, draft, named, reading, CountingNotifier, Events, FakeClock, FakeEnforcer, FakeStore,
+};
 use hard_pause_engine::ipc::{BlockRequest, CreateRequest, ProtectedRequest, RevisionRequest};
 use hard_pause_engine::{
     Draft, Engine, EngineConfig, Error, Id, Phase, ProtectionMode, RequestKind, State,
-};
-use support::{
-    draft, named, reading, CountingNotifier, Events, FakeClock, FakeEnforcer, FakeStore,
 };
 
 type TestEngine = Engine<FakeStore, FakeEnforcer, FakeClock, CountingNotifier>;
@@ -88,10 +86,6 @@ fn break_state(second: bool) -> State {
     }
     state.advance(&reading(60.0));
     state
-}
-
-fn domains(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
 }
 
 #[test]

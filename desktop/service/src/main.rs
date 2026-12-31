@@ -1,6 +1,7 @@
 //! The Hard Pause protected service. The portable rules are in `hard-pause-engine`; this
 //! program adds the storage, enforcement and transport of Windows or macOS.
 
+mod addresses;
 mod args;
 #[cfg(any(windows, test))]
 mod enrollment;
@@ -43,6 +44,7 @@ pub enum Failure {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = args::parse(&arguments)
         .map_err(Failure::Usage)
         .and_then(run);
@@ -103,7 +105,6 @@ fn run(mode: args::Mode) -> Result<(), Failure> {
     }
 }
 
-/// Explains the service's answer to an administrator request.
 fn explain(result: u32) -> Result<(), Failure> {
     use hard_pause_desktop::names::control;
     Err(match result {

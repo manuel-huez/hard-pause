@@ -289,23 +289,6 @@ fn set_system_owner(handle: HANDLE) -> std::io::Result<()> {
     }
 }
 
-/// Removes the data folder after a safe uninstall.
-pub fn remove_data_dir(dir: &Path) -> Result<(), Error> {
-    match fs::remove_dir_all(dir) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(failed(format!("{}: {error}", dir.display()))),
-    }
-}
-
-pub fn delete_file(path: &Path) -> Result<(), Error> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(failed(format!("{}: {error}", path.display()))),
-    }
-}
-
 /// Owner SYSTEM, and no entry that lets anyone but SYSTEM change the file.
 fn is_protected(handle: HANDLE) -> bool {
     let mut owner = PSID::default();

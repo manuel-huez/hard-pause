@@ -95,22 +95,6 @@ pub fn replace(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     result
 }
 
-/// Succeeds when the file does not exist.
-pub fn delete_file(path: &Path) -> Result<(), Error> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(path, error)),
-        _ => Ok(()),
-    }
-}
-
-/// Removes a folder after a safe uninstall. Succeeds when it does not exist.
-pub fn remove_data_dir(dir: &Path) -> Result<(), Error> {
-    match fs::remove_dir_all(dir) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(dir, error)),
-        _ => Ok(()),
-    }
-}
-
 fn failed(path: &Path, error: impl std::fmt::Display) -> Error {
     Error::StateWriteFailed(format!("{}: {error}", path.display()))
 }
@@ -172,6 +156,6 @@ mod tests {
         assert!(read_protected(&link, 8).is_err());
         replace(&path, b"open", 0o644).unwrap();
         assert!(read_protected(&path, 8).is_err());
-        remove_data_dir(&dir).unwrap();
+        crate::storage::remove_data_dir(&dir).unwrap();
     }
 }

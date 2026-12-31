@@ -2,7 +2,7 @@
 
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hard_pause_desktop::names::{RULES_CHANGED_EVENT, STATE_WRITER_MUTEX, STATE_WRITER_NAMESPACE};
 use hard_pause_desktop::security::{is_owned_by_system, SecurityDescriptor};
@@ -79,8 +79,12 @@ fn open_event() -> Option<OwnedHandle> {
 }
 
 impl Notifier for RulesChanged {
+    /// The trait returns nothing, so a failed event signal is logged. The dirty flag is set
+    /// either way, and the app also polls, so it still sees the change.
     fn rules_changed(&self) {
-        if let Ok(mut event) = self.0.event.lock() {
+        {
+            // The handle is valid after a panic in any thread, so a poisoned lock is still used.
+            let mut event = self.0.event.lock().unwrap_or_else(PoisonError::into_inner);
             if event.is_none() {
                 *event = open_event();
             }
@@ -89,9 +93,9 @@ impl Notifier for RulesChanged {
                 // SAFETY: the event handle is owned by self. Setting a manual-reset event
                 // releases every thread waiting on it; the reset makes the next change
                 // visible again.
-                unsafe {
-                    let _ = SetEvent(event);
-                    let _ = ResetEvent(event);
+                let signaled = unsafe { SetEvent(event).and_then(|()| ResetEvent(event)) };
+                if let Err(error) = signaled {
+                    log(&format!("rules_changed_event_failed: {error}"));
                 }
             }
         }

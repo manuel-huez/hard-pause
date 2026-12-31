@@ -125,8 +125,7 @@ export type Request = typeof Request.Type;
 
 export const Message = UiSchema.TaggedEnum({
   Ticked: { now: Schema.Number },
-  PollDue: {},
-  RulesChanged: {},
+  RefreshDue: {},
   AgentChanged: { agent: AgentStatus },
   ScreenTimeChanged: { value: ScreenTime },
   Navigated: { pane: Schema.String, action: Schema.optional(Schema.String) },
@@ -161,10 +160,8 @@ export const Message = UiSchema.TaggedEnum({
   UpdateChecked: { available: Schema.Boolean },
   SelectedPane: { pane: Pane },
   ClosedDialog: {},
-  ClickedRetry: {},
   ClickedInstallService: {},
   ClickedEnableAutostart: {},
-  ClickedRetryBrowsers: {},
   ClickedOpenAccessSettings: {},
   ClickedGuidance: { id: Schema.String },
   ClickedNewPlan: {},

@@ -20,7 +20,7 @@ use hard_pause_sync::node::{Exchange, Node, NodeConfig};
 use hard_pause_sync::time::Roughtime;
 
 use crate::recovery::Captured;
-use crate::storage::DataFiles;
+use crate::storage::{self, DataFiles};
 use crate::system::{
     self, files, log, AddressFilter, HostsFile, Protection, RulesChanged, Secrets, SystemClock,
 };
@@ -132,18 +132,21 @@ impl Runtime {
     }
 
     fn lock(&self) -> MutexGuard<'_, Core> {
-        self.core
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.core.lock().unwrap_or_else(|poisoned| {
+            log("a panic interrupted an earlier operation; the service continues");
+            self.core.clear_poison();
+            poisoned.into_inner()
+        })
     }
 
     /// Runs `work` under the one lock, then tells the protection about rule changes.
     fn with_core<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
         let mut core = self.lock();
         let result = work(&mut core);
-        if self.rules_dirty.swap(false, Ordering::AcqRel) {
-            let core = &mut *core;
-            if let Ok(engine) = &mut core.engine {
+        let core = &mut *core;
+        // While the state is unreadable, the change waits for the next readable state.
+        if let Ok(engine) = &mut core.engine {
+            if self.rules_dirty.swap(false, Ordering::AcqRel) {
                 let snapshot = engine.list();
                 core.protection.rules_changed(&snapshot);
             }
@@ -169,7 +172,6 @@ impl Runtime {
         })
     }
 
-    /// Runs one operation of the system's own protection.
     fn protect(&self, request: &Request) -> Vec<u8> {
         self.with_core(|core| {
             let engine = match &mut core.engine {
@@ -233,7 +235,10 @@ impl Runtime {
         });
     }
 
-    /// Shares the state with paired devices, and takes their changes and signed time.
+    /// One step of the tick that runs every second, so no caller can react to a failure.
+    /// Each part runs even when an earlier one failed. A failure is logged; the exchange and
+    /// the save are tried again on the next tick, and a signed-time credit waits for the next
+    /// time sample.
     fn synchronize(&self, engine: &mut ProtectedEngine, protection: &mut Protection) {
         let Some(node) = &self.sync else { return };
         let mut result = Exchange::default();
@@ -245,7 +250,9 @@ impl Runtime {
             log(&format!("synced changes were not saved: {error}"));
         }
         if let Some(sample) = &result.sample {
-            protection.credit(sample);
+            if let Err(error) = protection.credit(sample) {
+                log(&format!("signed time was not credited: {error}"));
+            }
         }
         if let Some(save) = &result.save {
             match files::write_atomic(&system::sync_path(&self.data_dir), save) {
@@ -333,7 +340,7 @@ impl Runtime {
                 .enforcer_mut()
                 .remove_owned_rules()
                 .and_then(|()| system::remove_system_rules())
-                .and_then(|()| files::remove_data_dir(&self.data_dir))
+                .and_then(|()| storage::remove_data_dir(&self.data_dir))
                 .and_then(|()| Secrets::delete_all())
                 .map_err(|error| error.to_string())
                 .and_then(|()| system::delete_own_service());

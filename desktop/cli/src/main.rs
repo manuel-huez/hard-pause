@@ -55,7 +55,6 @@ enum Command {
     Service(Box<Request>),
 }
 
-/// Sends one request to the service and returns the reply bytes.
 trait Service {
     fn call(&self, request: &Request) -> Result<Vec<u8>, CliError>;
 }

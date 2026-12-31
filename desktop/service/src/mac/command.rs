@@ -29,9 +29,10 @@ pub fn run_with(
         .map_err(|error| format!("{program}: {error}"))?;
     let pid = child.id();
     // The input is small, so it fits in the pipe.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input);
-    }
+    let written = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(input),
+        None => Ok(()),
+    };
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || sender.send(child.wait_with_output()));
     let output: Output = match receiver.recv_timeout(timeout) {
@@ -44,9 +45,9 @@ pub fn run_with(
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
     let (out, err) = (text(&output.stdout), text(&output.stderr));
-    if output.status.success() {
-        Ok(format!("{out}\n{err}"))
-    } else {
-        Err(format!("{program} failed ({}): {err}", output.status))
+    if !output.status.success() {
+        return Err(format!("{program} failed ({}): {err}", output.status));
     }
+    written.map_err(|error| format!("{program} did not read its input: {error}"))?;
+    Ok(format!("{out}\n{err}"))
 }

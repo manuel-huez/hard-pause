@@ -1,9 +1,10 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { Effect, Layer } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { App } from './app/App.ts';
 import { AccessReminder, Notice, ScreenTimeReminder, ScreenTimeUnchecked } from './app/Notice.ts';
 import { MockBackend } from './backend/MockBackend.ts';
-import { isTauri, TauriBackend } from './backend/TauriBackend.ts';
+import { TauriBackend } from './backend/TauriBackend.ts';
 import './styles.css';
 
 // Inside Tauri the host answers. In a normal browser (`npm run dev`) the

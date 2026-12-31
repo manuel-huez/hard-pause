@@ -190,6 +190,10 @@ export const decodeScreenTimeOutcome = decode(ScreenTimeOutcome, 'Screen Time');
 export const decodeAppInfo = decode(AppInfo, 'app');
 export const decodeAdultDatabase = decode(AdultDatabase, 'adult website list');
 export const decodeUpdateProgress = decode(UpdateProgress, 'update');
+export const decodeNavigation = decode(
+  Schema.Struct({ pane: Schema.String, action: Schema.optional(Schema.String) }),
+  'navigation',
+);
 export const decodeUpdateCheck = decode(
   Schema.Struct({ available: Schema.Boolean, version: Schema.optional(Schema.String) }),
   'update',

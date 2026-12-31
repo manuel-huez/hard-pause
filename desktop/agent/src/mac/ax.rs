@@ -132,11 +132,11 @@ impl Element {
     }
 
     pub(crate) fn enable(&self, name: &str) -> bool {
-        self.set_flag(name, true)
+        self.set(name, CFBoolean::new(true).as_ref())
     }
 
-    pub(crate) fn set_flag(&self, name: &str, on: bool) -> bool {
-        self.set(name, CFBoolean::new(on).as_ref())
+    pub(crate) fn disable(&self, name: &str) -> bool {
+        self.set(name, CFBoolean::new(false).as_ref())
     }
 
     fn set(&self, name: &str, value: &CFType) -> bool {

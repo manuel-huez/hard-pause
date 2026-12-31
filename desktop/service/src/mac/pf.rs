@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::clock::boot_identifier;
 use super::command;
 use super::files;
+use crate::{addresses, storage};
 
 const ANCHOR: &str = "com.apple/hard-pause";
 const TOKEN_FILE: &str = "pf-enable-token";
@@ -81,7 +82,7 @@ impl PacketFilter {
             if let Some(token) = self.token(&boot)? {
                 pfctl(&["-X", &token.value], "")?;
             }
-            files::delete_file(&self.token_path)?;
+            storage::delete_file(&self.token_path)?;
         }
         Ok(())
     }
@@ -93,14 +94,7 @@ impl AddressRules for PacketFilter {
         addresses: &[String],
         block_ids: &[Id],
     ) -> Result<Vec<ProtectionIssue>, Error> {
-        let addresses: BTreeSet<IpAddr> = addresses
-            .iter()
-            .map(|address| {
-                address.parse().map_err(|_| {
-                    Error::EnforcementFailed("the IP rules contain an invalid address".to_owned())
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        let addresses = addresses::parse(addresses)?;
         if addresses.is_empty() {
             return self.clear().map(|()| Vec::new());
         }

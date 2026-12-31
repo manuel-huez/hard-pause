@@ -1,7 +1,7 @@
 //! Darwin notifications: named signals without data. Any program can post them, so a
 //! listener must only fetch again or show a window.
 
-use std::ffi::{c_char, c_int, CString};
+use std::ffi::{c_char, c_int, CStr};
 use std::io::Read as _;
 use std::os::fd::FromRawFd as _;
 
@@ -15,17 +15,14 @@ extern "C" {
     ) -> u32;
 }
 
-pub fn post(name: &str) {
-    if let Ok(name) = CString::new(name) {
-        // SAFETY: a valid C string.
-        unsafe { notify_post(name.as_ptr()) };
-    }
+pub fn post(name: &CStr) {
+    // SAFETY: a valid C string.
+    unsafe { notify_post(name.as_ptr()) };
 }
 
 /// Calls `changed` for each post of `name`. Blocks; returns only when the system refuses
 /// or ends the registration.
-pub fn watch(name: &str, changed: impl Fn()) {
-    let Ok(name) = CString::new(name) else { return };
+pub fn watch(name: &CStr, changed: impl Fn()) {
     let (mut fd, mut token) = (-1, 0);
     // SAFETY: valid C string and out pointers.
     if unsafe { notify_register_file_descriptor(name.as_ptr(), &mut fd, 0, &mut token) } != 0 {

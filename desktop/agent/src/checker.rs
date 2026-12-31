@@ -33,7 +33,6 @@ const CANNOT_OPEN: &str = "Cannot open the local pause page.";
 const PAGE_FAILED: &str = "The local pause page could not start.";
 const START_FAILED: &str = "Browser checks could not start.";
 
-/// The browser in front.
 #[derive(Clone)]
 pub(crate) struct Front {
     /// The system's window handle, or 0 where windows have none.
@@ -49,7 +48,6 @@ pub(crate) enum Foreground {
     Browser(Front),
 }
 
-/// What the current tab shows.
 pub(crate) struct Page<A> {
     /// The URLs to check. A page is blocked if one matches.
     pub(crate) urls: Vec<String>,
@@ -404,7 +402,6 @@ impl<P: Platform> Checker<P> {
             if self.policy.browser_rules() != BrowserRules::Apply {
                 break;
             }
-            // Same process, still locked.
             if P::is_running(&browser.process)
                 && P::lockout(&browser.process).is_some()
                 && P::close(&browser.process, self.policy.as_ref())

@@ -75,40 +75,46 @@ impl PortableDomainList {
         if declared_count != Some(entries) {
             return Err(InvalidData);
         }
-        match format {
-            DomainListFormat::BlockListProject { minimum_count } => {
-                if domains.len() < *minimum_count || skipped_entries > entries / 1000 {
-                    return Err(InvalidData);
-                }
-            }
-            DomainListFormat::HardPauseSupplement { category } => {
-                if metadata.get("format").map(String::as_str) != Some("hard-pause-domain-list-v1")
-                    || !metadata
-                        .get("category")
-                        .is_some_and(|found| found.eq_ignore_ascii_case(category))
-                    || !metadata
-                        .get("revision")
-                        .is_some_and(|date| is_iso_date(date))
-                    || !metadata
-                        .get("license")
-                        .is_some_and(|value| !value.is_empty())
-                    || !metadata
-                        .get("provenance")
-                        .is_some_and(|value| !value.is_empty())
-                    || duplicate_metadata
-                    || entries > MAXIMUM_SUPPLEMENT_ENTRIES
-                    || skipped_entries != 0
-                    || domains.len() != entries
-                {
-                    return Err(InvalidData);
-                }
-            }
-        }
-        Ok(Self {
+        let list = Self {
             domains,
             skipped_entries,
             metadata,
-        })
+        };
+        if list.fits(format, entries, duplicate_metadata) {
+            Ok(list)
+        } else {
+            Err(InvalidData)
+        }
+    }
+
+    fn fits(&self, format: &DomainListFormat, entries: usize, duplicate_metadata: bool) -> bool {
+        let has = |key: &str| {
+            self.metadata
+                .get(key)
+                .is_some_and(|value| !value.is_empty())
+        };
+        match format {
+            DomainListFormat::BlockListProject { minimum_count } => {
+                self.domains.len() >= *minimum_count && self.skipped_entries <= entries / 1000
+            }
+            DomainListFormat::HardPauseSupplement { category } => {
+                self.metadata.get("format").map(String::as_str) == Some("hard-pause-domain-list-v1")
+                    && self
+                        .metadata
+                        .get("category")
+                        .is_some_and(|found| found.eq_ignore_ascii_case(category))
+                    && self
+                        .metadata
+                        .get("revision")
+                        .is_some_and(|date| is_iso_date(date))
+                    && has("license")
+                    && has("provenance")
+                    && !duplicate_metadata
+                    && entries <= MAXIMUM_SUPPLEMENT_ENTRIES
+                    && self.skipped_entries == 0
+                    && self.domains.len() == entries
+            }
+        }
     }
 
     pub fn contains(&self, canonical_ascii_host: &str) -> bool {

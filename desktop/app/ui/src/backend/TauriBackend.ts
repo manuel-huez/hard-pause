@@ -24,26 +24,17 @@ const errorOf = (cause: unknown): BackendError => {
 const call = <A>(command: string, args?: Record<string, unknown>) =>
   Effect.tryPromise({ try: () => invoke<A>(command, args), catch: errorOf });
 
-const on = (name: string, toEvent: (payload: unknown) => BackendEvent | undefined) =>
+const on = (name: string, toEvent: (payload: unknown) => BackendEvent) =>
   Stream.callback<BackendEvent>((queue) =>
     Effect.acquireRelease(
       Effect.promise(() =>
         listen<unknown>(name, ({ payload }) => {
-          const event = toEvent(payload);
-          if (event !== undefined) Queue.offerUnsafe(queue, event);
+          Queue.offerUnsafe(queue, toEvent(payload));
         }),
       ),
       (unlisten) => Effect.sync(unlisten),
     ),
   );
-
-const navigation = (payload: unknown): BackendEvent | undefined => {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const { pane, action } = payload as { pane?: unknown; action?: unknown };
-  return typeof pane === 'string'
-    ? { type: 'navigate', pane, action: typeof action === 'string' ? action : undefined }
-    : undefined;
-};
 
 export const tauriBackend: Backend = {
   serviceCall: (op, payload) => call('service_call', { op, payload: payload ?? {} }),
@@ -68,13 +59,10 @@ export const tauriBackend: Backend = {
       on('agent-status', (status) => ({ type: 'agent-status', status })),
       on('screen-time', (status) => ({ type: 'screen-time', status })),
       on('update-progress', (progress) => ({ type: 'update-progress', progress })),
-      on('navigate', navigation),
+      on('navigate', (target) => ({ type: 'navigate', target })),
     ],
     { concurrency: 'unbounded' },
   ),
 };
 
 export const TauriBackend = Layer.succeed(HardPauseBackend, tauriBackend);
-
-/** True inside the Tauri webview. */
-export const isTauri = (): boolean => '__TAURI_INTERNALS__' in globalThis;

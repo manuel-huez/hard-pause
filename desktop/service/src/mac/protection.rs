@@ -185,8 +185,8 @@ impl Protection {
         self.engine.as_ref().is_ok_and(ScreenTimeEngine::is_waiting)
     }
 
-    pub fn credit(&mut self, sample: &SignedSample) {
-        let _ = self.update(|engine| engine.credit(sample));
+    pub fn credit(&mut self, sample: &SignedSample) -> Result<(), ScreenTimeError> {
+        self.update(|engine| engine.credit(sample))?
     }
 
     /// An update may run while Screen Time protection is active, but not in the middle of

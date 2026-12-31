@@ -1,11 +1,9 @@
 //! Sync merges: devices converge, and no other device can shorten a wait.
 
-mod support;
-
+use crate::support::{draft, named, reading, reading_on, rules};
 use hard_pause_engine::replica::{Replica, StampTarget};
 use hard_pause_engine::signed_time::{Proof, SignedSample, Stamp};
 use hard_pause_engine::{ClockReading, Id, Phase, RequestKind, State};
-use support::{draft, named, reading, reading_on, rules};
 
 /// Real time at protected second 0 of these tests.
 const EPOCH: f64 = 1_800_000_000.0;
@@ -110,7 +108,6 @@ fn another_device_cannot_end_or_weaken_an_active_block() {
     let (mut state, id) = active();
     let before = state.clone();
 
-    // It says that the block ended, was deleted or never started.
     let mut ended = state.clone();
     ended.blocks[0].activation = None;
     ended.blocks[0].revision = 99;
@@ -119,7 +116,6 @@ fn another_device_cannot_end_or_weaken_an_active_block() {
     receive(&mut state, &ended, &reading(0.0), Some(EPOCH));
     assert_eq!(state, before);
 
-    // It has shorter waits, fewer rules and a finished request.
     let mut weaker = before.clone();
     let mut draft = named("Focus", &["other.example"]);
     draft.full_unlock_delay = 60.0;

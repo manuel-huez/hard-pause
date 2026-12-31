@@ -166,7 +166,6 @@ fn serve(mut stream: TcpStream, port: u16) {
     let _ = stream.shutdown(Shutdown::Both);
 }
 
-/// Builds the full HTTP reply for one request head.
 pub(crate) fn response(request: &[u8], port: u16) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(request) else {
         return reply("400 Bad Request", None, false);

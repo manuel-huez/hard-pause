@@ -42,7 +42,6 @@ struct Device {
     node: Node,
     state: State,
     saved: Option<Vec<u8>>,
-    /// The disk refuses every new state.
     disk_fails: bool,
 }
 
@@ -76,7 +75,6 @@ impl Device {
         }
     }
 
-    /// One service tick.
     fn tick(&mut self) {
         self.state.advance(&reading());
         let result = self.node.exchange(&self.state, &reading(), false);
@@ -189,6 +187,8 @@ fn devices_pair_sync_reconnect_and_part() {
     mac.node.handle(&SyncRequest::ConfirmPairing).unwrap();
     // One confirmation is not enough.
     std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(stage(&mac), Some(PairingStage::Confirmed));
+    assert_eq!(stage(&windows), Some(PairingStage::Compare));
     assert!(mac.status().peers.is_empty() && windows.status().peers.is_empty());
     windows.node.handle(&SyncRequest::ConfirmPairing).unwrap();
     until(&mut [&mut mac, &mut windows], "first sync", |devices| {
@@ -208,19 +208,19 @@ fn devices_pair_sync_reconnect_and_part() {
     let has_new_name =
         |device: &Device| device.state.record(mac_plan).unwrap().draft.name == "New name";
     windows.disk_fails = true;
-    for _ in 0..20 {
-        mac.tick();
-        windows.tick();
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(mac.status().peers[0].state, PeerState::Synced);
+    mac.tick();
+    until(
+        &mut [&mut mac, &mut windows],
+        "received change",
+        |devices| devices[0].status().peers[0].state == PeerState::Synced,
+    );
+    windows.tick();
     assert!(!has_new_name(&windows));
     windows.disk_fails = false;
     until(&mut [&mut mac, &mut windows], "saved change", |devices| {
         has_new_name(devices[1])
     });
 
-    // A start and an unlock request reach the other device.
     let revision = mac.state.record(mac_plan).unwrap().revision;
     mac.state.activate(mac_plan, revision, &reading()).unwrap();
     until(&mut [&mut mac, &mut windows], "start", |devices| {

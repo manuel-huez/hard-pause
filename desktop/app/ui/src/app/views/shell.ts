@@ -95,7 +95,7 @@ const stepCard = (h: H, model: Model, step: SetupStep) => {
             ? 'Browser checks are not running.'
             : `${model.agent.browserReadWarning}. Open a webpage in that browser, then try again.`,
         ),
-        button(h, 'Try again', Message.ClickedRetryBrowsers(), {
+        button(h, 'Try again', Message.RefreshDue(), {
           primary: true,
           disabled: model.refreshing,
         }),

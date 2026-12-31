@@ -69,7 +69,6 @@ pub(crate) fn is_address_field(name: &str, automation_id: &str, class_name: &str
     })
 }
 
-/// Joins names as "A", "A and B" or "A, B, and C".
 pub(crate) fn join_names(names: &[String]) -> String {
     match names {
         [] => String::new(),

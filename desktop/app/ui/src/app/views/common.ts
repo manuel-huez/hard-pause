@@ -62,11 +62,11 @@ export const warningLine = (h: H, text: string) =>
   h.p.class('warning').attr('role', 'alert').children(icon(h, 'warning'), h.span(text));
 
 /** An on/off switch with a visible label. */
-export const toggle = (h: H, text: string, on: boolean, onClick: Message, label?: string) =>
+export const toggle = (h: H, text: string, on: boolean, onClick: Message) =>
   h.button
     .attr('type', 'button')
     .class('switch-row')
-    .attrs({ role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label })
+    .attrs({ role: 'switch', 'aria-checked': on ? 'true' : 'false' })
     .on('click', onClick)
     .children(h.span(text), h.span.class('switch').attr('aria-hidden', 'true'));
 

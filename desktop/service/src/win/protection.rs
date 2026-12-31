@@ -41,7 +41,9 @@ impl Protection {
         false
     }
 
-    pub fn credit(&mut self, _: &SignedSample) {}
+    pub fn credit(&mut self, _: &SignedSample) -> Result<(), Error> {
+        Ok(())
+    }
 
     pub fn require_safe_update(&self) -> Result<(), Error> {
         Ok(())

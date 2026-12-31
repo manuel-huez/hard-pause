@@ -3,22 +3,20 @@
 //! runs on this node's own threads, so a call never waits for them.
 
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use hard_pause_engine::replica::{Replica, StampTarget};
 use hard_pause_engine::signed_time::{SignedSample, Stamp};
 use hard_pause_engine::{ClockReading, State};
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::link::{
-    self, device_id, hex, Connection, Identity, LinkReader, Message, Purpose, PAIRED_DEVICE_LIMIT,
+    self, device_id, Connection, Identity, LinkReader, Message, Purpose, PAIRED_DEVICE_LIMIT,
     PING_INTERVAL, UNKNOWN_DEVICE_LIMIT,
 };
 use crate::time::TimeSource;
@@ -26,23 +24,16 @@ use hard_pause_engine::sync::{
     Device, PairingStage, PairingStatus, PeerState, PeerStatus, SyncReply, SyncRequest, SyncStatus,
 };
 
-const SERVICE_TYPE: &str = "_hardpause._tcp.local.";
+mod network;
+mod pairing;
+mod signed_time;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOP_INTERVAL: Duration = Duration::from_millis(500);
 /// How long one status call keeps this device visible for pairing.
 const LOOKING_FOR: Duration = Duration::from_secs(10);
-const PAIRING_LIMIT: Duration = Duration::from_secs(120);
 const REDIAL_AFTER: Duration = Duration::from_secs(5);
-const NETWORK_RETRY: Duration = Duration::from_secs(30);
-const MAXIMUM_INCOMING: usize = 16;
-const MAXIMUM_NEARBY: usize = 64;
 const MAXIMUM_NAME_BYTES: usize = 64;
-
-const SAMPLE_INTERVAL: Duration = Duration::from_secs(15 * 60);
-/// The shortest time between two requests to the time servers.
-const SAMPLE_RETRY: Duration = Duration::from_secs(30);
-/// Between two calls, a larger jump of the wall clock means sleep or a changed clock.
-const CLOCK_JUMP_SECONDS: f64 = 30.0;
 
 pub struct NodeConfig {
     pub name: String,
@@ -65,7 +56,6 @@ pub struct Exchange {
     pub save: Option<Vec<u8>>,
 }
 
-/// Private storage: the device key and the paired devices.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
@@ -111,7 +101,8 @@ enum Event {
     Closed,
     Publish,
     Unpair,
-    Decide(bool),
+    Confirm,
+    Cancel,
 }
 
 #[derive(Default)]
@@ -296,11 +287,11 @@ impl Node {
                     .filter(|pairing| pairing.status.stage == PairingStage::Compare)
                     .ok_or("There is no pairing to confirm.")?;
                 pairing.status.stage = PairingStage::Confirmed;
-                pairing.decide(true);
+                pairing.send(Event::Confirm);
             }
             SyncRequest::CancelPairing => {
                 if let Some(pairing) = inner.pairing.take() {
-                    pairing.decide(false);
+                    pairing.send(Event::Cancel);
                 }
             }
             SyncRequest::RemoveDevice { id } => {
@@ -369,9 +360,10 @@ impl Pairing {
         }
     }
 
-    fn decide(&self, confirmed: bool) {
+    /// Tells the pairing thread what the user chose.
+    fn send(&self, event: Event) {
         if let Some(events) = &self.events {
-            let _ = events.send(Event::Decide(confirmed));
+            let _ = events.send(event);
         }
     }
 }
@@ -421,9 +413,61 @@ impl Inner {
         self.replicas.remove(id);
         self.save_due = true;
     }
+
+    /// Registers a link to the paired `device` and returns its number. A newer link
+    /// replaces an old one, whose device may be gone.
+    fn open_link(&mut self, device: Device, events: Sender<Event>) -> Option<u64> {
+        let id = device.id.clone();
+        let peer = self.peer_mut(&id)?;
+        if peer.device != device {
+            peer.device = device;
+            self.save_due = true;
+        }
+        self.next_link += 1;
+        let number = self.next_link;
+        self.links.insert(
+            id,
+            Link {
+                number,
+                events,
+                acknowledged: 0,
+            },
+        );
+        Some(number)
+    }
+
+    fn is_link(&self, id: &str, number: u64) -> bool {
+        self.links.get(id).map(|link| link.number) == Some(number)
+    }
+
+    fn keep_replica(&mut self, id: &str, replica: Replica) {
+        if self.peer_mut(id).is_some() {
+            self.replicas.insert(id.to_owned(), replica);
+            self.merge_due = true;
+        }
+    }
+
+    /// Removes the link `number`, unless a newer one replaced it, and notes when it was
+    /// last in sync.
+    fn close_link(&mut self, id: &str, number: u64) {
+        if !self.is_link(id, number) {
+            return;
+        }
+        let was_synced = self.links.remove(id).is_some_and(|link| {
+            self.local
+                .as_ref()
+                .is_some_and(|local| link.acknowledged >= local.version)
+        });
+        if let Some(peer) = self.peer_mut(id).filter(|_| was_synced) {
+            peer.last_synced_at = Some(unix_now());
+            self.save_due = true;
+        }
+    }
 }
 
 impl Shared {
+    /// A poisoned lock is still used: a panic in one link thread must not stop the service
+    /// from exchanging state with the other devices.
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
             .lock()
@@ -485,183 +529,6 @@ impl Shared {
             pairing: inner.pairing.as_ref().map(|pairing| pairing.status.clone()),
             issue: inner.issue.clone(),
         }
-    }
-
-    // Signed time
-
-    fn ask_for_time(
-        self: &Arc<Self>,
-        inner: &mut Inner,
-        state: &State,
-        reading: &ClockReading,
-        other_wait: bool,
-    ) {
-        let now = Instant::now();
-        let wall = reading.wall_time.unix_seconds();
-        let work = &mut inner.time;
-        let jumped = work.last_call.is_some_and(|(last_wall, last)| {
-            (wall - last_wall - (now - last).as_secs_f64()).abs() > CLOCK_JUMP_SECONDS
-        });
-        work.last_call = Some((wall, now));
-        if jumped {
-            work.last_success = None;
-        }
-        let waiting = other_wait || state.has_active_blocks();
-        if waiting && !work.was_waiting {
-            work.last_success = None;
-        }
-        work.was_waiting = waiting;
-        let may_ask = |last: Option<Instant>| last.is_none_or(|last| now - last >= SAMPLE_RETRY);
-        let due = waiting
-            && (inner.needs_signed_time
-                || work
-                    .last_success
-                    .is_none_or(|last| now - last >= SAMPLE_INTERVAL));
-        if due && !work.sampling && may_ask(work.last_attempt) {
-            work.sampling = true;
-            work.last_attempt = Some(now);
-            let (shared, sent) = (self.clone(), reading.clone());
-            std::thread::spawn(move || {
-                let sample = shared.time.sample(sent);
-                let work = &mut shared.lock().time;
-                work.sampling = false;
-                if sample.is_some() {
-                    work.last_success = Some(Instant::now());
-                    work.sample = sample;
-                }
-            });
-        }
-
-        // Only another device needs a stamp, and the one that has it shares it.
-        if inner.peers.is_empty() || !work.stamping.is_empty() {
-            return;
-        }
-        let shared_stamps: HashSet<StampTarget> =
-            inner.replicas.values().flat_map(stamped).collect();
-        let targets: Vec<StampTarget> = state
-            .missing_stamps()
-            .into_iter()
-            .filter(|target| !shared_stamps.contains(target))
-            .collect();
-        // A new request is stamped at once; a failed attempt waits.
-        if targets.is_empty() || !may_ask(work.last_stamp_attempt) {
-            return;
-        }
-        work.last_stamp_attempt = Some(now);
-        work.stamping = targets.iter().copied().collect();
-        let shared = self.clone();
-        std::thread::spawn(move || {
-            for target in targets {
-                let stamp = shared.time.stamp(&target.nonce());
-                let work = &mut shared.lock().time;
-                if let Some(stamp) = stamp {
-                    work.stamps.push((target, stamp));
-                    work.last_stamp_attempt = None;
-                }
-                work.stamping.remove(&target);
-            }
-        });
-    }
-
-    // Network
-
-    /// Keeps the listener and discovery running while something can use them, and dials
-    /// paired devices.
-    fn run_network(self: Arc<Self>) {
-        let mut network: Option<Network> = None;
-        let mut next_try = Instant::now();
-        while !self.is_stopped() {
-            let wanted = {
-                let inner = self.lock();
-                !self.discovery
-                    || !inner.peers.is_empty()
-                    || inner.is_pairing()
-                    || Instant::now() < inner.looking_until
-            };
-            if !wanted && network.take().is_some() {
-                self.port.store(0, Ordering::Release);
-                self.lock().nearby.clear();
-            }
-            if wanted && network.is_none() && Instant::now() >= next_try {
-                match Network::start(&self) {
-                    Ok(started) => {
-                        self.lock().issue = None;
-                        network = Some(started);
-                    }
-                    Err(error) => {
-                        (self.log)(&format!("local network sync cannot start: {error}"));
-                        self.lock().issue = Some(error);
-                        next_try = Instant::now() + NETWORK_RETRY;
-                    }
-                }
-            }
-            if let Some(network) = &network {
-                network.accept(&self);
-                self.dial();
-            }
-            std::thread::sleep(LOOP_INTERVAL);
-        }
-    }
-
-    fn found(&self, device: Device, addresses: Vec<SocketAddr>) {
-        if device.id == self.device.id || addresses.is_empty() {
-            return;
-        }
-        let mut inner = self.lock();
-        if let Some(known) = inner.nearby.get_mut(&device.id) {
-            known.device = device;
-            known.addresses = addresses;
-            return;
-        }
-        if inner.nearby.len() >= MAXIMUM_NEARBY {
-            return;
-        }
-        // The device with the smaller ID calls first, so that both do not call at once.
-        let wait = if self.device.id < device.id {
-            Duration::ZERO
-        } else {
-            REDIAL_AFTER
-        };
-        inner.nearby.insert(
-            device.id.clone(),
-            Nearby {
-                device,
-                addresses,
-                next_dial: Instant::now() + wait,
-            },
-        );
-    }
-
-    fn dial(self: &Arc<Self>) {
-        let now = Instant::now();
-        let mut inner = self.lock();
-        let inner = &mut *inner;
-        for peer in &inner.peers {
-            let id = &peer.device.id;
-            let Some(nearby) = inner.nearby.get_mut(id) else {
-                continue;
-            };
-            if inner.links.contains_key(id) || now < nearby.next_dial {
-                continue;
-            }
-            nearby.next_dial = now + REDIAL_AFTER + CONNECT_TIMEOUT;
-            let (shared, id, addresses) = (self.clone(), id.clone(), nearby.addresses.clone());
-            std::thread::spawn(move || {
-                let Some(connection) = shared.call(&id, &addresses) else {
-                    return;
-                };
-                shared.sync_as_caller(connection);
-            });
-        }
-    }
-
-    /// Connects to `id` at the first address that answers with the right key.
-    fn call(&self, id: &str, addresses: &[SocketAddr]) -> Option<Connection> {
-        addresses.iter().find_map(|address| {
-            let stream = TcpStream::connect_timeout(address, CONNECT_TIMEOUT).ok()?;
-            let connection = link::connect(stream, &self.identity, true).ok()?;
-            (device_id(&connection.remote) == id).then_some(connection)
-        })
     }
 
     fn hello(&self, purpose: Purpose) -> Message {
@@ -741,34 +608,14 @@ impl Shared {
         }
     }
 
-    /// Sends the newest state and takes the other device's state until the link ends.
     fn run_link(self: &Arc<Self>, device: Device, connection: Connection) {
         let id = device.id.clone();
         let Connection {
             reader, mut writer, ..
         } = connection;
         let (sender, events) = mpsc::channel();
-        let number = {
-            let mut inner = self.lock();
-            let Some(peer) = inner.peer_mut(&id) else {
-                return;
-            };
-            if peer.device != device {
-                peer.device = device;
-                inner.save_due = true;
-            }
-            inner.next_link += 1;
-            let number = inner.next_link;
-            // A newer link replaces an old one, whose device may be gone.
-            inner.links.insert(
-                id.clone(),
-                Link {
-                    number,
-                    events: sender.clone(),
-                    acknowledged: 0,
-                },
-            );
-            number
+        let Some(number) = self.lock().open_link(device, sender.clone()) else {
+            return;
         };
         read_into(reader, sender, PAIRED_DEVICE_LIMIT);
         let mut sent = 0;
@@ -776,8 +623,7 @@ impl Shared {
         loop {
             let local = {
                 let inner = self.lock();
-                let current = inner.links.get(&id).map(|link| link.number) == Some(number);
-                if !current || self.is_stopped() {
+                if !inner.is_link(&id, number) || self.is_stopped() {
                     return;
                 }
                 inner.local.clone()
@@ -796,16 +642,11 @@ impl Shared {
             let wait = next_ping.saturating_duration_since(Instant::now());
             let sends = match events.recv_timeout(wait) {
                 Ok(Event::Remote(Message::State { version, replica })) => {
-                    let mut inner = self.lock();
-                    if inner.peer_mut(&id).is_some() {
-                        inner.replicas.insert(id.clone(), replica);
-                        inner.merge_due = true;
-                    }
+                    self.lock().keep_replica(&id, replica);
                     writer.send(&Message::Received { version })
                 }
                 Ok(Event::Remote(Message::Received { version })) => {
-                    let mut inner = self.lock();
-                    if let Some(link) = inner.links.get_mut(&id) {
+                    if let Some(link) = self.lock().links.get_mut(&id) {
                         link.acknowledged = version;
                     }
                     Ok(())
@@ -815,10 +656,12 @@ impl Shared {
                     break;
                 }
                 Ok(Event::Unpair) => {
-                    let _ = writer.send(&Message::Unpaired);
+                    if writer.send(&Message::Unpaired).is_err() {
+                        (self.log)("the removed device was not reached; remove this device there");
+                    }
                     break;
                 }
-                Ok(Event::Remote(_) | Event::Publish | Event::Decide(_)) => Ok(()),
+                Ok(Event::Remote(_) | Event::Publish | Event::Confirm | Event::Cancel) => Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
                     next_ping = Instant::now() + PING_INTERVAL;
                     writer.send(&Message::Ping)
@@ -829,210 +672,8 @@ impl Shared {
                 break;
             }
         }
-        let mut inner = self.lock();
-        if inner.links.get(&id).map(|link| link.number) == Some(number) {
-            let was_synced = inner.links.remove(&id).is_some_and(|link| {
-                inner
-                    .local
-                    .as_ref()
-                    .is_some_and(|local| link.acknowledged >= local.version)
-            });
-            if let Some(peer) = inner.peer_mut(&id).filter(|_| was_synced) {
-                peer.last_synced_at = Some(unix_now());
-                inner.save_due = true;
-            }
-        }
+        self.lock().close_link(&id, number);
     }
-
-    // Pairing
-
-    fn pair_with(self: &Arc<Self>, device: &Device, addresses: &[SocketAddr]) {
-        let Some(mut connection) = self.call(&device.id, addresses) else {
-            return self.pairing_failed(device, "The other device cannot be reached.");
-        };
-        let greeted = connection.writer.send(&self.hello(Purpose::Pair)).is_ok()
-            && matches!(
-                connection.reader.receive(UNKNOWN_DEVICE_LIMIT),
-                Ok(Message::Hello { .. })
-            );
-        if !greeted {
-            return self.pairing_failed(
-                device,
-                "The other device is not ready. Open Settings in Hard Pause there, then try again.",
-            );
-        }
-        self.finish_pairing(device, connection, true);
-    }
-
-    fn finish_pairing(
-        self: &Arc<Self>,
-        device: &Device,
-        mut connection: Connection,
-        initiator: bool,
-    ) {
-        let Some(code) = agree_on_code(&mut connection, initiator) else {
-            return self.pairing_failed(device, "The connection to the other device failed.");
-        };
-        let Connection {
-            reader, mut writer, ..
-        } = connection;
-        let (sender, events) = mpsc::channel();
-        {
-            let mut inner = self.lock();
-            let Some(pairing) = inner.pairing_of(device) else {
-                // Cancelled here before the code was ready.
-                let _ = writer.send(&Message::PairCancel);
-                return;
-            };
-            pairing.status.stage = PairingStage::Compare;
-            pairing.status.code = Some(code);
-            pairing.events = Some(sender.clone());
-        }
-        read_into(reader, sender, UNKNOWN_DEVICE_LIMIT);
-        let deadline = Instant::now() + PAIRING_LIMIT;
-        let (mut here, mut there) = (false, false);
-        while !(here && there) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                let _ = writer.send(&Message::PairCancel);
-                return self.pairing_failed(device, "Pairing took too long. Try again.");
-            }
-            match events.recv_timeout(left.min(PING_INTERVAL)) {
-                Ok(Event::Decide(true)) => {
-                    here = true;
-                    if writer.send(&Message::PairConfirm).is_err() {
-                        return self
-                            .pairing_failed(device, "The connection to the other device failed.");
-                    }
-                }
-                Ok(Event::Decide(false)) => {
-                    let _ = writer.send(&Message::PairCancel);
-                    return;
-                }
-                Ok(Event::Remote(Message::PairConfirm)) => there = true,
-                Ok(Event::Remote(Message::PairCancel)) => {
-                    return self
-                        .pairing_failed(device, "Pairing was cancelled on the other device.");
-                }
-                Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => {
-                    return self
-                        .pairing_failed(device, "The connection to the other device failed.");
-                }
-                Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => {
-                    let _ = writer.send(&Message::Ping);
-                }
-            }
-        }
-        let mut inner = self.lock();
-        inner.pairing = None;
-        inner.forget(&device.id);
-        inner.peers.push(Peer {
-            device: device.clone(),
-            last_synced_at: None,
-        });
-        if let Some(nearby) = inner.nearby.get_mut(&device.id) {
-            nearby.next_dial = Instant::now()
-                + if initiator {
-                    LOOP_INTERVAL * 2
-                } else {
-                    REDIAL_AFTER
-                };
-        }
-    }
-
-    fn pairing_failed(&self, device: &Device, message: &str) {
-        if let Some(pairing) = self.lock().pairing_of(device) {
-            pairing.status.stage = PairingStage::Failed;
-            pairing.status.code = None;
-            pairing.status.message = Some(message.to_owned());
-            pairing.events = None;
-        }
-    }
-}
-
-impl Inner {
-    fn pairing_of(&mut self, device: &Device) -> Option<&mut Pairing> {
-        self.pairing
-            .as_mut()
-            .filter(|pairing| pairing.status.device.id == device.id)
-    }
-}
-
-/// Numeric comparison, as in Bluetooth. The responder commits to its nonce before it sees
-/// the other one, so a device in the middle cannot search for a matching code.
-fn agree_on_code(connection: &mut Connection, initiator: bool) -> Option<String> {
-    let mut own = [0u8; 32];
-    getrandom::fill(&mut own).ok()?;
-    let own = hex(&own);
-    let commit = |nonce: &str| hex(&Sha256::digest(nonce.as_bytes()));
-    let Connection {
-        reader,
-        writer,
-        transcript,
-        ..
-    } = connection;
-    let mut receive = || reader.receive(UNKNOWN_DEVICE_LIMIT).ok();
-    let (first, second) = if initiator {
-        let Some(Message::PairCommit { commitment }) = receive() else {
-            return None;
-        };
-        writer
-            .send(&Message::PairNonce { nonce: own.clone() })
-            .ok()?;
-        let Some(Message::PairReveal { nonce }) = receive() else {
-            return None;
-        };
-        if commit(&nonce) != commitment {
-            return None;
-        }
-        (own, nonce)
-    } else {
-        writer
-            .send(&Message::PairCommit {
-                commitment: commit(&own),
-            })
-            .ok()?;
-        let Some(Message::PairNonce { nonce }) = receive() else {
-            return None;
-        };
-        writer
-            .send(&Message::PairReveal { nonce: own.clone() })
-            .ok()?;
-        (nonce, own)
-    };
-    let mut hash = Sha256::new();
-    hash.update(b"hard-pause pairing code\0");
-    hash.update(transcript);
-    hash.update(first.as_bytes());
-    hash.update(b"\0");
-    hash.update(second.as_bytes());
-    let digest = hash.finalize();
-    let number = u64::from_be_bytes(digest[..8].try_into().ok()?) % 1_000_000;
-    Some(format!("{number:06}"))
-}
-
-fn stamped(replica: &Replica) -> Vec<StampTarget> {
-    let mut targets = Vec::new();
-    for block in &replica.blocks {
-        let Some(activation) = &block.activation else {
-            continue;
-        };
-        let target = |request| StampTarget {
-            block: block.id,
-            activation: activation.id,
-            request,
-        };
-        if activation.stamp.is_some() {
-            targets.push(target(None));
-        }
-        if let Some(request) = &activation.request {
-            if request.stamp.is_some() {
-                targets.push(target(Some(request.id)));
-            }
-        }
-    }
-    targets
 }
 
 fn read_into(mut reader: LinkReader, events: Sender<Event>, limit: usize) {
@@ -1046,100 +687,6 @@ fn read_into(mut reader: LinkReader, events: Sender<Event>, limit: usize) {
             return;
         }
     });
-}
-
-/// The listener and the mDNS service of a running node.
-struct Network {
-    listener: TcpListener,
-    daemon: Option<ServiceDaemon>,
-}
-
-impl Drop for Network {
-    fn drop(&mut self) {
-        if let Some(daemon) = self.daemon.take() {
-            let _ = daemon.shutdown();
-        }
-    }
-}
-
-impl Network {
-    fn start(shared: &Arc<Shared>) -> Result<Self, String> {
-        let text = |error: &dyn std::fmt::Display| error.to_string();
-        let listener = TcpListener::bind("0.0.0.0:0").map_err(|error| text(&error))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|error| text(&error))?;
-        let port = listener.local_addr().map_err(|error| text(&error))?.port();
-        let daemon = if shared.discovery {
-            Some(Self::discover(shared, port).map_err(|error| text(&error))?)
-        } else {
-            None
-        };
-        shared.port.store(port.into(), Ordering::Release);
-        Ok(Self { listener, daemon })
-    }
-
-    fn discover(shared: &Arc<Shared>, port: u16) -> Result<ServiceDaemon, mdns_sd::Error> {
-        let daemon = ServiceDaemon::new()?;
-        let device = &shared.device;
-        let properties = [
-            ("id", device.id.as_str()),
-            ("name", device.name.as_str()),
-            ("platform", device.platform.as_str()),
-        ];
-        let host = format!("{}.local.", device.id);
-        let service = ServiceInfo::new(SERVICE_TYPE, &device.id, &host, "", port, &properties[..])?
-            .enable_addr_auto();
-        daemon.register(service)?;
-        let events = daemon.browse(SERVICE_TYPE)?;
-        let shared: Weak<Shared> = Arc::downgrade(shared);
-        std::thread::spawn(move || {
-            while let Ok(event) = events.recv() {
-                let Some(shared) = shared.upgrade() else {
-                    return;
-                };
-                match event {
-                    ServiceEvent::ServiceResolved(service) => {
-                        let value =
-                            |key| clean_name(service.get_property_val_str(key).unwrap_or_default());
-                        let mut addresses: Vec<SocketAddr> = service
-                            .get_addresses_v4()
-                            .into_iter()
-                            .map(|address| SocketAddr::new(IpAddr::V4(address), service.get_port()))
-                            .collect();
-                        addresses.sort();
-                        let device = Device {
-                            id: value("id"),
-                            name: value("name"),
-                            platform: value("platform"),
-                            version: None,
-                        };
-                        shared.found(device, addresses);
-                    }
-                    ServiceEvent::ServiceRemoved(_, name) => {
-                        let id = name.split('.').next().unwrap_or_default();
-                        shared.lock().nearby.remove(id);
-                    }
-                    _ => {}
-                }
-            }
-        });
-        Ok(daemon)
-    }
-
-    fn accept(&self, shared: &Arc<Shared>) {
-        while let Ok((stream, _)) = self.listener.accept() {
-            if shared.incoming.fetch_add(1, Ordering::AcqRel) >= MAXIMUM_INCOMING {
-                shared.incoming.fetch_sub(1, Ordering::AcqRel);
-                continue;
-            }
-            let shared = shared.clone();
-            std::thread::spawn(move || {
-                shared.answer(stream);
-                shared.incoming.fetch_sub(1, Ordering::AcqRel);
-            });
-        }
-    }
 }
 
 fn unix_now() -> f64 {

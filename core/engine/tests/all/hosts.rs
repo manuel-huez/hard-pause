@@ -3,9 +3,7 @@ use hard_pause_engine::hosts::{
 };
 use hard_pause_engine::Error;
 
-fn domains(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
-}
+use crate::support::domains;
 
 fn apply(text: &str, values: &[&str]) -> String {
     match rewrite(text.as_bytes(), &domains(values)).unwrap() {

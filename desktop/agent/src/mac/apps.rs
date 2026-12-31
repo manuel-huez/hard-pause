@@ -85,7 +85,6 @@ pub(crate) fn front() -> Option<objc2::rc::Retained<NSRunningApplication>> {
     NSWorkspace::sharedWorkspace().frontmostApplication()
 }
 
-/// The app as a browser, if it is one.
 pub(crate) fn browser(app: &NSRunningApplication) -> Option<Front> {
     if !is_browser(&app.bundleIdentifier()?.to_string()) {
         return None;

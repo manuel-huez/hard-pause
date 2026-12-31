@@ -40,12 +40,7 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
         Closed: ($) => $.model,
       },
       view: (h) => {
-        const choice = (text: string, restore: boolean) =>
-          h.button
-            .attr('type', 'button')
-            .class('button', restore && 'primary')
-            .on('click', Message.Chose({ restore }))
-            .children(text);
+        const choice = (text: string) => h.button.attr('type', 'button').children(text);
         return h.main.class('notice').children(
           h.div
             .class('mascot mascot-130')
@@ -53,9 +48,15 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
             .onMount(MountMascot({ mood: 'calm', active: true, greetings: 0 })),
           h.h1.class('display display-1').children(title),
           h.p.class('muted').children(detail),
-          h.div
-            .class('actions')
-            .children(later !== undefined && choice(later, false), choice(confirm, true)),
+          h.div.class('actions').children(
+            later !== undefined &&
+              choice(later)
+                .class('button')
+                .on('click', Message.Chose({ restore: false })),
+            choice(confirm)
+              .class('button', 'primary')
+              .on('click', Message.Chose({ restore: true })),
+          ),
         );
       },
     })

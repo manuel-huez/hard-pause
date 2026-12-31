@@ -298,7 +298,7 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         self.resume_pending_commit(&reading)?;
         self.reconcile(&reading, false)?;
         match change(&self.state, &reading) {
-            Some(candidate) => self.commit(candidate, &reading, true),
+            Some(candidate) => self.commit(candidate, &reading, IntentFailurePolicy::Stop),
             None => Ok(()),
         }
     }
@@ -323,7 +323,7 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         self.reconcile(&reading, false)?;
         let mut candidate = self.state.clone();
         operation(&mut candidate, &reading)?;
-        self.commit(candidate, &reading, true)?;
+        self.commit(candidate, &reading, IntentFailurePolicy::Stop)?;
         Ok(self.snapshot(reading.wall_time))
     }
 
@@ -342,21 +342,20 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
             || reading.continuous_time < self.last_checkpoint
             || reading.continuous_time - self.last_checkpoint >= CHECKPOINT_INTERVAL;
         if restrictions_changed || phase_changed || checkpoint_due {
-            self.commit(candidate, reading, false)
+            self.commit(candidate, reading, IntentFailurePolicy::ContinueForSafety)
         } else {
             self.state = candidate;
             Ok(())
         }
     }
 
-    /// Tightens before the commit and relaxes after it. With `durable_intent`, the
-    /// journal must be saved before any tightening; otherwise tightening goes ahead
-    /// for safety even if the journal write fails.
+    /// Tightens before the commit and relaxes after it. `on_intent_failure` says whether
+    /// a failed journal write stops the commit or lets tightening go ahead for safety.
     fn commit(
         &mut self,
         candidate: State,
         reading: &ClockReading,
-        durable_intent: bool,
+        on_intent_failure: IntentFailurePolicy,
     ) -> Result<(), Error> {
         let old_restrictions = self.state.effective_restrictions();
         let candidate_restrictions = candidate.effective_restrictions();
@@ -364,53 +363,29 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         let plan = TransactionPlan {
             requires_schedule_prerequisite: false,
             has_tightening: staged != old_restrictions,
-            intent_failure_policy: if durable_intent {
-                IntentFailurePolicy::Stop
-            } else {
-                IntentFailurePolicy::ContinueForSafety
-            },
+            intent_failure_policy: on_intent_failure,
             saves_candidate: true,
             has_relaxation: candidate_restrictions != staged,
         };
         let stages = plan.ordered_stages();
-        let mut intent_saved = false;
 
+        let mut intent_saved = false;
+        let mut prepared = Ok(());
         if stages.contains(&TransactionStage::ApplyTightening) {
-            match self.store.save_pending(&candidate) {
-                Ok(()) => intent_saved = true,
-                Err(error) => {
-                    self.record_issue(
-                        STATE_WRITE_FAILED,
-                        &error,
-                        staged.contributing_block_ids.clone(),
-                    );
-                    if plan.intent_failure_policy == IntentFailurePolicy::Stop {
-                        return Err(error);
-                    }
-                }
-            }
-            if let Err(error) = self.apply(&staged, reading.wall_time) {
+            let intent_required = plan.intent_failure_policy == IntentFailurePolicy::Stop;
+            intent_saved = self.save_intent(&candidate, &staged, intent_required)?;
+            prepared = self.tighten(&staged, reading.wall_time);
+        }
+        let saved = prepared.and_then(|()| {
+            self.store.save(&candidate).inspect_err(|error| {
                 self.record_issue(
-                    ENFORCEMENT_APPLY_FAILED,
-                    &error,
+                    STATE_WRITE_FAILED,
+                    error,
                     staged.contributing_block_ids.clone(),
                 );
-                self.pending_restrictions = Some(staged);
-                if intent_saved {
-                    self.pending_commit = Some(candidate);
-                }
-                self.needs_enforcement_retry = true;
-                return Err(error);
-            }
-            self.clear_issues(&[ENFORCEMENT_APPLY_FAILED]);
-        }
-
-        if let Err(error) = self.store.save(&candidate) {
-            self.record_issue(
-                STATE_WRITE_FAILED,
-                &error,
-                staged.contributing_block_ids.clone(),
-            );
+            })
+        });
+        if let Err(error) = saved {
             self.pending_restrictions = Some(staged);
             if intent_saved {
                 self.pending_commit = Some(candidate);
@@ -418,6 +393,65 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
             return Err(error);
         }
 
+        self.adopt(candidate, reading);
+        let has_relaxation = stages.contains(&TransactionStage::ApplyRelaxation);
+        if intent_saved {
+            let cleared = self.clear_intent(candidate_restrictions.contributing_block_ids.clone());
+            if cleared.is_err() {
+                // The commit is durable; a pending relaxation runs on the next retry.
+                self.needs_enforcement_retry |= has_relaxation;
+                return cleared;
+            }
+        }
+        if has_relaxation {
+            self.apply_or_retry(
+                candidate_restrictions,
+                reading.wall_time,
+                ENFORCEMENT_RELAXATION_FAILED,
+            );
+        }
+        Ok(())
+    }
+
+    /// Saves the journal before a tightening. Returns whether it is saved.
+    fn save_intent(
+        &mut self,
+        candidate: &State,
+        staged: &EffectiveRestrictions,
+        required: bool,
+    ) -> Result<bool, Error> {
+        match self.store.save_pending(candidate) {
+            Ok(()) => Ok(true),
+            Err(error) => {
+                self.record_issue(
+                    STATE_WRITE_FAILED,
+                    &error,
+                    staged.contributing_block_ids.clone(),
+                );
+                if required {
+                    Err(error)
+                } else {
+                    Ok(false)
+                }
+            }
+        }
+    }
+
+    fn tighten(&mut self, staged: &EffectiveRestrictions, date: AppleDate) -> Result<(), Error> {
+        if let Err(error) = self.apply(staged, date) {
+            self.record_issue(
+                ENFORCEMENT_APPLY_FAILED,
+                &error,
+                staged.contributing_block_ids.clone(),
+            );
+            self.needs_enforcement_retry = true;
+            return Err(error);
+        }
+        self.clear_issues(&[ENFORCEMENT_APPLY_FAILED]);
+        Ok(())
+    }
+
+    fn adopt(&mut self, candidate: State, reading: &ClockReading) {
         // A block that starts, ends or changes moves browser rules, even when hosts entries stay the same.
         let browser_rules_changed = phase_kinds(&self.state) != phase_kinds(&candidate)
             || self.state.blocks.len() != candidate.blocks.len()
@@ -435,73 +469,42 @@ impl<S: StateStorage, E: Enforcer, C: Clock, N: Notifier> Engine<S, E, C, N> {
         self.pending_restrictions = None;
         self.last_checkpoint = reading.continuous_time;
         self.clear_issues(&[STATE_WRITE_FAILED, STATE_CHECKPOINT_FAILED]);
+    }
 
-        if intent_saved {
-            match self.store.clear_pending() {
-                Ok(()) => {
-                    self.journal_cleanup_pending = false;
-                    self.clear_issues(&[JOURNAL_CLEANUP_FAILED]);
-                }
-                Err(error) => {
-                    self.journal_cleanup_pending = true;
-                    // The commit is durable; a pending relaxation runs on the next retry.
-                    self.needs_enforcement_retry |=
-                        stages.contains(&TransactionStage::ApplyRelaxation);
-                    self.record_issue(
-                        JOURNAL_CLEANUP_FAILED,
-                        &error,
-                        candidate_restrictions.contributing_block_ids.clone(),
-                    );
-                    return Err(error);
-                }
-            }
+    fn clear_intent(&mut self, block_ids: Vec<Id>) -> Result<(), Error> {
+        let cleared = self.store.clear_pending();
+        self.journal_cleanup_pending = cleared.is_err();
+        match &cleared {
+            Ok(()) => self.clear_issues(&[JOURNAL_CLEANUP_FAILED]),
+            Err(error) => self.record_issue(JOURNAL_CLEANUP_FAILED, error, block_ids),
         }
-
-        if stages.contains(&TransactionStage::ApplyRelaxation) {
-            match self.apply(&candidate_restrictions, reading.wall_time) {
-                Ok(()) => self.clear_issues(&[ENFORCEMENT_RELAXATION_FAILED]),
-                Err(error) => {
-                    self.record_issue(
-                        ENFORCEMENT_RELAXATION_FAILED,
-                        &error,
-                        candidate_restrictions.contributing_block_ids,
-                    );
-                    self.needs_enforcement_retry = true;
-                }
-            }
-        }
-        Ok(())
+        cleared
     }
 
     /// Retries a failed journal cleanup, then finishes a journaled commit, advanced to now
     /// so that an expired break never reopens.
     fn resume_pending_commit(&mut self, reading: &ClockReading) -> Result<(), Error> {
         if self.journal_cleanup_pending {
-            if let Err(error) = self.store.clear_pending() {
-                self.record_issue(JOURNAL_CLEANUP_FAILED, &error, self.contributing_ids());
-                return Err(error);
-            }
-            self.journal_cleanup_pending = false;
-            self.clear_issues(&[JOURNAL_CLEANUP_FAILED]);
+            self.clear_intent(self.contributing_ids())?;
         }
         let Some(mut candidate) = self.pending_commit.take() else {
             return Ok(());
         };
         candidate.advance(reading);
         self.pending_commit = Some(candidate.clone());
-        self.commit(candidate, reading, true)
+        self.commit(candidate, reading, IntentFailurePolicy::Stop)
     }
 
     fn apply_current_restrictions(&mut self, date: AppleDate) {
-        let restrictions = self.current_restrictions();
+        self.apply_or_retry(self.current_restrictions(), date, ENFORCEMENT_APPLY_FAILED);
+    }
+
+    /// Applies `restrictions`. A failure becomes the issue `code` and a retry by `tick`.
+    fn apply_or_retry(&mut self, restrictions: EffectiveRestrictions, date: AppleDate, code: &str) {
         match self.apply(&restrictions, date) {
-            Ok(()) => self.clear_issues(&[ENFORCEMENT_APPLY_FAILED]),
+            Ok(()) => self.clear_issues(&[code]),
             Err(error) => {
-                self.record_issue(
-                    ENFORCEMENT_APPLY_FAILED,
-                    &error,
-                    restrictions.contributing_block_ids,
-                );
+                self.record_issue(code, &error, restrictions.contributing_block_ids);
                 self.needs_enforcement_retry = true;
             }
         }

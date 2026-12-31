@@ -2,7 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows_registry::{Key, Result, CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE};
 
 use crate::browsers::BrowserSet;
 
@@ -17,33 +18,25 @@ pub(crate) struct BrowserCatalog {
 }
 
 impl BrowserCatalog {
+    /// The registered browsers, read again after `CACHE_FOR`. When some cannot be read, the
+    /// rest are still used and the failure is logged, so checks go on for the known browsers.
     pub(crate) fn get(&mut self) -> &BrowserSet {
         if self.loaded_at.is_none_or(|at| at.elapsed() >= CACHE_FOR) {
-            self.set = discover();
+            self.set = BrowserSet::default();
+            if let Err(error) = discover(&mut self.set) {
+                eprintln!("Hard Pause could not read every registered browser: {error}");
+            }
             self.loaded_at = Some(Instant::now());
         }
         &self.set
     }
 }
 
-fn discover() -> BrowserSet {
-    let mut set = BrowserSet::default();
+/// Adds every browser that it can read. An error means that some can be missing.
+fn discover(set: &mut BrowserSet) -> Result<()> {
+    let mut complete = Ok(());
     for root in [CURRENT_USER, LOCAL_MACHINE] {
-        let Ok(clients) = root.open(CLIENTS) else {
-            continue;
-        };
-        let Ok(names) = clients.keys() else { continue };
-        for name in names {
-            let Ok(client) = clients.open(&name) else {
-                continue;
-            };
-            if let Some(command) = open_command(&client) {
-                set.add_command(
-                    &command,
-                    display_name(client.get_string("").ok()).as_deref(),
-                );
-            }
-        }
+        complete = add_clients(set, root).and(complete);
     }
     // The default https handler, which may not register as a Start menu browser.
     for choice in ["UserChoiceLatest", "UserChoice"] {
@@ -64,7 +57,30 @@ fn discover() -> BrowserSet {
             set.add_command(&command, display_name(name).as_deref());
         }
     }
-    set
+    complete
+}
+
+fn add_clients(set: &mut BrowserSet, root: &Key) -> Result<()> {
+    let clients = match root.open(CLIENTS) {
+        // A user who registered no browser has no such key.
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(()),
+        clients => clients?,
+    };
+    let mut complete = Ok(());
+    for name in clients.keys()? {
+        match clients.open(&name) {
+            Ok(client) => {
+                if let Some(command) = open_command(&client) {
+                    set.add_command(
+                        &command,
+                        display_name(client.get_string("").ok()).as_deref(),
+                    );
+                }
+            }
+            Err(error) => complete = Err(error),
+        }
+    }
+    complete
 }
 
 fn open_command(key: &Key) -> Option<String> {

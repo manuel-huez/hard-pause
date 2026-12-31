@@ -54,9 +54,8 @@ pub fn usage() -> String {
     )
 }
 
-pub fn parse(arguments: &[String]) -> Result<Mode, String> {
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    match arguments.as_slice() {
+pub fn parse(arguments: &[&str]) -> Result<Mode, String> {
+    match arguments {
         ["run"] => Ok(Mode::Run),
         #[cfg(windows)]
         ["install", rest @ ..] => parse_enrollment(rest).map(Mode::Install),
@@ -119,34 +118,30 @@ pub fn enrollment_arguments(args: &EnrollmentArgs) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn args(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_owned()).collect()
-    }
-
     #[test]
     fn parses_modes() {
-        assert_eq!(parse(&args(&["run"])), Ok(Mode::Run));
-        assert_eq!(parse(&args(&["--version"])), Ok(Mode::Version));
-        assert!(parse(&args(&[])).is_err());
-        assert!(parse(&args(&["run", "x"])).is_err());
+        assert_eq!(parse(&["run"]), Ok(Mode::Run));
+        assert_eq!(parse(&["--version"]), Ok(Mode::Version));
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["run", "x"]).is_err());
         assert_eq!(
-            parse(&args(&["recover", "--corrupt-state"])),
+            parse(&["recover", "--corrupt-state"]),
             Ok(Mode::Recover { confirmed: false })
         );
         assert_eq!(
-            parse(&args(&["recover", "--corrupt-state", "--confirm", "yes"])),
+            parse(&["recover", "--corrupt-state", "--confirm", "yes"]),
             Ok(Mode::Recover { confirmed: false })
         );
         assert_eq!(
-            parse(&args(&[
+            parse(&[
                 "recover",
                 "--corrupt-state",
                 "--confirm",
                 RECOVERY_CONFIRMATION
-            ])),
+            ]),
             Ok(Mode::Recover { confirmed: true })
         );
-        assert!(parse(&args(&["recover"])).is_err());
+        assert!(parse(&["recover"]).is_err());
     }
 
     #[test]
@@ -168,7 +163,7 @@ mod tests {
         let again = enrollment_arguments(&enrollment);
         let again: Vec<&str> = again.iter().map(String::as_str).collect();
         assert_eq!(parse_enrollment(&again).unwrap(), enrollment);
-        assert!(parse(&args(&["install"])).is_err());
+        assert!(parse(&["install"]).is_err());
         assert!(parse_enrollment(&["--client"]).is_err());
         assert!(parse_enrollment(&["--enroll-sid", "S", "--enroll-sid", "S"]).is_err());
         assert!(parse_enrollment(&["--other", "x", "--client", "a"]).is_err());

@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config';
 
 const web = fileURLToPath(new URL('../../../web/', import.meta.url));
 
-const licenses = (): Plugin => ({
+export const licenses = (): Plugin => ({
   name: 'hard-pause-licenses',
   apply: 'build',
   generateBundle() {

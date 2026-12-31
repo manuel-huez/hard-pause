@@ -101,7 +101,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Maps a `hard_pause_core::policy` rejection code to its user message.
 pub(crate) fn policy_error(code: &str) -> Error {
     Error::Invalid(
         match code {

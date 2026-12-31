@@ -16,8 +16,6 @@ export interface MockOptions {
   /** Delay for slow host actions such as installing the service. */
   readonly latencyMs?: number;
   readonly updateAvailable?: boolean;
-  /** Overrides `ready` for the service only, for example after a reinstall. */
-  readonly serviceInstalled?: boolean;
 }
 
 const agentBrowsers = [
@@ -64,7 +62,7 @@ export const makeMockBackend = (options: MockOptions = {}) =>
   Effect.gen(function* () {
     const mac = options.platform === 'mac';
     const latency = options.latencyMs ?? 0;
-    let serviceInstalled = options.serviceInstalled ?? options.ready ?? false;
+    let serviceInstalled = options.ready ?? false;
     let autostart = options.ready ?? false;
     let setupCompleted = options.ready ?? false;
     const screenTime = new MockScreenTime();

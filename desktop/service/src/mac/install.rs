@@ -24,7 +24,7 @@ use super::files;
 use super::keeper;
 use super::protection;
 use super::signature::Team;
-use crate::storage::DataFiles;
+use crate::storage::{self, DataFiles};
 use crate::Failure;
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -67,7 +67,6 @@ pub fn check_state() -> Result<(), Failure> {
     })
 }
 
-/// The app that contains this program.
 fn own_bundle() -> Result<PathBuf, Failure> {
     let exe = std::env::current_exe().map_err(unavailable)?;
     exe.ancestors()
@@ -200,16 +199,27 @@ pub fn install(uid: u32) -> Result<(), Failure> {
     let started = write_jobs().and_then(|()| restart_service());
     if let Err(error) = started {
         // Put the earlier version back, so that protection continues.
+        let mut restored = Vec::new();
         if had_app {
-            let _ = staging.swap();
+            restored.push(staging.swap());
         }
         if let Some(job) = earlier_job {
-            let _ = files::replace(Path::new(SERVICE_JOB), &job, 0o644);
-            let _ = restart_job();
+            restored.push(
+                files::replace(Path::new(SERVICE_JOB), &job, 0o644)
+                    .map_err(|error| error.to_string()),
+            );
+            restored.push(restart_job());
         }
-        return Err(Failure::Unavailable(format!(
-            "The new version did not start, so the earlier one was put back: {error}"
-        )));
+        let problems: Vec<String> = restored.into_iter().filter_map(Result::err).collect();
+        return Err(Failure::Unavailable(if problems.is_empty() {
+            format!("The new version did not start, so the earlier one was put back: {error}")
+        } else {
+            format!(
+                "The new version did not start ({error}) and the earlier one could not be put \
+                 back: {}",
+                problems.join("; ")
+            )
+        }));
     }
     if let Err(error) = keeper::restart_app(uid) {
         eprintln!("The app starts at the next login: {error}");
@@ -234,7 +244,6 @@ fn strings(values: &[&str]) -> Value {
     Value::Array(values.iter().map(|value| Value::from(*value)).collect())
 }
 
-/// Writes the launchd jobs, the CLI link and the notes for AI agents.
 fn write_jobs() -> Result<(), String> {
     let app = Path::new(INSTALLED_APP);
     let endpoints: Dictionary = [SERVICE_ENDPOINT, APP_ENDPOINT, ADMIN_ENDPOINT]
@@ -282,7 +291,7 @@ fn write_jobs() -> Result<(), String> {
     write(&data_dir().join(AGENT_GUIDANCE_FILE), &guidance, 0o600)?;
 
     let link = tools.join(CLI_IDENTIFIER);
-    files::delete_file(&link).map_err(|error| error.to_string())?;
+    storage::delete_file(&link).map_err(|error| error.to_string())?;
     std::os::unix::fs::symlink(program(app, CLI_IDENTIFIER), &link)
         .map_err(|error| format!("{}: {error}", link.display()))
 }
@@ -325,7 +334,6 @@ fn request(code: u32, timeout: Duration) -> Result<u32, String> {
         .map_err(|_| "The Hard Pause service returned an invalid response.".to_owned())
 }
 
-/// Sends one administrator request and explains a refusal.
 fn send(code: u32) -> Result<(), Failure> {
     require_root()?;
     if !Path::new(SERVICE_JOB).exists() {
@@ -335,20 +343,22 @@ fn send(code: u32) -> Result<(), Failure> {
 }
 
 /// Asks the service to remove Hard Pause. It does so ONLY when every block and Screen Time
-/// protection are inactive.
+/// protection are inactive. After that the protection is gone, so stopping the app and the
+/// service is best effort: a failure is printed and the uninstall still succeeds.
 pub fn uninstall() -> Result<(), Failure> {
     let enrollment = enrollment::read(&data_dir());
     send(control::UNINSTALL)?;
-    if let Ok(enrollment) = enrollment {
-        let _ = command::run(
-            "/bin/launchctl",
-            &["bootout", &format!("gui/{}/{APP_AGENT}", enrollment.uid)],
-        );
+    let agent = enrollment.and_then(|enrollment| {
+        let job = format!("gui/{}/{APP_AGENT}", enrollment.uid);
+        command::run("/bin/launchctl", &["bootout", &job])
+    });
+    if let Err(error) = agent {
+        eprintln!("The app was not stopped: {error}");
     }
-    let _ = command::run(
-        "/bin/launchctl",
-        &["bootout", &format!("system/{SERVICE_NAME}")],
-    );
+    let job = format!("system/{SERVICE_NAME}");
+    if let Err(error) = command::run("/bin/launchctl", &["bootout", &job]) {
+        eprintln!("The service was not stopped: {error}");
+    }
     println!("Hard Pause protection was removed.");
     Ok(())
 }
@@ -365,7 +375,7 @@ pub fn recover() -> Result<(), Failure> {
 /// Called by the service during uninstall, after the rules and the state are gone.
 pub fn delete_own_service() -> Result<(), String> {
     for path in [APP_JOB, SERVICE_JOB] {
-        files::delete_file(Path::new(path)).map_err(|error| error.to_string())?;
+        storage::delete_file(Path::new(path)).map_err(|error| error.to_string())?;
     }
-    files::remove_data_dir(Path::new(TOOLS_DIR)).map_err(|error| error.to_string())
+    storage::remove_data_dir(Path::new(TOOLS_DIR)).map_err(|error| error.to_string())
 }

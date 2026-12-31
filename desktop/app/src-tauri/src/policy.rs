@@ -3,7 +3,7 @@
 //! cannot be read, also after a restart. Only the rules are saved, never URLs.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use hard_pause_agent::{BrowserRules, Decision, ProcessIdentity, UrlPolicy};
@@ -17,7 +17,7 @@ use crate::adult::{write_atomic, AdultDatabase};
 use crate::rating::{self, Check, RatingStore};
 use crate::service;
 
-/// Starts a site rating in the background. Set once at startup.
+/// Starts a site rating in the background.
 pub type RatingFetcher = Box<dyn Fn(String, url::Url) + Send + Sync>;
 
 /// How old a service reply may be to allow closing a browser.
@@ -25,7 +25,6 @@ const LIVE_FOR: Duration = Duration::from_secs(10);
 /// The largest saved rules file read at start.
 const MAXIMUM_SAVED_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The saved file: the rules of the blocks that enforce them.
 #[derive(Serialize, Deserialize)]
 struct Saved {
     rules: Vec<Rules>,
@@ -39,12 +38,17 @@ pub struct Policy {
     saved: PathBuf,
     adult: Arc<AdultDatabase>,
     ratings: Arc<RatingStore>,
-    fetcher: OnceLock<RatingFetcher>,
+    fetcher: RatingFetcher,
 }
 
 impl Policy {
     /// Loads the rules saved at `saved`, if the file is valid.
-    pub fn new(saved: PathBuf, adult: Arc<AdultDatabase>, ratings: Arc<RatingStore>) -> Self {
+    pub fn new(
+        saved: PathBuf,
+        adult: Arc<AdultDatabase>,
+        ratings: Arc<RatingStore>,
+        fetcher: RatingFetcher,
+    ) -> Self {
         let rules = std::fs::metadata(&saved)
             .ok()
             .filter(|metadata| metadata.len() <= MAXIMUM_SAVED_BYTES)
@@ -57,12 +61,8 @@ impl Policy {
             saved,
             adult,
             ratings,
-            fetcher: OnceLock::new(),
+            fetcher,
         }
-    }
-
-    pub fn set_fetcher(&self, fetcher: RatingFetcher) {
-        let _ = self.fetcher.set(fetcher);
     }
 
     /// Uses a snapshot from a service reply and saves its rules when they changed.
@@ -75,12 +75,13 @@ impl Policy {
         if rules.as_ref() == Some(&next) {
             return;
         }
-        if let Ok(data) = serde_json::to_vec(&Saved {
+        let saved = serde_json::to_vec(&Saved {
             rules: next.clone(),
-        }) {
-            // A failed write keeps the old file; the rules in memory are current.
-            let _ = write_atomic(&self.saved, &data);
-        }
+        })
+        .map_err(std::io::Error::from)
+        .and_then(|data| write_atomic(&self.saved, &data));
+        // A failed write keeps the old file; the rules in memory are current.
+        crate::report("save the rules", saved);
         *rules = Some(next);
     }
 
@@ -116,9 +117,7 @@ impl UrlPolicy for Policy {
             || match self.ratings.check(url, rating::now_seconds()) {
                 Check::Blocked(blocked) => blocked,
                 Check::Fetch { key, url } => {
-                    if let Some(fetch) = self.fetcher.get() {
-                        fetch(key, url);
-                    }
+                    (self.fetcher)(key, url);
                     false
                 }
             },
@@ -217,6 +216,7 @@ mod tests {
             folder.join("enforced-rules.json"),
             Arc::new(AdultDatabase::new(folder.join("domains.txt"))),
             Arc::new(RatingStore::new(None)),
+            Box::new(|_, _| {}),
         )
     }
 

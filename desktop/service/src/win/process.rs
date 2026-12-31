@@ -3,12 +3,12 @@
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::time::Duration;
 
+use hard_pause_desktop::security::token_user_sid;
 use hard_pause_engine::ipc::BrowserProcessRequest;
 use hard_pause_engine::Error;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{LocalFree, FILETIME, HANDLE, HLOCAL, WAIT_OBJECT_0};
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Security::TOKEN_QUERY;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -98,38 +98,11 @@ pub fn console_user() -> Option<(u32, OwnedHandle)> {
     }
 }
 
-/// The user SID of a token as a string, such as `S-1-5-21-...`.
-pub fn token_user_sid(token: HANDLE) -> Option<String> {
-    // SAFETY: buffers are sized by the first call; the string is freed below.
-    unsafe {
-        let mut size = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
-        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-        GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buffer.as_mut_ptr().cast()),
-            size,
-            &mut size,
-        )
-        .ok()?;
-        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-        let sid = text.to_string().ok();
-        LocalFree(Some(HLOCAL(text.0.cast())));
-        sid
-    }
-}
-
 /// True if a process with this image path runs in `session`.
-pub fn runs_in_session(path: &str, session: u32) -> bool {
+pub fn runs_in_session(path: &str, session: u32) -> windows::core::Result<bool> {
     let file_name = path.rsplit('\\').next().unwrap_or(path).to_lowercase();
     // SAFETY: plain Win32 calls; the snapshot handle is owned below.
-    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return false;
-    };
-    let snapshot = owned(snapshot);
+    let snapshot = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?);
     let mut entry = PROCESSENTRY32W {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
@@ -149,12 +122,12 @@ pub fn runs_in_session(path: &str, session: u32) -> bool {
                 .and_then(|process| process.image_path())
                 .is_some_and(|image| same_path(&image, path))
         {
-            return true;
+            return Ok(true);
         }
         // SAFETY: as above.
         next = unsafe { Process32NextW(HANDLE(snapshot.as_raw_handle()), &mut entry) };
     }
-    false
+    Ok(false)
 }
 
 /// Terminates a browser the user agent could not close. The process must still have the

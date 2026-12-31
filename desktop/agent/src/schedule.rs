@@ -70,7 +70,7 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{mpsc, Arc};
     use std::thread;
 
     #[test]
@@ -102,14 +102,22 @@ mod tests {
     fn a_request_wakes_a_waiting_check() {
         let scheduler = Arc::new(Scheduler::default());
         let waiter = Arc::clone(&scheduler);
-        let handle = thread::spawn(move || {
-            let started = Instant::now();
-            (waiter.wait(Instant::now()), started.elapsed())
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            // Each check consumes its request, so the next one blocks until a new request.
+            let ran = (0..1_000).all(|_| waiter.wait(Instant::now()));
+            done.send(ran).unwrap();
         });
-        thread::sleep(Duration::from_millis(50));
-        scheduler.request(Instant::now());
-        let (ran, waited) = handle.join().unwrap();
+        // Shorter than the safety interval, which would also end a wait.
+        let limit = Instant::now() + Duration::from_secs(20);
+        let ran = loop {
+            scheduler.request(Instant::now());
+            if let Ok(ran) = finished.try_recv() {
+                break ran;
+            }
+            assert!(Instant::now() < limit, "a blocked check did not wake");
+            thread::yield_now();
+        };
         assert!(ran);
-        assert!(waited < Duration::from_secs(5));
     }
 }

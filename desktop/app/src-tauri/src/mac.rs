@@ -58,13 +58,27 @@ fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+fn open(arguments: &mut Command) -> std::io::Result<()> {
+    let status = arguments.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("open ended with {status}")))
+    }
+}
+
 /// Shows the window of the protected copy, or opens `links` there. The caller then exits.
-pub fn hand_over(links: &[String]) {
+pub fn hand_over(links: &[String]) -> std::io::Result<()> {
     // `open` starts it apart from this app, so that macOS checks its own permissions.
-    let _ = Command::new("/usr/bin/open")
-        .args(["-n", INSTALLED_APP, "--args"])
-        .args(links)
-        .status();
+    open(
+        Command::new("/usr/bin/open")
+            .args(["-n", INSTALLED_APP, "--args"])
+            .args(links),
+    )
+}
+
+pub fn show_in_finder(file: &Path) -> std::io::Result<()> {
+    open(Command::new("/usr/bin/open").arg("-R").arg(file))
 }
 
 /// Starts the launchd job of the app, so that the app always runs as that job. The caller

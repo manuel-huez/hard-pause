@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -20,14 +18,12 @@ pub fn reading_on(elapsed: f64, continuous: f64, boot: &str) -> ClockReading {
     }
 }
 
-pub fn rules(domains: &[&str]) -> Rules {
-    Rules::normalized(
-        domains.iter().map(|value| value.to_string()).collect(),
-        Vec::new(),
-        false,
-        Vec::new(),
-        false,
-    )
+pub fn domains(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}
+
+pub fn rules(values: &[&str]) -> Rules {
+    Rules::normalized(domains(values), Vec::new(), false, Vec::new(), false)
 }
 
 /// Focus: example.com, soft lock, break delay 60, full unlock 180, break 60.

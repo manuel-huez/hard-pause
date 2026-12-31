@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
+use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -116,9 +117,10 @@ const FILTERS: [(WebFilter, &[&str]); 3] = [
 pub(super) struct Strings {
     values: HashMap<String, HashSet<String>>,
     known: HashSet<String>,
+    /// The bundles that could not be read, each with the error, for the report.
+    pub(super) unread: Vec<String>,
 }
 
-/// The one element of `values`, if there is exactly one.
 fn only<T: Eq + Hash + Copy>(values: impl IntoIterator<Item = T>) -> Option<T> {
     let mut values = values.into_iter().collect::<HashSet<T>>().into_iter();
     let first = values.next()?;
@@ -130,16 +132,27 @@ impl Strings {
         static INSTALLED: OnceLock<Strings> = OnceLock::new();
         INSTALLED.get_or_init(|| {
             let mut values = HashMap::new();
-            for bundle in BUNDLES {
-                collect_bundle(Path::new(bundle), &mut values);
+            let unread = BUNDLES
+                .iter()
+                .filter_map(|bundle| {
+                    let error = collect_bundle(Path::new(bundle), &mut values).err()?;
+                    Some(format!("{bundle}: {error}"))
+                })
+                .collect();
+            Self {
+                unread,
+                ..Self::new(values)
             }
-            Self::new(values)
         })
     }
 
     fn new(values: HashMap<String, HashSet<String>>) -> Self {
         let known = values.values().flatten().cloned().collect();
-        Self { values, known }
+        Self {
+            values,
+            known,
+            unread: Vec::new(),
+        }
     }
 
     pub(super) fn known(&self, label: &str) -> bool {
@@ -218,7 +231,10 @@ pub(super) fn row_parts(text: &str) -> impl Iterator<Item = &str> {
         .filter(|part| !part.is_empty())
 }
 
-fn collect_bundle(resources: &Path, values: &mut HashMap<String, HashSet<String>>) {
+fn collect_bundle(
+    resources: &Path,
+    values: &mut HashMap<String, HashSet<String>>,
+) -> io::Result<()> {
     for table in TABLES {
         // One file with every language.
         if let Some(languages) = dictionary(&resources.join(format!("{table}.loctable"))) {
@@ -227,10 +243,7 @@ fn collect_bundle(resources: &Path, values: &mut HashMap<String, HashSet<String>
             }
         }
     }
-    let Ok(entries) = fs::read_dir(resources) else {
-        return;
-    };
-    for folder in entries.flatten().map(|entry| entry.path()) {
+    for folder in fs::read_dir(resources)?.flatten().map(|entry| entry.path()) {
         if folder.extension().is_some_and(|it| it == "lproj") {
             for table in TABLES {
                 if let Some(language) = dictionary(&folder.join(format!("{table}.strings"))) {
@@ -239,6 +252,7 @@ fn collect_bundle(resources: &Path, values: &mut HashMap<String, HashSet<String>
             }
         }
     }
+    Ok(())
 }
 
 fn dictionary(path: &Path) -> Option<Dictionary> {
@@ -260,19 +274,17 @@ fn collect(language: &Dictionary, values: &mut HashMap<String, HashSet<String>>)
 mod tests {
     use super::*;
 
-    fn labels(texts: &[&str]) -> Vec<String> {
-        texts.iter().map(|text| (*text).to_owned()).collect()
-    }
-
-    /// Reads the words of the macOS version that runs the test.
     #[test]
     fn finds_the_words_of_this_macos_version() {
         let strings = Strings::installed();
         assert_eq!(
-            strings.web_filter(&labels(&["Access to Web Content, Limit Adult Websites"])),
+            strings.web_filter(&["Access to Web Content, Limit Adult Websites"].map(String::from)),
             Some(WebFilter::LimitAdult)
         );
-        assert_eq!(strings.web_filter(&labels(&["Something else"])), None);
+        assert_eq!(
+            strings.web_filter(&["Something else"].map(String::from)),
+            None
+        );
         for (stage, keys) in STAGES {
             let words: Vec<_> = keys
                 .iter()
@@ -299,13 +311,13 @@ mod tests {
                 HashSet::from(["Same".into(), "Again".into()]),
             ),
         ]));
-        assert_eq!(strings.stage(&labels(&["Same"]), None), None);
+        assert_eq!(strings.stage(&["Same"].map(String::from), None), None);
         assert_eq!(
-            strings.stage(&labels(&["Same"]), Some(Stage::Create)),
+            strings.stage(&["Same"].map(String::from), Some(Stage::Create)),
             Some(Stage::Create)
         );
         assert_eq!(
-            strings.stage(&labels(&["Same", "Again", "other"]), None),
+            strings.stage(&["Same", "Again", "other"].map(String::from), None),
             Some(Stage::Confirm)
         );
     }

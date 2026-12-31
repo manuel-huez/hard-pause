@@ -59,7 +59,15 @@ fn wait_for(service: &Service, state: ServiceState) -> Result<(), Failure> {
     loop {
         match service.query_status() {
             Ok(status) if status.current_state == state => return Ok(()),
-            Err(error) if is_missing(&error) => return Ok(()),
+            Err(error) if is_missing(&error) => {
+                return if state == ServiceState::Stopped {
+                    Ok(())
+                } else {
+                    Err(Failure::Unavailable(
+                        "The Hard Pause service is missing.".to_owned(),
+                    ))
+                }
+            }
             _ if Instant::now() >= deadline => {
                 return Err(Failure::Unavailable(
                     "The Hard Pause service did not respond in time.".to_owned(),
@@ -253,7 +261,6 @@ pub fn stop_for_update() -> Result<(), Failure> {
     wait_for(&service, ServiceState::Stopped)
 }
 
-/// Opens the running service; starts it first if it is stopped.
 fn running_service() -> Result<Option<Service>, Failure> {
     let manager = manager(ServiceManagerAccess::CONNECT)?;
     let access = ServiceAccess::QUERY_STATUS | ServiceAccess::START;
@@ -278,7 +285,6 @@ fn running_service() -> Result<Option<Service>, Failure> {
     Ok(Some(service))
 }
 
-/// Sends one request on the admin pipe and maps the service's result code.
 fn send(code: u32) -> Result<(), Failure> {
     let reply = pipe::call(ADMIN_ENDPOINT, &code.to_le_bytes(), WAIT)
         .map_err(|error| Failure::Unavailable(error.to_string()))?;

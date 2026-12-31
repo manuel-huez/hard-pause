@@ -43,29 +43,35 @@ fn builder() -> ClientBuilder {
         .no_proxy()
 }
 
-/// Reads the body up to `limit` bytes. `exact` refuses longer bodies; otherwise the rest is
-/// ignored. `progress` gets (received, expected) after each chunk.
+/// Reads the body and refuses one over `limit` bytes. `progress` gets (received, expected)
+/// after each chunk.
 async fn read_body(
     mut response: Response,
     limit: usize,
-    exact: bool,
     mut progress: impl FnMut(usize, Option<u64>),
 ) -> Result<Vec<u8>, NetError> {
     let expected = response.content_length();
-    if exact && expected.is_some_and(|length| length > limit as u64) {
+    if expected.is_some_and(|length| length > limit as u64) {
         return Err(NetError::Rejected("the file is too large"));
     }
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if data.len() + chunk.len() > limit {
-            if exact {
-                return Err(NetError::Rejected("the file is too large"));
-            }
-            data.extend_from_slice(&chunk[..limit - data.len()]);
-            break;
+            return Err(NetError::Rejected("the file is too large"));
         }
         data.extend_from_slice(&chunk);
         progress(data.len(), expected);
+    }
+    Ok(data)
+}
+
+async fn read_start(mut response: Response, limit: usize) -> Result<Vec<u8>, NetError> {
+    let mut data = Vec::new();
+    while data.len() < limit {
+        let Some(chunk) = response.chunk().await? else {
+            break;
+        };
+        data.extend_from_slice(&chunk[..chunk.len().min(limit - data.len())]);
     }
     Ok(data)
 }
@@ -82,7 +88,7 @@ pub async fn download_list(url: &str, limit: usize) -> Result<Vec<u8>, NetError>
     if response.status().as_u16() != 200 || response.url().as_str() != url {
         return Err(NetError::Rejected("unexpected response"));
     }
-    read_body(response, limit, true, |_, _| {}).await
+    read_body(response, limit, |_, _| {}).await
 }
 
 /// A release file from GitHub. Redirects must pass [`crate::manifest::allowed_redirect`].
@@ -111,7 +117,7 @@ pub async fn download_release(
     if response.status().as_u16() != 200 {
         return Err(NetError::Rejected("unexpected response"));
     }
-    read_body(response, limit, true, progress).await
+    read_body(response, limit, progress).await
 }
 
 /// Resolves names with the system resolver and refuses the name if any address is not public,
@@ -181,7 +187,7 @@ pub async fn fetch_rating(url: Url) -> Rating {
             .trim()
             .to_ascii_lowercase()
     });
-    let body = read_body(response, RATING_BODY_BYTES, false, |_, _| {})
+    let body = read_start(response, RATING_BODY_BYTES)
         .await
         .unwrap_or_default();
     rating::classify(&rating::Response {

@@ -1,11 +1,9 @@
-mod support;
-
+use crate::support::{draft, named, reading, CountingNotifier, FakeClock, FakeEnforcer};
 use hard_pause_engine::store::memory::{MemoryFiles, MemorySecrets};
 use hard_pause_engine::store::{
     require_safe_uninstall, Anchor, ProtectedFile, SecretItem, SecretStore, StateStore,
 };
 use hard_pause_engine::{json, Engine, EngineConfig, Error, RequestKind, State, StateStorage};
-use support::{draft, named, reading, CountingNotifier, FakeClock, FakeEnforcer};
 
 type Store = StateStore<MemorySecrets, MemoryFiles>;
 

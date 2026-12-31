@@ -38,7 +38,6 @@ impl<B: Eq + Hash + Clone> ReadRecovery<B> {
         (!names.is_empty()).then(|| format!("Cannot check pages in {}", join_names(&names)))
     }
 
-    /// Forgets browsers that exited and everything when no rules apply.
     pub(crate) fn begin_check(
         &mut self,
         browser: Option<&B>,

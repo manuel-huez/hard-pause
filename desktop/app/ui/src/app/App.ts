@@ -2,7 +2,12 @@ import { Clock, Effect, Schema, Stream } from 'effect';
 import { Component, Subscription } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { type BackendEvent, HardPauseBackend } from '../backend/Backend.ts';
-import { decodeAgentStatus, decodeScreenTime, decodeUpdateProgress } from '../backend/wire.ts';
+import {
+  decodeAgentStatus,
+  decodeNavigation,
+  decodeScreenTime,
+  decodeUpdateProgress,
+} from '../backend/wire.ts';
 import {
   addAllowed,
   addPreset,
@@ -26,11 +31,11 @@ import { Pane, type ScreenTimeOperation } from '../domain/model.ts';
 import { Call, RunScreenTime, RunUpdate } from './commands.ts';
 import { Message, Model, Request } from './model.ts';
 import {
-  blocks,
   canChangeBlocks,
   canStartNow,
   checking,
   endingText,
+  findBlock,
   lockdownReady,
   needsAppUpdate,
   serviceVersion,
@@ -66,8 +71,6 @@ const sync = (op: Extract<Request, { readonly _tag: 'Sync' }>['op'], id?: string
   call(Request.Sync({ op, id }));
 
 const isPane = Schema.is(Pane);
-
-const findBlock = (model: Model, id: string) => blocks(model).find((block) => block.id === id);
 
 const withEditor = (model: Model, change: (editor: Editor) => Editor): Model =>
   model.editor === undefined ? model : { ...model, editor: change(model.editor) };
@@ -108,7 +111,7 @@ const run = (operation: ScreenTimeOperation) => RunScreenTime.make({ operation }
 const eventMessages = (event: BackendEvent): Effect.Effect<ReadonlyArray<Message>> => {
   switch (event.type) {
     case 'rules-changed':
-      return Effect.succeed([Message.RulesChanged()]);
+      return Effect.succeed([Message.RefreshDue()]);
     case 'agent-status':
       return decodeAgentStatus(event.status).pipe(
         Effect.map((agent) => [Message.AgentChanged({ agent })]),
@@ -120,7 +123,10 @@ const eventMessages = (event: BackendEvent): Effect.Effect<ReadonlyArray<Message
         Effect.orElseSucceed(() => []),
       );
     case 'navigate':
-      return Effect.succeed([Message.Navigated({ pane: event.pane, action: event.action })]);
+      return decodeNavigation(event.target).pipe(
+        Effect.map((target) => [Message.Navigated(target)]),
+        Effect.orElseSucceed(() => []),
+      );
     case 'update-progress':
       return decodeUpdateProgress(event.progress).pipe(
         Effect.map((progress) => [Message.UpdateProgressed({ progress })]),
@@ -212,10 +218,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
   update: {
     Ticked: ($, { now }) => $.evolve({ now }),
 
-    PollDue: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
-
-    RulesChanged: ($) =>
+    RefreshDue: ($) =>
       $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     AgentChanged: ($, { agent }) => {
@@ -330,12 +333,6 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
     SelectedPane: ($, { pane }) => $.evolve({ pane }),
 
     ClosedDialog: ($) => $.evolve({ dialog: undefined }),
-
-    ClickedRetry: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
-
-    ClickedRetryBrowsers: ($) =>
-      $.model.refreshing ? $.model : $.evolve({ refreshing: true }).run(refresh($.model)),
 
     ClickedInstallService: ($) =>
       $.model.busy !== undefined
@@ -635,7 +632,7 @@ const AppNoDeps = Html.component({ name: 'HardPause', model: Model, message: Mes
 
   subscriptions: ({ model }) => [
     Subscription.make('tick', ticks),
-    Subscription.make('poll', Stream.tick('2 seconds').pipe(Stream.as(Message.PollDue()))),
+    Subscription.make('poll', Stream.tick('2 seconds').pipe(Stream.as(Message.RefreshDue()))),
     Subscription.make('host-events', hostEvents),
     !showsSetup(model) &&
       model.editor === undefined &&

@@ -150,16 +150,20 @@ impl Tray {
         })
     }
 
-    pub fn show(&mut self, view: View) {
+    /// Does every step, also after a failed one. Returns the first failure.
+    pub fn show(&mut self, view: View) -> tauri::Result<()> {
         if self.shown.as_ref() == Some(&view) {
-            return;
+            return Ok(());
         }
-        let _ = self.status.set_text(&view.status);
-        let _ = self.plans.set_text(&view.plans);
         let icon = Some(image(view.icon, view.light_taskbar));
-        let _ = self.icon.set_icon_templated(icon);
-        let _ = self.icon.set_tooltip(Some(&view.tooltip));
+        let steps = [
+            self.status.set_text(&view.status),
+            self.plans.set_text(&view.plans),
+            self.icon.set_icon_templated(icon),
+            self.icon.set_tooltip(Some(&view.tooltip)),
+        ];
         self.shown = Some(view);
+        steps.into_iter().collect()
     }
 }
 

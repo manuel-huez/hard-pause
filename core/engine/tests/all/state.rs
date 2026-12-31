@@ -1,14 +1,12 @@
-mod support;
-
 use std::collections::BTreeSet;
 
+use crate::support::{draft, named, reading, reading_on, rules};
 use hard_pause_engine::ipc::{self, Reply};
 use hard_pause_engine::{
     json, Draft, Error, Id, Phase, ProtectionMode, ProtectionStatus, RequestKind, State,
     STARTER_ADULT_DOMAINS,
 };
 use serde_json::{json, Value};
-use support::{draft, named, reading, reading_on, rules};
 
 fn active(state: &mut State, draft: &Draft) -> Id {
     let block = state.create(draft).unwrap();

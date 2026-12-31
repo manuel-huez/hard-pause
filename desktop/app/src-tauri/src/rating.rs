@@ -257,7 +257,10 @@ impl RatingStore {
         };
         if let (Some(file), Ok(data)) = (&self.file, data) {
             // Keep enforcing in memory even if the cache cannot be written.
-            let _ = crate::adult::write_atomic(file, &data);
+            crate::report(
+                "save the site ratings",
+                crate::adult::write_atomic(file, &data),
+            );
         }
     }
 }

@@ -22,7 +22,6 @@ fn system_keychain() -> KeychainResult<SecKeychain> {
     SecKeychain::default_for_domain(SecPreferencesDomain::System)
 }
 
-/// Turns a missing item into `None`.
 fn existing<T>(result: KeychainResult<T>) -> KeychainResult<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),

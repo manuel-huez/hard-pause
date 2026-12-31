@@ -42,7 +42,8 @@ use crate::storage::BACKUPS_DIR;
 pub const PLATFORM: &str = "windows";
 
 /// Creates the data folders with their ACLs, the secrets key and the firewall rule for
-/// other devices.
+/// other devices. Returns `Ok` without the firewall rule when Windows refuses it: only sync
+/// with other devices needs the rule, and blocking must start without it.
 pub fn prepare_storage(data_dir: &Path) -> Result<(), Error> {
     use files::{prepare_dir, DATA_DIR_SDDL, PRIVATE_DIR_SDDL, SYNC_DIR, UPDATES_DIR};
     prepare_dir(data_dir, DATA_DIR_SDDL)?;

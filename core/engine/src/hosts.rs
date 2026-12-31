@@ -51,51 +51,8 @@ pub fn rewrite(original: &[u8], domains: &[String]) -> Result<Option<Vec<u8>>, E
 /// edited or partly deleted section cannot turn rules off. Each domain gets a
 /// `0.0.0.0` and a `::` line. CRLF files stay CRLF.
 pub fn replace_owned_section(original: &[u8], domains: &[String]) -> Vec<u8> {
-    let lines = lines(original);
     let selected: BTreeSet<&str> = domains.iter().map(String::as_str).collect();
-    let starts: Vec<usize> = positions(&lines, BEGIN_MARKER);
-    let ends: Vec<usize> = positions(&lines, END_MARKER);
-    let owned =
-        (starts.len() == 1 && ends.len() == 1 && starts[0] < ends[0]).then(|| starts[0]..=ends[0]);
-    // In a broken section, entries after a stray begin marker (until an end marker) are ours too.
-    let mut after_begin = false;
-    let stray: Vec<bool> = lines
-        .iter()
-        .map(|line| {
-            if line.contents == BEGIN_MARKER.as_bytes() {
-                after_begin = true;
-            } else if line.contents == END_MARKER.as_bytes() {
-                after_begin = false;
-                return false;
-            }
-            after_begin
-        })
-        .collect();
-
-    let mut result = Vec::with_capacity(original.len());
-    for (index, line) in lines.iter().enumerate() {
-        match &owned {
-            Some(range) if range.contains(&index) => continue,
-            None if is_owned_line(line.contents, &selected)
-                || (stray[index] && is_sink_line(line.contents)) =>
-            {
-                continue
-            }
-            _ => {}
-        }
-        if let Some(restored) = line.full.strip_prefix(DISABLED_PREFIX.as_bytes()) {
-            if has_conflict(restored, &selected) {
-                result.extend_from_slice(line.full);
-            } else {
-                result.extend_from_slice(restored);
-            }
-        } else if has_conflict(line.contents, &selected) {
-            result.extend_from_slice(DISABLED_PREFIX.as_bytes());
-            result.extend_from_slice(line.full);
-        } else {
-            result.extend_from_slice(line.full);
-        }
-    }
+    let mut result = unmanaged_lines(original, &selected);
     if domains.is_empty() {
         return result;
     }
@@ -120,6 +77,56 @@ pub fn replace_owned_section(original: &[u8], domains: &[String]) -> Vec<u8> {
         push_line(&[b"::\t", domain.as_bytes()]);
     }
     push_line(&[END_MARKER.as_bytes()]);
+    result
+}
+
+/// `original` without the owned section, with the lines that conflict with `selected`
+/// commented out and the others restored.
+fn unmanaged_lines(original: &[u8], selected: &BTreeSet<&str>) -> Vec<u8> {
+    let lines = lines(original);
+    let starts: Vec<usize> = positions(&lines, BEGIN_MARKER);
+    let ends: Vec<usize> = positions(&lines, END_MARKER);
+    let owned =
+        (starts.len() == 1 && ends.len() == 1 && starts[0] < ends[0]).then(|| starts[0]..=ends[0]);
+    // In a broken section, entries after a stray begin marker (until an end marker) are ours too.
+    let mut after_begin = false;
+    let stray: Vec<bool> = lines
+        .iter()
+        .map(|line| {
+            if line.contents == BEGIN_MARKER.as_bytes() {
+                after_begin = true;
+            } else if line.contents == END_MARKER.as_bytes() {
+                after_begin = false;
+                return false;
+            }
+            after_begin
+        })
+        .collect();
+
+    let mut result = Vec::with_capacity(original.len());
+    for (index, line) in lines.iter().enumerate() {
+        match &owned {
+            Some(range) if range.contains(&index) => continue,
+            None if is_owned_line(line.contents, selected)
+                || (stray[index] && is_sink_line(line.contents)) =>
+            {
+                continue
+            }
+            _ => {}
+        }
+        if let Some(restored) = line.full.strip_prefix(DISABLED_PREFIX.as_bytes()) {
+            if has_conflict(restored, selected) {
+                result.extend_from_slice(line.full);
+            } else {
+                result.extend_from_slice(restored);
+            }
+        } else if has_conflict(line.contents, selected) {
+            result.extend_from_slice(DISABLED_PREFIX.as_bytes());
+            result.extend_from_slice(line.full);
+        } else {
+            result.extend_from_slice(line.full);
+        }
+    }
     result
 }
 

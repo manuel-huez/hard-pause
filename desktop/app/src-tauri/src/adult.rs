@@ -73,17 +73,20 @@ impl AdultDomainIndex for AdultIndex {
     }
 }
 
-/// Whether to download now. `since_attempt` is the time since the last attempt in this
+/// When a download may start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Download {
+    WhenDue,
+    Now,
+}
+
+/// Whether a download is due. `since_attempt` is the time since the last attempt in this
 /// run; `cache_age` is the age of the saved file.
 pub fn should_download(
-    force: bool,
     has_list: bool,
     since_attempt: Option<Duration>,
     cache_age: Option<Duration>,
 ) -> bool {
-    if force {
-        return true;
-    }
     let interval = if has_list {
         RETRY_WITH_LIST
     } else {
@@ -213,21 +216,21 @@ impl AdultDatabase {
         };
     }
 
-    /// Marks a download as started if one is due. Returns false when none is due or one runs.
-    pub fn begin_download(&self, force: bool) -> bool {
+    /// Marks a download as started. Returns false when one runs, or when `download` waits
+    /// for a due one and none is due.
+    pub fn begin_download(&self, download: Download) -> bool {
         let cache_age = std::fs::metadata(&self.cache)
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| SystemTime::now().duration_since(modified).ok());
         let mut inner = self.lock();
-        if inner.downloading
-            || !should_download(
-                force,
+        let is_due = download == Download::Now
+            || should_download(
                 inner.index.is_some(),
                 inner.last_attempt.map(|at| at.elapsed()),
                 cache_age,
-            )
-        {
+            );
+        if inner.downloading || !is_due {
             return false;
         }
         inner.downloading = true;
@@ -356,34 +359,13 @@ mod tests {
     #[test]
     fn download_cadence() {
         let minute = Duration::from_secs(60);
-        assert!(should_download(false, false, None, None));
-        assert!(!should_download(false, false, Some(minute / 2), None));
-        assert!(should_download(false, false, Some(minute), None));
-        assert!(!should_download(
-            false,
-            true,
-            Some(minute * 59),
-            Some(MAXIMUM_AGE)
-        ));
-        assert!(!should_download(
-            false,
-            true,
-            Some(minute * 60),
-            Some(minute)
-        ));
-        assert!(should_download(
-            false,
-            true,
-            Some(minute * 60),
-            Some(MAXIMUM_AGE)
-        ));
-        assert!(should_download(false, true, None, None));
-        assert!(should_download(
-            true,
-            true,
-            Some(Duration::ZERO),
-            Some(minute)
-        ));
+        assert!(should_download(false, None, None));
+        assert!(!should_download(false, Some(minute / 2), None));
+        assert!(should_download(false, Some(minute), None));
+        assert!(!should_download(true, Some(minute * 59), Some(MAXIMUM_AGE)));
+        assert!(!should_download(true, Some(minute * 60), Some(minute)));
+        assert!(should_download(true, Some(minute * 60), Some(MAXIMUM_AGE)));
+        assert!(should_download(true, None, None));
     }
 
     #[test]
@@ -406,15 +388,18 @@ mod tests {
         let database = AdultDatabase::new(cache.clone());
         database.load();
         assert!(!database.status().ready);
-        assert!(database.begin_download(false));
-        assert!(!database.begin_download(true), "one download at a time");
+        assert!(database.begin_download(Download::WhenDue));
+        assert!(
+            !database.begin_download(Download::Now),
+            "one download at a time"
+        );
         database.finish_download(Some(list(1_000, 0)));
         assert!(database.status().ready);
         assert!(database
             .status()
             .status
             .starts_with("1,000 websites. Updated "));
-        assert!(database.begin_download(true));
+        assert!(database.begin_download(Download::Now));
         database.finish_download(Some(list(10, 0)));
         assert_eq!(
             database.status().status,

@@ -27,7 +27,6 @@ const TICK: Duration = Duration::from_secs(1);
 /// actions start the service again unless an installer registers and starts it first.
 const STOPPED_ON_REQUEST: u32 = 2;
 
-/// Why the service stops.
 #[derive(Clone, Copy)]
 enum StopReason {
     /// A stop control, such as `stop-for-update`.
@@ -64,6 +63,9 @@ fn status(
     }
 }
 
+/// Runs the service until Windows stops it. The StartPending and StopPending reports are
+/// progress hints: when Windows refuses one, it is logged and the service goes on, because
+/// the Running and Stopped reports that follow are the ones that count.
 fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
     let (stop, stopped) = mpsc::channel::<StopReason>();
     let wake = Arc::new(Wake::default());
@@ -89,11 +91,10 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
     let status_handle = service_control_handler::register(SERVICE_NAME, handler)
         .map_err(|error| error.to_string())?;
     let none = ServiceControlAccept::empty();
-    let _ = status_handle.set_service_status(status(
-        ServiceState::StartPending,
-        none,
-        ServiceExitCode::Win32(0),
-    ));
+    let pending = status(ServiceState::StartPending, none, ServiceExitCode::Win32(0));
+    if let Err(error) = status_handle.set_service_status(pending) {
+        log(&format!("start not reported: {error}"));
+    }
     let started = start(&arguments, wake, stop.clone());
     let started = match started {
         Ok(started) => started,
@@ -119,11 +120,10 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
         ))
         .map_err(|error| error.to_string())?;
     let reason = stopped.recv().unwrap_or(StopReason::Requested);
-    let _ = status_handle.set_service_status(status(
-        ServiceState::StopPending,
-        none,
-        ServiceExitCode::Win32(0),
-    ));
+    let pending = status(ServiceState::StopPending, none, ServiceExitCode::Win32(0));
+    if let Err(error) = status_handle.set_service_status(pending) {
+        log(&format!("stop not reported: {error}"));
+    }
     let exit = match reason {
         StopReason::Requested => ServiceExitCode::ServiceSpecific(STOPPED_ON_REQUEST),
         StopReason::Final => ServiceExitCode::Win32(0),
@@ -133,6 +133,10 @@ fn run_service(arguments: Vec<OsString>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Starts protection. Blocking must start even when a side step fails, so these are logged
+/// and skipped: the restart delay keeps its longer value, and enrollment arguments that are
+/// invalid or cannot be saved leave the earlier enrollment in place. With an invalid service
+/// signature the service still enforces the rules, but accepts no client.
 fn start(
     arguments: &[OsString],
     wake: Arc<Wake>,

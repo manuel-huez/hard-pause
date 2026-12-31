@@ -51,13 +51,12 @@ fn keeps_plans_and_their_waits() {
     let files = MemoryFiles::default();
     files.contents.borrow_mut().files = HashMap::from([(
         ProtectedFile::Primary,
-        include_bytes!("fixtures/mac-0.2.41/state-v2.json").to_vec(),
+        include_bytes!("../fixtures/mac-0.2.41/state-v2.json").to_vec(),
     )]);
-    let secrets = secrets(Some(include_bytes!("fixtures/mac-0.2.41/anchor.json")));
+    let secrets = secrets(Some(include_bytes!("../fixtures/mac-0.2.41/anchor.json")));
     let mut store = StateStore::new(secrets, files);
     let mut state = store.load().unwrap();
     state.advance(&at(40.0));
-    // Saved in the format of this version, and read once more.
     store.save(&state).unwrap();
     let state = store.load().unwrap();
     let snapshot = state.snapshot(None, ProtectionStatus::unavailable());
@@ -106,7 +105,7 @@ fn keeps_screen_time_protection_and_its_wait() {
         state
     };
     let active = load(include_bytes!(
-        "fixtures/mac-0.2.41/screen-time-active.json"
+        "../fixtures/mac-0.2.41/screen-time-active.json"
     ));
     assert_eq!(active.phase, StoredPhase::Active);
     assert_eq!(
@@ -114,7 +113,7 @@ fn keeps_screen_time_protection_and_its_wait() {
         "0a1b2c3d-0000-4000-8000-000000000001"
     );
     let waiting = load(include_bytes!(
-        "fixtures/mac-0.2.41/screen-time-waiting.json"
+        "../fixtures/mac-0.2.41/screen-time-waiting.json"
     ));
     assert_eq!(waiting.phase, StoredPhase::WaitingForFullUnlock);
     assert_eq!(waiting.remaining_delay(), Some(3_000.0));

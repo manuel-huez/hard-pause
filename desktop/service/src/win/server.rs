@@ -64,7 +64,6 @@ impl From<Vec<u8>> for Response {
 
 type Handler = Arc<dyn Fn(&[u8]) -> Response + Send + Sync>;
 
-/// The image path of the pipe's client process.
 fn client_image(pipe: HANDLE) -> Result<String, String> {
     let mut pid = 0u32;
     // SAFETY: valid pipe handle and out pointer.
@@ -236,7 +235,7 @@ fn close_unreadable_browser(
         ));
     }
     let session = process::console_user().and_then(|(session, token)| {
-        let user = process::token_user_sid(HANDLE(token.as_raw_handle()))?;
+        let user = hard_pause_desktop::security::token_user_sid(HANDLE(token.as_raw_handle()))?;
         user.eq_ignore_ascii_case(sid).then_some(session)
     });
     let Some(session) = session else {
@@ -321,7 +320,6 @@ fn create_instance(name: &str, sddl: &str, first: bool) -> windows::core::Result
     Ok(owned(handle))
 }
 
-/// Waits for a client to connect.
 fn connect(pipe: &OwnedHandle) -> windows::core::Result<()> {
     // SAFETY: plain Win32 call; the event is owned below.
     let event = owned(unsafe { CreateEventW(None, true, false, None) }?);

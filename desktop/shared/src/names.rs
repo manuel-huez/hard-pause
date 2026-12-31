@@ -101,7 +101,7 @@ mod mac {
     /// Requests from the service program itself, run as root (`uninstall`, `recover`).
     pub const ADMIN_ENDPOINT: &str = "org.hardpause.service.admin";
     /// Posted after a plan starts, ends or changes. No data; fetch again.
-    pub const RULES_CHANGED_NOTIFICATION: &str = "org.hardpause.service.rules-changed";
+    pub const RULES_CHANGED_NOTIFICATION: &std::ffi::CStr = c"org.hardpause.service.rules-changed";
 
     /// The launchd job that keeps the app running for the enrolled user.
     pub const APP_AGENT: &str = "org.hardpause.app";

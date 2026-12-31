@@ -15,6 +15,30 @@ use crate::model::{
 };
 use crate::Error;
 
+impl ClockReading {
+    /// The protected time now, for a count that stood at `logical_time` at the anchor.
+    /// It stands still when the boot changed or a reading is missing.
+    pub(crate) fn project(
+        &self,
+        logical_time: f64,
+        anchor_continuous_time: Option<f64>,
+        anchor_boot_identifier: &Option<String>,
+    ) -> f64 {
+        clock::project(
+            &ClockCheckpoint {
+                logical_time,
+                elapsed_since_boot: anchor_continuous_time,
+                boot_identifier: anchor_boot_identifier.clone(),
+            },
+            &clock::ClockReading {
+                elapsed_since_boot: self.continuous_time,
+                boot_identifier: self.boot_identifier.clone(),
+            },
+        )
+        .logical_time
+    }
+}
+
 impl Activation {
     pub fn new(draft: Draft, reading: &ClockReading) -> Self {
         Self {
@@ -145,18 +169,11 @@ impl Activation {
     }
 
     fn accrue(&mut self, reading: &ClockReading) {
-        let projection = clock::project(
-            &ClockCheckpoint {
-                logical_time: self.accumulated_elapsed,
-                elapsed_since_boot: self.anchor_continuous_time,
-                boot_identifier: self.anchor_boot_identifier.clone(),
-            },
-            &clock::ClockReading {
-                elapsed_since_boot: reading.continuous_time,
-                boot_identifier: reading.boot_identifier.clone(),
-            },
+        self.accumulated_elapsed = reading.project(
+            self.accumulated_elapsed,
+            self.anchor_continuous_time,
+            &self.anchor_boot_identifier,
         );
-        self.accumulated_elapsed = projection.logical_time;
         self.anchor_boot_identifier = reading.boot_identifier.clone();
         self.anchor_continuous_time = Some(reading.continuous_time);
     }

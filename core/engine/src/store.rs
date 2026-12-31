@@ -189,7 +189,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         }
         match self.read_primary_read_only()? {
             Some((stored, _)) => Ok(stored.state),
-            None => self.empty_state_if_never_committed(false),
+            None => self.empty_state_if_never_committed(),
         }
     }
 
@@ -199,7 +199,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
             let anchor = self.read_anchor()?.unwrap_or_default();
             let primary = match self.read_primary()? {
                 Some((stored, _)) => stored,
-                None => Stored::new(self.empty_state_if_never_committed(true)?)?,
+                None => Stored::new(self.empty_state_if_no_commit_finished()?)?,
             };
             if primary.digest == pending_digest {
                 if anchor.pending_digest.as_ref() != Some(&pending_digest)
@@ -245,7 +245,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         }
         match self.read_primary()? {
             Some((stored, _)) => Ok(stored.state),
-            None => self.empty_state_if_never_committed(false),
+            None => self.empty_state_if_never_committed(),
         }
     }
 
@@ -280,7 +280,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
                 self.files.write_backup(&name, &previous)?;
             }
             None => {
-                self.empty_state_if_never_committed(true)?;
+                self.empty_state_if_no_commit_finished()?;
             }
         }
         let sealed = seal(&mut self.secrets, &data, PRIMARY_PURPOSE)?;
@@ -301,7 +301,7 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         let base_digest = match primary {
             Some((stored, _)) => stored.digest,
             // An earlier first commit may not have finished; this one replaces it.
-            None => json::digest(&self.empty_state_if_never_committed(true)?)?,
+            None => json::digest(&self.empty_state_if_no_commit_finished()?)?,
         };
         if let Some(anchor) = self.read_anchor()?.filter(|_| primary_exists) {
             if anchor.current_digest.as_ref() != Some(&base_digest) {
@@ -403,16 +403,21 @@ impl<K: SecretStore, F: ProtectedFiles> StateStore<K, F> {
         Ok(Some(journal))
     }
 
-    fn empty_state_if_never_committed(&self, allow_pending: bool) -> Result<State, Error> {
-        let anchor = self.read_anchor()?;
-        if allow_pending
-            && anchor.as_ref().is_some_and(|anchor| {
-                anchor.current_digest.is_none() && anchor.pending_digest.is_some()
-            })
-        {
-            return Ok(State::default());
+    fn empty_state_if_never_committed(&self) -> Result<State, Error> {
+        self.empty_state_without_commit(self.read_anchor()?.is_some())
+    }
+
+    fn empty_state_if_no_commit_finished(&self) -> Result<State, Error> {
+        match self.read_anchor()? {
+            Some(anchor) if anchor.current_digest.is_none() && anchor.pending_digest.is_some() => {
+                Ok(State::default())
+            }
+            anchor => self.empty_state_without_commit(anchor.is_some()),
         }
-        if anchor.is_some() || has_committed_marker(&self.secrets)? {
+    }
+
+    fn empty_state_without_commit(&self, has_anchor: bool) -> Result<State, Error> {
+        if has_anchor || has_committed_marker(&self.secrets)? {
             return Err(Error::UnreadableState(
                 "the protected state is missing".to_owned(),
             ));
@@ -563,7 +568,6 @@ fn unreadable_on_error<T>(result: Result<T, Error>) -> Result<T, Error> {
     })
 }
 
-/// Save failures keep their validation or recovery meaning; everything else is a write failure.
 fn write_failed_on_error<T>(result: Result<T, Error>) -> Result<T, Error> {
     result.map_err(|error| match error {
         Error::UnreadableState(_)

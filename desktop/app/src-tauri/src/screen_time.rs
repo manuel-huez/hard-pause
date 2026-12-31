@@ -6,19 +6,21 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hard_pause_agent::screen_time::{self, Failure, ScreenTime, Website, WebsiteChanges, Websites};
+use hard_pause_agent::screen_time::{self, Failure, ScreenTime};
 use hard_pause_engine::ipc::Request;
-use hard_pause_engine::model::{Phase, ProtectionMode, Snapshot};
+use hard_pause_engine::model::{ProtectionMode, Snapshot};
 use hard_pause_engine::screen_time::{
     Configuration, Credential, OperationRequest, PublicPhase, RestoreRequest, ScreenTimeReply,
-    ScreenTimeRequest, ScreenTimeSnapshot, WebsiteSync, WebsiteSyncClaim, WebsiteSyncCompletion,
-    WebsiteTargets, MAXIMUM_DELAY, MINIMUM_RESTORED_WAIT,
+    ScreenTimeRequest, ScreenTimeSnapshot, WebsiteTargets, MAXIMUM_DELAY, MINIMUM_RESTORED_WAIT,
 };
 use hard_pause_engine::Id;
 use serde::{Deserialize, Serialize};
 
-use crate::backup::{self, Backup};
+use crate::backup;
 use crate::service::{self, HostError};
+
+mod keychain;
+mod websites;
 
 const SNOOZE: Duration = Duration::from_secs(600);
 /// The filter that the service reads can be old just after a run.
@@ -164,7 +166,6 @@ pub struct Host {
     local: Mutex<Local>,
 }
 
-/// Why a run stopped.
 enum Stop {
     Screen(Failure),
     /// The user must agree to lose these entries first.
@@ -214,12 +215,6 @@ fn credential(request: ScreenTimeRequest) -> Result<(Credential, ScreenTimeSnaps
     Ok((credential, state(reply)?))
 }
 
-fn website_sync(request: ScreenTimeRequest) -> Result<WebsiteSync, HostError> {
-    call(request)?
-        .website_sync
-        .ok_or_else(|| HostError::unavailable("The website list is missing."))
-}
-
 fn expects_protection(state: &ScreenTimeSnapshot) -> bool {
     matches!(
         state.phase,
@@ -265,79 +260,6 @@ fn needed(state: &ScreenTimeSnapshot, plans: &Snapshot, missing: bool) -> Option
         || (!state.website_sync_pending
             && state.confirmed_website_targets == Some(WebsiteTargets::from_snapshot(plans)));
     (!is_synced).then_some(Needed::SyncWebsites)
-}
-
-/// The longest wait that protects the code now.
-fn longest_wait(state: &ScreenTimeSnapshot, plans: &Snapshot) -> f64 {
-    plans
-        .blocks
-        .iter()
-        .filter(|block| !matches!(block.phase, Phase::Inactive {}))
-        .map(|block| block.draft.full_unlock_delay)
-        .fold(delay(state), f64::max)
-}
-
-fn list_plans() -> Result<Snapshot, HostError> {
-    let reply = service::call(&service::list_request())?;
-    reply
-        .get("snapshot")
-        .and_then(|snapshot| serde_json::from_value(snapshot.clone()).ok())
-        .ok_or_else(|| HostError::unavailable("The Hard Pause service did not send the plans."))
-}
-
-fn texts<'a>(entries: impl IntoIterator<Item = &'a Website>) -> Vec<String> {
-    entries
-        .into_iter()
-        .map(|entry| entry.text.clone())
-        .collect()
-}
-
-fn domains(entries: &[Website]) -> Vec<String> {
-    let mut domains: Vec<String> = entries
-        .iter()
-        .filter_map(|entry| entry.domain.clone())
-        .collect();
-    domains.sort_unstable();
-    domains.dedup();
-    domains
-}
-
-/// The changes that bring one list to `required`.
-struct Changes {
-    add: Vec<String>,
-    remove: Vec<String>,
-    /// The part of `remove` that Hard Pause did not add.
-    foreign: Vec<String>,
-}
-
-fn changes(entries: &[Website], required: &[String], owned: &[String]) -> Changes {
-    let is_in = |list: &[String], entry: &Website| {
-        entry
-            .domain
-            .as_ref()
-            .is_some_and(|domain| list.contains(domain))
-    };
-    let present = domains(entries);
-    let extra: Vec<&Website> = entries.iter().filter(|it| !is_in(required, it)).collect();
-    Changes {
-        add: required
-            .iter()
-            .filter(|domain| !present.contains(domain))
-            .cloned()
-            .collect(),
-        foreign: texts(extra.iter().copied().filter(|it| !is_in(owned, it))),
-        remove: texts(extra),
-    }
-}
-
-fn is_exactly(entries: &[Website], required: &[String]) -> bool {
-    let mut required = required.to_vec();
-    required.sort_unstable();
-    domains(entries) == required && entries.len() == required.len()
-}
-
-fn both(a: &[String], b: &[String]) -> Vec<String> {
-    a.iter().filter(|it| b.contains(it)).cloned().collect()
 }
 
 impl Host {
@@ -419,19 +341,20 @@ impl Host {
 
     /// A restored code has its own wait. Start it when the user asks to end a Hard Pause
     /// plan. `plans` is the reply to that request.
-    pub fn plan_end_requested(&self, id: Id, plans: serde_json::Value) {
+    pub fn plan_end_requested(&self, id: Id, plans: serde_json::Value) -> Result<(), HostError> {
         let is_lockdown = serde_json::from_value::<Snapshot>(plans).is_ok_and(|plans| {
             plans.blocks.iter().any(|block| {
                 block.id == id && block.draft.protection_mode == ProtectionMode::Lockdown
             })
         });
         if !is_lockdown {
-            return;
+            return Ok(());
         }
         let state = call(ScreenTimeRequest::Status).and_then(state);
         if state.is_ok_and(|it| it.phase == PublicPhase::Active && delay(&it) > 0.0) {
-            let _ = call(ScreenTimeRequest::RequestEnd);
+            call(ScreenTimeRequest::RequestEnd)?;
         }
+        Ok(())
     }
 
     /// Runs one operation. Blocks for some minutes. An error with a report has the code
@@ -648,13 +571,12 @@ impl Host {
         }
     }
 
-    /// Puts back everything that protection needs: sharing, the filter and the code.
     fn set_code_again(
         &self,
         screen: &ScreenTime,
         code: &str,
         status: &ScreenTimeSnapshot,
-    ) -> Run<()> {
+    ) -> Result<(), Stop> {
         let current = screen.has_code()?.then_some(code);
         if shares(status) {
             screen.enable_sharing(current)?;
@@ -731,270 +653,11 @@ impl Host {
         screen.verify(backup.passcode.as_str(), backup.enables_adult_filter, true)?;
         Ok(Outcome::done(RESTORED))
     }
-
-    // MARK: - Websites
-
-    /// Brings the lists in Screen Time to the active plans.
-    fn sync_websites(
-        &self,
-        screen: &ScreenTime,
-        replace: Option<Overwrite>,
-        message: &'static str,
-    ) -> Run<Outcome> {
-        self.step("Checking the code…");
-        if !screen.has_code()? {
-            return Err(Failure::ProtectionMissing.into());
-        }
-        self.sync_verified_websites(screen, replace, message)
-    }
-
-    /// Call it only when Screen Time was just seen to have a code.
-    fn sync_verified_websites(
-        &self,
-        screen: &ScreenTime,
-        replace: Option<Overwrite>,
-        message: &'static str,
-    ) -> Run<Outcome> {
-        self.step("Syncing websites…");
-        let sync = website_sync(ScreenTimeRequest::InspectWebsites)?;
-        let plan = |found: &Websites| {
-            let restricted = changes(
-                &found.restricted,
-                &sync.targets.restricted,
-                &sync.mirrored.restricted,
-            );
-            let allowed = changes(
-                &found.allowed,
-                &sync.targets.allowed,
-                &sync.mirrored.allowed,
-            );
-            let foreign = Overwrite {
-                restricted: restricted.foreign.clone(),
-                allowed: allowed.foreign.clone(),
-            };
-            if foreign != Overwrite::default() && replace.as_ref() != Some(&foreign) {
-                return Err(Stop::Overwrite(foreign));
-            }
-            Ok((restricted, allowed))
-        };
-        let updated = self.change_websites(screen, &sync, plan, |updated| {
-            is_exactly(&updated.restricted, &sync.targets.restricted)
-                && is_exactly(&updated.allowed, &sync.targets.allowed)
-        })?;
-        if !updated {
-            return Err(Failure::ProtectionMissing.into());
-        }
-        self.local().missing = false;
-        Ok(Outcome::done(message))
-    }
-
-    /// Before the code goes, removes every website that Hard Pause added, and no other.
-    fn remove_own_websites(&self, screen: &ScreenTime) -> Run<()> {
-        let sync = website_sync(ScreenTimeRequest::InspectWebsites)?;
-        if sync.mirrored == WebsiteTargets::default() && sync.operation_id.is_none() {
-            return Ok(());
-        }
-        let own = |entries: &[Website], mirrored: &[String]| Changes {
-            add: Vec::new(),
-            foreign: Vec::new(),
-            remove: texts(entries.iter().filter(|entry| {
-                entry
-                    .domain
-                    .as_ref()
-                    .is_some_and(|domain| mirrored.contains(domain))
-            })),
-        };
-        let plan = |found: &Websites| {
-            Ok((
-                own(&found.restricted, &sync.mirrored.restricted),
-                own(&found.allowed, &sync.mirrored.allowed),
-            ))
-        };
-        let removed = self.change_websites(screen, &sync, plan, |updated| {
-            both(&domains(&updated.restricted), &sync.mirrored.restricted).is_empty()
-                && both(&domains(&updated.allowed), &sync.mirrored.allowed).is_empty()
-        })?;
-        if removed {
-            Ok(())
-        } else {
-            Err(Failure::WebsiteSyncUnavailable.into())
-        }
-    }
-
-    /// Tells the service first, changes the lists, and completes ONLY a verified result.
-    fn change_websites(
-        &self,
-        screen: &ScreenTime,
-        sync: &WebsiteSync,
-        plan: impl Fn(&Websites) -> Run<(Changes, Changes)>,
-        verify: impl Fn(&Websites) -> bool,
-    ) -> Run<bool> {
-        let mut claimed = None;
-        let updated = screen.sync_websites(sync.passcode.as_str(), |found| {
-            let (restricted, allowed) = plan(found)?;
-            claimed = Some(website_sync(ScreenTimeRequest::ClaimWebsites(
-                WebsiteSyncClaim {
-                    domains: restricted.add.clone(),
-                    allowed_domains: allowed.add.clone(),
-                    expected_domains: sync.targets.restricted.clone(),
-                    expected_allowed_domains: sync.targets.allowed.clone(),
-                },
-            ))?);
-            Ok::<_, Stop>(WebsiteChanges {
-                add_restricted: restricted.add,
-                remove_restricted: restricted.remove,
-                add_allowed: allowed.add,
-                remove_allowed: allowed.remove,
-            })
-        })??;
-        if !verify(&updated) {
-            return Ok(false);
-        }
-        let (operation_id, mirrored) = claimed
-            .and_then(|claimed| Some((claimed.operation_id?, claimed.mirrored)))
-            .ok_or_else(|| HostError::unavailable("The website sync did not start."))?;
-        call(ScreenTimeRequest::CompleteWebsites(WebsiteSyncCompletion {
-            operation_id,
-            verified_domains: domains(&updated.restricted),
-            verified_allowed_domains: domains(&updated.allowed),
-            mirrored_domains: both(&mirrored.restricted, &sync.targets.restricted),
-            mirrored_allowed_domains: both(&mirrored.allowed, &sync.targets.allowed),
-        }))?;
-        Ok(true)
-    }
-
-    // MARK: - iCloud Keychain backup
-
-    /// Saves the code before Screen Time gets it. Without a backup NOTHING changes.
-    fn save_backup(
-        &self,
-        operation: &Credential,
-        status: &ScreenTimeSnapshot,
-    ) -> Result<(), HostError> {
-        let plans = list_plans()?;
-        let result = store_backup(operation, status, &plans);
-        let mut local = self.local();
-        local.backup = Some(match &result {
-            Ok(()) => BackupStatus::Saved,
-            Err(reason) => BackupStatus::Unavailable {
-                reason: reason.clone(),
-            },
-        });
-        result.map_err(|reason| {
-            HostError::new(
-                "screen_time",
-                format!("Could not save the Screen Time code to iCloud Keychain. Nothing was changed. {reason}"),
-            )
-        })
-    }
-
-    fn mark_released(&self, operation: &Credential) {
-        let result = backup::owned().and_then(|owned| match owned {
-            Some(backup) if backup.passcode == operation.passcode && !backup.released => {
-                backup::save(&Backup {
-                    released: true,
-                    ..backup
-                })
-            }
-            _ => Ok(()),
-        });
-        self.local().backup = result
-            .err()
-            .map(|reason| BackupStatus::Unavailable { reason });
-    }
-
-    /// Keeps the backup up to date: it is there, and it has the longest wait. Looks again
-    /// ONLY after a change.
-    fn refresh_backup(&self, state: &ScreenTimeSnapshot, plans: &Snapshot) {
-        let wait = longest_wait(state, plans);
-        let key = Some((state.phase, wait));
-        if self.local().backup_key == key {
-            return;
-        }
-        let status = match state.phase {
-            PublicPhase::Inactive => {
-                backup::restorable().map(|it| it.map(|_| BackupStatus::Restorable))
-            }
-            _ if expects_protection(state) => credential(ScreenTimeRequest::CurrentCode)
-                .map_err(|error| error.message)
-                .and_then(|(operation, _)| store_backup(&operation, state, plans))
-                .map(|()| Some(BackupStatus::Saved)),
-            _ => Ok(None),
-        };
-        let mut local = self.local();
-        // The Keychain can be locked now, so look again after an error.
-        local.backup_key = key.filter(|_| status.is_ok());
-        local.backup = status.unwrap_or_else(|reason| Some(BackupStatus::Unavailable { reason }));
-    }
 }
-
-fn store_backup(
-    operation: &Credential,
-    state: &ScreenTimeSnapshot,
-    plans: &Snapshot,
-) -> Result<(), String> {
-    let previous = backup::owned()?.filter(|backup| {
-        backup.passcode == operation.passcode
-            && ((expects_protection(state) && !backup.released)
-                || operation.operation_id == backup.id)
-    });
-    let configuration = state.configuration.as_ref();
-    let next = Backup {
-        id: previous.as_ref().map_or(operation.operation_id, |it| it.id),
-        passcode: operation.passcode.clone(),
-        restore_delay: previous
-            .as_ref()
-            .map_or(0.0, |it| it.restore_delay)
-            .max(longest_wait(state, plans)),
-        enables_adult_filter: configuration.is_some_and(|it| it.enables_adult_filter),
-        filter_was_already_enabled: configuration.is_some_and(|it| it.filter_was_already_enabled),
-        released: false,
-    };
-    if previous.as_ref() != Some(&next) {
-        backup::save(&next)?;
-    }
-    backup::set_owned(next.id);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn entries(texts: &[&str]) -> Vec<Website> {
-        texts
-            .iter()
-            .map(|text| Website {
-                text: (*text).to_owned(),
-                domain: (!text.contains('/')).then(|| (*text).to_owned()),
-            })
-            .collect()
-    }
-
-    fn list(texts: &[&str]) -> Vec<String> {
-        texts.iter().map(|text| (*text).to_owned()).collect()
-    }
-
-    #[test]
-    fn plans_the_website_changes() {
-        let found = entries(&["keep.com", "old.com", "user.com", "keep.com/page"]);
-        let changes = changes(
-            &found,
-            &list(&["keep.com", "new.com"]),
-            &list(&["keep.com", "old.com"]),
-        );
-        assert_eq!(changes.add, ["new.com"]);
-        assert_eq!(changes.remove, ["old.com", "user.com", "keep.com/page"]);
-        // The user must agree to lose these.
-        assert_eq!(changes.foreign, ["user.com", "keep.com/page"]);
-        assert!(!is_exactly(&found, &list(&["keep.com"])));
-        assert!(is_exactly(
-            &entries(&["b.com", "a.com"]),
-            &list(&["a.com", "b.com"])
-        ));
-    }
-
     #[test]
     fn finds_the_step_that_is_needed() {
         let plans: Snapshot = serde_json::from_value(json!({

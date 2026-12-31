@@ -108,7 +108,6 @@ fn own_integrity() -> Option<u32> {
     *OWN.get_or_init(|| integrity(unsafe { GetCurrentProcess() }))
 }
 
-/// The process that owns a window.
 pub(crate) fn window_process(window: HWND) -> Option<ProcessIdentity> {
     let mut pid = 0u32;
     // SAFETY: plain Win32 call with a valid out pointer.
@@ -131,6 +130,8 @@ pub(crate) fn has_higher_rights(identity: &ProcessIdentity) -> bool {
     })
 }
 
+/// When Windows stops the listing early, the windows found so far are returned and the
+/// failure is logged: a blocked page in one of them must still be closed.
 fn visible_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` points to the vector below for the duration of EnumWindows.
@@ -144,11 +145,14 @@ fn visible_windows() -> Vec<HWND> {
     }
     let mut windows: Vec<HWND> = Vec::new();
     // SAFETY: the callback only pushes into `windows`, which outlives the call.
-    unsafe {
-        let _ = EnumWindows(
+    let listed = unsafe {
+        EnumWindows(
             Some(collect),
             LPARAM(&mut windows as *mut Vec<HWND> as isize),
-        );
+        )
+    };
+    if let Err(error) = listed {
+        eprintln!("Hard Pause could not list every window: {error}");
     }
     windows
 }

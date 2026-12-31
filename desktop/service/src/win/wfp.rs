@@ -30,6 +30,8 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
 };
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 
+use crate::addresses;
+
 pub const PROVIDER_KEY: GUID = GUID::from_u128(0x3f6c_2b1e_8a54_4c1d_9e27_5b0d_1a6f_4c01);
 pub const SUBLAYER_KEY: GUID = GUID::from_u128(0x3f6c_2b1e_8a54_4c1d_9e27_5b0d_1a6f_4c02);
 const LAYERS: [GUID; 2] = [
@@ -55,14 +57,7 @@ impl AddressRules for WfpRules {
         addresses: &[String],
         _block_ids: &[Id],
     ) -> Result<Vec<ProtectionIssue>, Error> {
-        let addresses: BTreeSet<IpAddr> = addresses
-            .iter()
-            .map(|address| {
-                address.parse().map_err(|_| {
-                    Error::EnforcementFailed("the IP rules contain an invalid address".to_owned())
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        let addresses = addresses::parse(addresses)?;
         let engine = WfpEngine::open()?;
         engine.transaction(|engine| {
             engine.ensure_provider()?;

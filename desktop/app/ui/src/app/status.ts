@@ -7,6 +7,8 @@ import type { Model } from './model.ts';
 export const elapsed = (model: Model): number => Math.max(0, (model.now - model.snapshotAt) / 1000);
 
 export const blocks = (model: Model): ReadonlyArray<Block> => model.snapshot?.blocks ?? [];
+export const findBlock = (model: Model, id: string): Block | undefined =>
+  blocks(model).find((block) => block.id === id);
 export const activeBlocks = (model: Model): ReadonlyArray<Block> =>
   blocks(model).filter((block) => block.phase.kind !== 'inactive');
 

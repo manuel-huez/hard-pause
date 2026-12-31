@@ -7,13 +7,13 @@ use std::time::Duration;
 use hard_pause_desktop::names::{
     CLI_EXECUTABLE, RULES_CHANGED_EVENT, SERVICE_EXECUTABLE, SERVICE_NAME,
 };
-use hard_pause_desktop::security::is_owned_by_system;
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use hard_pause_desktop::security::{is_owned_by_system, token_user_sid};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
-    LocalFree, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, WAIT_OBJECT_0,
+    ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, WAIT_OBJECT_0,
 };
-use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, SE_KERNEL_OBJECT};
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Security::Authorization::SE_KERNEL_OBJECT;
+use windows::Win32::Security::TOKEN_QUERY;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
@@ -71,29 +71,13 @@ pub fn service_installed() -> bool {
 
 /// The SID of the user running the app, such as `S-1-5-21-...`.
 fn current_user_sid() -> Option<String> {
-    // SAFETY: buffers are sized by the first call; the token and string are freed below.
+    // SAFETY: the token is owned and closed when this returns.
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
         let token = OwnedHandle::from_raw_handle(token.0);
         let token = HANDLE(token.as_raw_handle());
-        let mut size = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
-        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-        GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buffer.as_mut_ptr().cast()),
-            size,
-            &mut size,
-        )
-        .ok()?;
-        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-        let sid = text.to_string().ok();
-        LocalFree(Some(HLOCAL(text.0.cast())));
-        sid
+        token_user_sid(token)
     }
 }
 

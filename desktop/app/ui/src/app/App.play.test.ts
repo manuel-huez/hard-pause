@@ -1,9 +1,14 @@
 import { it } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
-import { type Backend, BackendError, HardPauseBackend } from '../backend/Backend.ts';
+import {
+  type Backend,
+  type BackendEvent,
+  BackendError,
+  HardPauseBackend,
+} from '../backend/Backend.ts';
 import { makeMockBackend, MockBackend, type MockOptions } from '../backend/MockBackend.ts';
 import { App } from './App.ts';
 
@@ -289,6 +294,20 @@ it.layer(Layer.mergeAll(TestHost.layer(), MockBackend({ ready: true, updateAvail
       yield* play.expect(Locator.text('Break in 5m 00s')).toExist();
       yield* play.click('Not now');
       yield* play.expect(Locator.text('The update did not finish')).toBeAbsent();
+    }),
+  );
+});
+
+const settingsItem: BackendEvent = { type: 'navigate', target: { pane: 'settings' } };
+const Tray = changed({ ready: true }, (backend) => ({
+  events: Stream.merge(backend.events, Stream.make(settingsItem)),
+}));
+
+it.layer(Tray, { buildPerTest: true })('Tray', (it) => {
+  it.effect('an item opens its pane', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+      yield* play.expect(Locator.text('Check for updates')).toExist();
     }),
   );
 });

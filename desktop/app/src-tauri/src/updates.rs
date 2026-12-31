@@ -49,14 +49,17 @@ struct Progress<'a> {
 }
 
 fn emit(app: &AppHandle, step: Step, state: &str, percent: Option<u8>, message: Option<&str>) {
-    let _ = app.emit(
-        "update-progress",
-        Progress {
-            step,
-            state,
-            percent,
-            message,
-        },
+    crate::report(
+        "show the update progress",
+        app.emit(
+            "update-progress",
+            Progress {
+                step,
+                state,
+                percent,
+                message,
+            },
+        ),
     );
 }
 
@@ -202,7 +205,6 @@ fn plain_path(path: &Path) -> String {
         .to_owned()
 }
 
-/// Saves the installer in `folder` and removes older downloads.
 fn save(folder: &Path, file_name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     for entry in std::fs::read_dir(folder)?.flatten() {

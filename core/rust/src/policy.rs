@@ -208,7 +208,12 @@ pub fn parse_pattern(input: &str) -> Option<ParsedPattern> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let (host, subdomains, canonical_host, port) = parse_authority(authority)?;
+    let Authority {
+        host,
+        subdomains,
+        canonical_host,
+        port,
+    } = parse_authority(authority)?;
     if resource.as_deref() == Some("/") {
         resource = None;
     }
@@ -241,7 +246,14 @@ pub fn parse_pattern(input: &str) -> Option<ParsedPattern> {
     })
 }
 
-fn parse_authority(authority: &str) -> Option<(String, bool, String, Option<u16>)> {
+struct Authority {
+    host: String,
+    subdomains: bool,
+    canonical_host: String,
+    port: Option<u16>,
+}
+
+fn parse_authority(authority: &str) -> Option<Authority> {
     if let Some(remainder) = authority.strip_prefix('[') {
         let (address, suffix) = remainder.split_once(']')?;
         let port = if suffix.is_empty() {
@@ -253,16 +265,26 @@ fn parse_authority(authority: &str) -> Option<(String, bool, String, Option<u16>
             return None;
         }
         let host = address.to_lowercase();
-        return Some((host.clone(), false, format!("[{host}]"), port));
+        return Some(Authority {
+            canonical_host: format!("[{host}]"),
+            host,
+            subdomains: false,
+            port,
+        });
     }
     if is_literal_ip_address(authority) {
         let host = authority.to_lowercase();
-        let canonical = if host.contains(':') {
+        let canonical_host = if host.contains(':') {
             format!("[{host}]")
         } else {
             host.clone()
         };
-        return Some((host, false, canonical, None));
+        return Some(Authority {
+            host,
+            subdomains: false,
+            canonical_host,
+            port: None,
+        });
     }
     let (host_input, port) = if let Some((host, port)) = authority.rsplit_once(':') {
         if host.contains(':') {
@@ -277,18 +299,28 @@ fn parse_authority(authority: &str) -> Option<(String, bool, String, Option<u16>
         if is_literal_ip_address(&suffix) || suffix.contains(':') {
             return None;
         }
-        return Some((suffix.clone(), true, format!("*.{suffix}"), port));
+        return Some(Authority {
+            canonical_host: format!("*.{suffix}"),
+            host: suffix,
+            subdomains: true,
+            port,
+        });
     }
     if host_input.contains('*') {
         return None;
     }
     let host = normalize_domain(host_input)?;
-    let canonical = if host.contains(':') {
+    let canonical_host = if host.contains(':') {
         format!("[{host}]")
     } else {
         host.clone()
     };
-    Some((host, false, canonical, port))
+    Some(Authority {
+        host,
+        subdomains: false,
+        canonical_host,
+        port,
+    })
 }
 
 fn parse_port(input: &str) -> Option<u16> {
@@ -320,6 +352,8 @@ pub fn network_domains(input: &str) -> Vec<String> {
     }
 }
 
+/// True if the rule blocks the URL. A pattern host that IDNA rejects is compared as written,
+/// so a saved rule keeps matching instead of silently allowing the site.
 pub fn matches_url(input: &URLMatch) -> bool {
     let Some(pattern) = parse_pattern(&input.pattern) else {
         return false;

@@ -1,14 +1,14 @@
 //! Security descriptors from SDDL and owner checks.
 
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_OBJECT_TYPE,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_OBJECT_TYPE,
 };
 use windows::Win32::Security::{
-    IsWellKnownSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES,
+    GetTokenInformation, IsWellKnownSid, TokenUser, WinLocalSystemSid, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_USER,
 };
 
 /// A self-relative security descriptor built from SDDL, freed on drop.
@@ -79,5 +79,29 @@ pub fn is_owned_by_system(handle: HANDLE, object: SE_OBJECT_TYPE) -> bool {
             LocalFree(Some(HLOCAL(descriptor.0)));
         }
         owned
+    }
+}
+
+/// The user SID of a token as a string, such as `S-1-5-21-...`.
+pub fn token_user_sid(token: HANDLE) -> Option<String> {
+    // SAFETY: buffers are sized by the first call; the string is freed below.
+    unsafe {
+        let mut size = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            size,
+            &mut size,
+        )
+        .ok()?;
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+        let sid = text.to_string().ok();
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        sid
     }
 }

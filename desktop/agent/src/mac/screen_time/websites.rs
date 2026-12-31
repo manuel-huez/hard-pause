@@ -35,6 +35,13 @@ pub struct WebsiteChanges {
     pub remove_allowed: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Alone,
+    /// The list also has apps, which stay as they are.
+    WithApps,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Restricted,
@@ -235,26 +242,7 @@ impl ScreenTime {
         if list.has(domain) {
             return Ok(());
         }
-        *phase = "opening the URL form";
-        self.0.press(&list.add)?;
-        let form = || self.website_form().map(Some);
-        wait_for(3, || {
-            Ok((self.asks_for_code() || form().is_ok()).then_some(()))
-        });
-        if self.asks_for_code() {
-            *phase = "authorizing the website change";
-            self.authorize(code)?;
-            // Some macOS versions open the form now, others need a second press.
-            if wait_for(1, form).is_none() {
-                // Without a list, the form is still opening.
-                if let Some(list) = wait_for(2, || self.website_list(kind).map(Some)) {
-                    *phase = "opening the URL form again";
-                    self.0.press(&list.add)?;
-                }
-            }
-        }
-        *phase = "recognizing the URL form";
-        let form = wait_for(3, form).ok_or(UNAVAILABLE)?;
+        let form = self.open_website_form(&list.add, kind, code, phase)?;
         let is_on = |node: &Element, name| self.0.flag(node, name) == Some(true);
 
         *phase = "waiting for the URL field";
@@ -296,6 +284,35 @@ impl ScreenTime {
         *phase = "verifying the website list";
         // The list can change a moment after the form closes.
         wait_for(3, is_listed).ok_or(UNAVAILABLE)
+    }
+
+    fn open_website_form(
+        &self,
+        add: &Element,
+        kind: Kind,
+        code: &str,
+        phase: &mut &'static str,
+    ) -> Result<Form> {
+        *phase = "opening the URL form";
+        self.0.press(add)?;
+        let form = || self.website_form().map(Some);
+        wait_for(3, || {
+            Ok((self.asks_for_code() || form().is_ok()).then_some(()))
+        });
+        if self.asks_for_code() {
+            *phase = "authorizing the website change";
+            self.authorize(code)?;
+            // Some macOS versions open the form now, others need a second press.
+            if wait_for(1, form).is_none() {
+                // Without a list, the form is still opening.
+                if let Some(list) = wait_for(2, || self.website_list(kind).map(Some)) {
+                    *phase = "opening the URL form again";
+                    self.0.press(&list.add)?;
+                }
+            }
+        }
+        *phase = "recognizing the URL form";
+        wait_for(3, form).ok_or(UNAVAILABLE)
     }
 
     fn wait_for_url(&self, form: &Form, url: &str) -> Result {
@@ -369,7 +386,7 @@ impl ScreenTime {
                     if target.replace(row).is_some() {
                         return Err(UNAVAILABLE);
                     }
-                } else if self.is_selected(row)? && !row.element.set_flag("AXSelected", false) {
+                } else if self.is_selected(row)? && !row.element.disable("AXSelected") {
                     return Err(UNAVAILABLE);
                 }
             }
@@ -472,7 +489,7 @@ impl ScreenTime {
             let section = self.website_section(kind, &sheet)?;
             let controls = self.0.nodes(&section)?;
             return Ok(List {
-                rows: self.website_rows(&controls, false)?,
+                rows: self.website_rows(&controls, Shown::Alone)?,
                 add: self.0.control(&controls, BUTTON, &[], &["Add"])?,
                 remove: Some(self.0.control(&controls, BUTTON, &[], &["Remove"])?),
             });
@@ -526,7 +543,7 @@ impl ScreenTime {
             [area] => {
                 let controls = self.0.read_list(area, "AXChildren")?.unwrap_or_default();
                 Ok(List {
-                    rows: self.website_rows(&controls, true)?,
+                    rows: self.website_rows(&controls, Shown::WithApps)?,
                     add,
                     remove: self.0.find(&children, BUTTON, &[], &["Remove", "Delete"])?,
                 })
@@ -557,8 +574,8 @@ impl ScreenTime {
             .ok_or(UNAVAILABLE)
     }
 
-    /// `is_mixed`: the list also has apps, which stay as they are.
-    fn website_rows(&self, controls: &[Element], is_mixed: bool) -> Result<Vec<Row>> {
+    fn website_rows(&self, controls: &[Element], shown: Shown) -> Result<Vec<Row>> {
+        let is_mixed = shown == Shown::WithApps;
         let missing = || Failure::MissingControl("Website list");
         let lists: Vec<&Element> = controls
             .iter()

@@ -1,13 +1,11 @@
-mod support;
-
 use std::collections::BTreeSet;
 
+use crate::support::draft;
 use hard_pause_core::domains::PortableDomainList;
 use hard_pause_engine::browser::{matches, rules_from};
 use hard_pause_engine::{
     AppleDate, BlockSnapshot, EffectiveRestrictions, Id, Phase, ProtectionStatus, Rules, Snapshot,
 };
-use support::draft;
 
 fn rules() -> Rules {
     Rules::normalized(

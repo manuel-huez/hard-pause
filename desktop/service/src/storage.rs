@@ -2,16 +2,38 @@
 //! permissions of each file and writes atomically.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use hard_pause_engine::store::{ProtectedFile, ProtectedFiles};
 use hard_pause_engine::Error;
 
-use crate::system::files::{delete_file, read_protected, write_atomic};
+use crate::system::files::{read_protected, write_atomic};
+use crate::system::log;
 
 pub const PRIMARY_FILE: &str = "state-v2.json";
 pub const PENDING_FILE: &str = "pending-state-v2.json";
 pub const BACKUPS_DIR: &str = "backups";
+
+/// Succeeds when the file does not exist.
+pub fn delete_file(path: &Path) -> Result<(), Error> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(path, &error)),
+        _ => Ok(()),
+    }
+}
+
+/// Removes a folder after a safe uninstall. Succeeds when it does not exist.
+pub fn remove_data_dir(dir: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(dir, &error)),
+        _ => Ok(()),
+    }
+}
+
+fn failed(path: &Path, error: &std::io::Error) -> Error {
+    Error::StateWriteFailed(format!("{}: {error}", path.display()))
+}
 
 /// The protected state files.
 pub struct DataFiles {
@@ -61,14 +83,21 @@ impl ProtectedFiles for DataFiles {
         write_atomic(&self.backup_path(name)?, data)
     }
 
+    /// The backups to prune. Pruning is cleanup after the state is saved, so an entry that
+    /// cannot be read is logged and skipped instead of failing the save.
     fn list_backups(&self) -> Result<Vec<String>, Error> {
         let entries = match fs::read_dir(self.backups_dir()) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(Error::StateWriteFailed(error.to_string())),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(failed(&self.backups_dir(), &error)),
         };
+        // The list is only for cleanup, so an unreadable entry is skipped.
         Ok(entries
-            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                entry
+                    .map_err(|error| log(&format!("a backup entry was skipped: {error}")))
+                    .ok()
+            })
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| !name.starts_with('.'))
             .collect())

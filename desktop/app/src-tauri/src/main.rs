@@ -26,6 +26,7 @@ use mac as system;
 #[cfg(windows)]
 use win as system;
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,7 +46,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 
-use crate::adult::AdultDatabase;
+use crate::adult::{AdultDatabase, Download};
 use crate::policy::Policy;
 use crate::rating::{Rating, RatingStore};
 use crate::routes::Navigate;
@@ -89,6 +90,7 @@ struct AppState {
     /// Where the window goes when its page has loaded.
     pending_route: Mutex<Option<Navigate>>,
     update: tokio::sync::Mutex<()>,
+    updates: PathBuf,
     #[cfg(target_os = "macos")]
     screen_time: screen_time::Host,
     /// When the user last opened System Settings from the message about access.
@@ -126,39 +128,41 @@ impl AppState {
     }
 }
 
-fn local_data(app: &AppHandle) -> PathBuf {
-    app.path()
-        .local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("HardPause")
+/// Writes the failure of a step that nothing waits for to the standard error stream.
+fn report<E: std::fmt::Display>(step: &str, result: Result<(), E>) {
+    if let Err(error) = result {
+        // A standard error stream that is closed must not stop the app.
+        let _ = writeln!(std::io::stderr(), "Hard Pause could not {step}: {error}");
+    }
 }
 
-/// Opens the main window, or brings it to the front.
 fn show_window(app: &AppHandle) {
     // The Dock shows the app only while its window is open.
     #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    report(
+        "show the app in the Dock",
+        app.set_activation_policy(tauri::ActivationPolicy::Regular),
+    );
     if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        report("restore the window", window.unminimize());
+        report("show the window", window.show());
+        report("bring the window to the front", window.set_focus());
         return;
     }
     let app = app.clone();
     // On Windows, a window made on the main thread blocks forever.
     std::thread::spawn(move || {
-        let window = WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0])
-            .and_then(|builder| builder.build());
-        if let Ok(window) = window {
-            let _ = window.set_focus();
-        }
+        let opened = WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0])
+            .and_then(|builder| builder.build())
+            .and_then(|window| window.set_focus());
+        report("open the window", opened);
     });
 }
 
 /// Closes the window with its page, so that only the tray and the browser checks run.
 fn close_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.destroy();
+        report("close the window", window.destroy());
     }
 }
 
@@ -182,16 +186,18 @@ fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
 /// focus. Call it off the main thread.
 fn show_message(app: &AppHandle, label: &str, query: &str) {
     if let Some(window) = app.get_webview_window(label) {
-        if let Ok(mut url) = window.url() {
-            if url.query() != Some(query) {
-                url.set_query(Some(query));
-                let _ = window.navigate(url);
+        let changed = window.url().and_then(|mut url| {
+            if url.query() == Some(query) {
+                return Ok(());
             }
-        }
+            url.set_query(Some(query));
+            window.navigate(url)
+        });
+        report("change the message", changed);
         return;
     }
     let page = WebviewUrl::App(format!("index.html?{query}").into());
-    let _ = WebviewWindowBuilder::new(app, label, page)
+    let shown = WebviewWindowBuilder::new(app, label, page)
         .title("Hard Pause")
         .inner_size(520.0, 380.0)
         .center()
@@ -202,11 +208,12 @@ fn show_message(app: &AppHandle, label: &str, query: &str) {
         .skip_taskbar(true)
         .focused(false)
         .build();
+    report("show the message", shown.map(drop));
 }
 
 fn close_message(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
-        let _ = window.destroy();
+        report("close the message", window.destroy());
     }
 }
 
@@ -217,7 +224,7 @@ fn close_notice(app: AppHandle) {
 
 fn navigate(app: &AppHandle, route: Navigate) {
     if app.get_webview_window(MAIN).is_some() {
-        let _ = app.emit("navigate", route);
+        report("open the page in the window", app.emit("navigate", route));
     } else {
         *app.state::<AppState>()
             .pending_route
@@ -247,7 +254,7 @@ fn update_tray(app: &AppHandle) {
     };
     let mut tray = state.tray.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(tray) = tray.as_mut() {
-        tray.show(view);
+        report("update the tray", tray.show(view));
     }
 }
 
@@ -264,6 +271,13 @@ fn take_reply(app: &AppHandle, reply: &Value) -> bool {
     changed
 }
 
+fn announce_rules(app: &AppHandle) {
+    report(
+        "tell the window that the rules changed",
+        app.emit("rules-changed", ()),
+    );
+}
+
 /// Fetches the snapshot. Tells the UI and the agent when what they show changed, or always
 /// when `announce` is set (the service pulsed rules-changed).
 fn refresh(app: &AppHandle, announce: bool) {
@@ -272,7 +286,7 @@ fn refresh(app: &AppHandle, announce: bool) {
     let changed = take_reply(app, &reply);
     if changed || announce {
         app.state::<AppState>().trigger_check();
-        let _ = app.emit("rules-changed", ());
+        announce_rules(app);
     }
     #[cfg(target_os = "macos")]
     {
@@ -302,8 +316,6 @@ fn refresh_access(app: &AppHandle) {
     }
 }
 
-/// Tells the UI about Screen Time, and shows a message while its protection is gone or
-/// cannot be checked.
 #[cfg(target_os = "macos")]
 fn refresh_screen_time(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -318,7 +330,10 @@ fn refresh_screen_time(app: &AppHandle) {
         None => close_message(app, REMINDER),
     }
     if let Ok(status) = status {
-        let _ = app.emit("screen-time", status);
+        report(
+            "tell the window about Screen Time",
+            app.emit("screen-time", status),
+        );
     }
 }
 
@@ -358,9 +373,9 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
     spawn_loop("adult-list", move || {
         let adult = handle.state::<AppState>().adult.clone();
         adult.load();
-        let _ = handle.emit("rules-changed", ());
+        announce_rules(&handle);
         loop {
-            download_adult_list(&handle, false);
+            download_adult_list(&handle, Download::WhenDue);
             std::thread::sleep(Duration::from_secs(60));
         }
     });
@@ -373,7 +388,10 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
                     if readiness.browser_read_warning.is_none() {
                         close_message(&handle, NOTICE);
                     }
-                    let _ = handle.emit("agent-status", agent_json(&handle.state::<AppState>()));
+                    report(
+                        "tell the window about the browser checks",
+                        handle.emit("agent-status", agent_json(&handle.state::<AppState>())),
+                    );
                     update_tray(&handle);
                 }
                 #[cfg(target_os = "macos")]
@@ -390,10 +408,11 @@ fn start_background(app: &AppHandle, events: Receiver<AgentEvent>) {
     });
 }
 
-/// Downloads the adult website list when one is due. Blocks until it ends.
-fn download_adult_list(app: &AppHandle, force: bool) {
+/// Downloads the adult website list, unless a download runs or `download` says to wait.
+/// Blocks until it ends.
+fn download_adult_list(app: &AppHandle, download: Download) {
     let state = app.state::<AppState>();
-    if !state.adult.begin_download(force) {
+    if !state.adult.begin_download(download) {
         return;
     }
     let data = tauri::async_runtime::block_on(net::download_list(
@@ -403,7 +422,7 @@ fn download_adult_list(app: &AppHandle, force: bool) {
     .ok();
     state.adult.finish_download(data);
     state.trigger_check();
-    let _ = app.emit("rules-changed", ());
+    announce_rules(app);
 }
 
 fn start_agent(app: &AppHandle) {
@@ -459,17 +478,21 @@ async fn service_call(
         Err(reply) => return Ok(reply),
     };
     let reply = blocking(move || service::call(&request)).await??;
-    #[cfg(target_os = "macos")]
-    if let (Some(id), Some(snapshot)) = (ended, reply.get("snapshot").cloned()) {
-        let handle = app.clone();
-        blocking(move || {
-            let host = &handle.state::<AppState>().screen_time;
-            host.plan_end_requested(id, snapshot);
-        })
-        .await?;
-    }
     if reply.get("snapshot").is_some() && take_reply(&app, &reply) {
         app.state::<AppState>().trigger_check();
+    }
+    #[cfg(target_os = "macos")]
+    if let (Some(id), Some(snapshot)) = (ended, reply.get("snapshot").cloned()) {
+        let started = blocking(move || {
+            let host = &app.state::<AppState>().screen_time;
+            host.plan_end_requested(id, snapshot)
+        })
+        .await;
+        // The service accepted the end of the plan, so the UI gets its reply.
+        report(
+            "start the wait for the Screen Time code",
+            started.and_then(|started| started),
+        );
     }
     Ok(reply)
 }
@@ -516,10 +539,16 @@ async fn install_service(app: AppHandle) -> Result<(), HostError> {
     #[cfg(target_os = "macos")]
     if !is_protected() {
         return blocking(move || {
-            mac::hand_over(&[]);
+            mac::hand_over(&[]).map_err(|error| {
+                HostError::new(
+                    "host_error",
+                    format!("Protection is installed, but Hard Pause did not open: {error}"),
+                )
+            })?;
             app.exit(0);
+            Ok(())
         })
-        .await;
+        .await?;
     }
     blocking(move || refresh(&app, true)).await
 }
@@ -590,19 +619,20 @@ async fn screen_time_run(
     result
 }
 
-/// Shows the report about the last Screen Time problem in Finder.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn screen_time_show_report(state: tauri::State<'_, AppState>) {
-    if let Some(report) = state.screen_time.report() {
-        let _ = std::process::Command::new("/usr/bin/open")
-            .arg("-R")
-            .arg(report)
-            .status();
-    }
+fn screen_time_show_report(state: tauri::State<'_, AppState>) -> Result<(), HostError> {
+    let Some(report) = state.screen_time.report() else {
+        return Ok(());
+    };
+    mac::show_in_finder(&report).map_err(|error| {
+        HostError::new(
+            "host_error",
+            format!("Finder did not show the report: {error}"),
+        )
+    })
 }
 
-/// The answer to the message about Accessibility.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn access_answer(app: AppHandle) {
@@ -614,7 +644,6 @@ fn access_answer(app: AppHandle) {
     open_access_settings();
 }
 
-/// The answer to a message about Screen Time.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn screen_time_answer(app: AppHandle, restore: bool) {
@@ -657,7 +686,7 @@ async fn update_install(app: AppHandle) -> Result<(), HostError> {
             "Wait until the Screen Time change finishes, then update.",
         ));
     }
-    updates::install(app.clone(), local_data(&app).join("updates")).await
+    updates::install(app.clone(), state.updates.clone()).await
 }
 
 #[tauri::command]
@@ -671,7 +700,7 @@ async fn adult_db_refresh(app: AppHandle) -> Result<adult::Status, HostError> {
     blocking(move || {
         let state = handle.state::<AppState>();
         state.adult.load();
-        download_adult_list(&handle, true);
+        download_adult_list(&handle, Download::Now);
         // Another download may still run; wait for it so the reply is final.
         while state.adult.is_downloading() {
             std::thread::sleep(Duration::from_millis(250));
@@ -692,16 +721,168 @@ fn start_downloaded_copy(app: &AppHandle) {
     let handle = app.clone();
     app.deep_link().on_open_url(move |event| {
         let links: Vec<String> = event.urls().into_iter().map(String::from).collect();
-        mac::hand_over(&links);
-        handle.exit(0);
+        hand_over(&handle, &links);
     });
     let handle = app.clone();
     std::thread::spawn(move || {
         // A link that started this copy arrives just after the start.
         std::thread::sleep(Duration::from_secs(1));
-        mac::hand_over(&[]);
-        handle.exit(0);
+        hand_over(&handle, &[]);
     });
+}
+
+#[cfg(target_os = "macos")]
+fn hand_over(app: &AppHandle, links: &[String]) {
+    match mac::hand_over(links) {
+        Ok(()) => app.exit(0),
+        Err(error) => {
+            report("open the protected copy", Err(error));
+            show_window(app);
+        }
+    }
+}
+
+/// A second start passes its arguments to the app that runs.
+fn on_second_start(app: &AppHandle, argv: Vec<String>, _folder: String) {
+    let links: Vec<String> = argv
+        .iter()
+        .filter(|argument| argument.starts_with("hardpause:"))
+        .cloned()
+        .collect();
+    if !links.is_empty() {
+        // On Windows the "deep-link" feature forwards them.
+        #[cfg(target_os = "macos")]
+        open_links(app, links);
+    } else if !argv.iter().any(|argument| argument == BACKGROUND) {
+        show_window(app);
+    }
+}
+
+/// What the commands share. The rules, the adult website list and the ratings are files in
+/// the local data folder. When the system does not give that folder, the temporary folder is
+/// used and the failure is reported, so the app and the installer copy still start.
+fn new_state(app: &AppHandle) -> AppState {
+    let data = app
+        .path()
+        .local_data_dir()
+        .unwrap_or_else(|error| {
+            report("find the local data folder", Err(error));
+            std::env::temp_dir()
+        })
+        .join("HardPause");
+    let adult = Arc::new(AdultDatabase::new(
+        data.join("AdultWebsites").join("domains.txt"),
+    ));
+    let ratings = Arc::new(RatingStore::new(Some(
+        data.join("PrivateRatings").join("sites.json"),
+    )));
+    let handle = app.clone();
+    let store = ratings.clone();
+    let fetcher = Box::new(move |key, url| {
+        let ratings = store.clone();
+        let handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = net::fetch_rating(url).await;
+            ratings.record(key, result, rating::now_seconds());
+            if result == Rating::Positive {
+                handle.state::<AppState>().trigger_check();
+            }
+        });
+    });
+    AppState {
+        policy: Arc::new(Policy::new(
+            data.join("enforced-rules.json"),
+            adult.clone(),
+            ratings,
+            fetcher,
+        )),
+        adult,
+        agent: Mutex::new(None),
+        live: Mutex::new(Live::default()),
+        tray: Mutex::new(None),
+        pending_route: Mutex::new(None),
+        update: tokio::sync::Mutex::new(()),
+        updates: data.join("updates"),
+        #[cfg(target_os = "macos")]
+        screen_time: screen_time::Host::default(),
+        #[cfg(target_os = "macos")]
+        access_asked: Mutex::new(None),
+    }
+}
+
+fn start_protected_copy(app: &AppHandle, background: bool) -> tauri::Result<()> {
+    let tray = Tray::build(app, on_menu, show_window)?;
+    *app.state::<AppState>()
+        .tray
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(tray);
+
+    let links = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        open_links(&links, event.urls().into_iter().map(String::from));
+    });
+    let first = app
+        .deep_link()
+        .get_current()
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|link| routes::route(link.as_str()));
+    if let Some(route) = first {
+        navigate(app, route);
+    } else if !background {
+        show_window(app);
+    }
+    start_agent(app);
+    Ok(())
+}
+
+fn on_page_load(webview: &tauri::Webview, payload: &tauri::webview::PageLoadPayload<'_>) {
+    if webview.label() != MAIN || payload.event() != tauri::webview::PageLoadEvent::Finished {
+        return;
+    }
+    let app = webview.app_handle().clone();
+    let route = app
+        .state::<AppState>()
+        .pending_route
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(route) = route {
+        // Give the UI a moment to subscribe to events.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            report("open the page in the window", app.emit("navigate", route));
+        });
+    }
+}
+
+fn on_run_event(app: &AppHandle, event: RunEvent) {
+    #[cfg(target_os = "macos")]
+    if let RunEvent::Reopen { .. } = event {
+        show_window(app);
+    }
+    // The last window closed; the tray and the browser checks keep running.
+    if let RunEvent::ExitRequested {
+        code: None, api, ..
+    } = &event
+    {
+        if is_protected() {
+            api.prevent_exit();
+        }
+    }
+    if let RunEvent::Exit = event {
+        if let Some(agent) = app
+            .state::<AppState>()
+            .agent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            agent.stop();
+        }
+    }
 }
 
 fn main() {
@@ -712,20 +893,7 @@ fn main() {
         if !background {
             mac::start_job();
         }
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-            let links: Vec<String> = argv
-                .iter()
-                .filter(|argument| argument.starts_with("hardpause:"))
-                .cloned()
-                .collect();
-            if !links.is_empty() {
-                // On Windows the "deep-link" feature forwards them.
-                #[cfg(target_os = "macos")]
-                open_links(app, links);
-            } else if !argv.iter().any(|argument| argument == BACKGROUND) {
-                show_window(app);
-            }
-        }));
+        builder = builder.plugin(tauri_plugin_single_instance::init(on_second_start));
     }
     #[cfg(windows)]
     {
@@ -741,106 +909,28 @@ fn main() {
             .menu(mac::app_menu)
             .on_window_event(|window, event| {
                 if window.label() == MAIN && matches!(event, WindowEvent::Destroyed) {
-                    let _ = window
-                        .app_handle()
-                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                    report(
+                        "take the app out of the Dock",
+                        window
+                            .app_handle()
+                            .set_activation_policy(tauri::ActivationPolicy::Accessory),
+                    );
                 }
             });
     }
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .setup(move |app| {
-            let handle = app.handle().clone();
-            let data = local_data(&handle);
-            let adult = Arc::new(AdultDatabase::new(
-                data.join("AdultWebsites").join("domains.txt"),
-            ));
-            let ratings = Arc::new(RatingStore::new(Some(
-                data.join("PrivateRatings").join("sites.json"),
-            )));
-            let policy = Arc::new(Policy::new(
-                data.join("enforced-rules.json"),
-                adult.clone(),
-                ratings.clone(),
-            ));
-            let fetch_handle = handle.clone();
-            policy.set_fetcher(Box::new(move |key, url| {
-                let ratings = ratings.clone();
-                let handle = fetch_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let result = net::fetch_rating(url).await;
-                    ratings.record(key, result, rating::now_seconds());
-                    if result == Rating::Positive {
-                        handle.state::<AppState>().trigger_check();
-                    }
-                });
-            }));
-            app.manage(AppState {
-                policy,
-                adult,
-                agent: Mutex::new(None),
-                live: Mutex::new(Live::default()),
-                tray: Mutex::new(None),
-                pending_route: Mutex::new(None),
-                update: tokio::sync::Mutex::new(()),
-                #[cfg(target_os = "macos")]
-                screen_time: screen_time::Host::default(),
-                #[cfg(target_os = "macos")]
-                access_asked: Mutex::new(None),
-            });
-
+            let handle = app.handle();
+            app.manage(new_state(handle));
             #[cfg(target_os = "macos")]
             if !is_protected() {
-                start_downloaded_copy(&handle);
+                start_downloaded_copy(handle);
                 return Ok(());
             }
-
-            let tray = Tray::build(&handle, on_menu, show_window)?;
-            *app.state::<AppState>()
-                .tray
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(tray);
-
-            let links = handle.clone();
-            app.deep_link().on_open_url(move |event| {
-                open_links(&links, event.urls().into_iter().map(String::from));
-            });
-            let first = app
-                .deep_link()
-                .get_current()
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-                .into_iter()
-                .find_map(|link| routes::route(link.as_str()));
-            if let Some(route) = first {
-                navigate(&handle, route);
-            } else if !background {
-                show_window(&handle);
-            }
-            start_agent(&handle);
-            Ok(())
+            Ok(start_protected_copy(handle, background)?)
         })
-        .on_page_load(|webview, payload| {
-            if webview.label() != MAIN || payload.event() != tauri::webview::PageLoadEvent::Finished
-            {
-                return;
-            }
-            let app = webview.app_handle().clone();
-            let route = app
-                .state::<AppState>()
-                .pending_route
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            if let Some(route) = route {
-                // Give the UI a moment to subscribe to events.
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(1));
-                    let _ = app.emit("navigate", route);
-                });
-            }
-        })
+        .on_page_load(on_page_load)
         .invoke_handler(tauri::generate_handler![
             service_call,
             agent_status,
@@ -868,30 +958,5 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Hard Pause could not start");
-    app.run(|app, event| {
-        #[cfg(target_os = "macos")]
-        if let RunEvent::Reopen { .. } = event {
-            show_window(app);
-        }
-        // The last window closed; the tray and the browser checks keep running.
-        if let RunEvent::ExitRequested {
-            code: None, api, ..
-        } = &event
-        {
-            if is_protected() {
-                api.prevent_exit();
-            }
-        }
-        if let RunEvent::Exit = event {
-            if let Some(agent) = app
-                .state::<AppState>()
-                .agent
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-            {
-                agent.stop();
-            }
-        }
-    });
+    app.run(on_run_event);
 }

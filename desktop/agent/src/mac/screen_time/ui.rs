@@ -213,7 +213,6 @@ impl Screen {
         Ok(self.read(node, name)?.and_then(Element::list))
     }
 
-    /// A string attribute, or empty.
     pub(super) fn text(&self, node: &Element, name: &str) -> String {
         self.read_text(node, name)
             .ok()
@@ -409,6 +408,8 @@ impl Screen {
                 .or_else(|| app.element("AXMainWindow"))
         });
         let mut lines = vec![format!("Step: {step}")];
+        let unread = self.strings.unread.iter();
+        lines.extend(unread.map(|bundle| format!("Words not read: {bundle}")));
         match window {
             Some(window) => self.describe(&window, 0, &mut lines),
             None => lines.push("No System Settings window".to_owned()),

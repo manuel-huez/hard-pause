@@ -1,8 +1,7 @@
-mod support;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::support::draft;
 use hard_pause_engine::ipc::{
     self, BlockRequest, BrowserProcessRequest, CreateRequest, ProtectedRequest, Reply, Request,
     RevisionRequest, MAXIMUM_PAYLOAD_BYTES,
@@ -12,7 +11,6 @@ use hard_pause_engine::{
     ProtectionIssue,
 };
 use serde_json::{json, Value};
-use support::draft;
 
 #[test]
 fn requests_round_trip_through_the_envelope() {

@@ -14,10 +14,11 @@ use windows::Win32::System::Threading::{
     CreateProcessAsUserW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
-use super::process::{console_user, runs_in_session, token_user_sid};
+use super::process::{console_user, runs_in_session};
 use super::{log, owned};
 use crate::runtime::Runtime;
 use crate::wake::Wake;
+use hard_pause_desktop::security::token_user_sid;
 
 const INTERVAL: Duration = Duration::from_secs(10);
 
@@ -43,7 +44,11 @@ pub fn spawn(
             continue;
         }
         installed = false;
-        if runs_in_session(&app, session) {
+        let runs = runs_in_session(&app, session).unwrap_or_else(|error| {
+            log(&format!("the running programs are unknown: {error}"));
+            false
+        });
+        if runs {
             continue;
         }
         match launch(&token, &app) {

@@ -16,7 +16,7 @@ export type BackendEvent =
   | { readonly type: 'agent-status'; readonly status: unknown }
   | { readonly type: 'screen-time'; readonly status: unknown }
   | { readonly type: 'update-progress'; readonly progress: unknown }
-  | { readonly type: 'navigate'; readonly pane: string; readonly action?: string | undefined };
+  | { readonly type: 'navigate'; readonly target: unknown };
 
 /**
  * Everything the GUI asks of the host. Replies are the raw JSON the host
