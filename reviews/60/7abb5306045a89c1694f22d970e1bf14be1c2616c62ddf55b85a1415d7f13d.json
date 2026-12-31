@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"handled","advice":""},{"id":"i2","verdict":"swallowed","advice":"Report the emit failure so the pending route is not silently lost."}]}

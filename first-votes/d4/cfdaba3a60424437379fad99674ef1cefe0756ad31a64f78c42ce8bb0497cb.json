@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"swallowed","advice":"Report the rules-changed emission failure so callers can detect the missed update."},{"id":"i2","verdict":"swallowed","advice":"Report the agent-status emission failure so callers can detect the missed update."}]}

@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"restates","advice":"Delete the comment above show_window; its name and body describe the behavior."},{"id":"i2","verdict":"keep","advice":""},{"id":"i3","verdict":"keep","advice":""}]}
