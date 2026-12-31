@@ -67,10 +67,19 @@ impl Platform for Mac {
         let application = Element::application(pid);
         // Some browsers build a web area only after a client asks for it.
         application.enable("AXManualAccessibility");
-        let window = match application.get("AXFocusedWindow") {
+        let focused = match application.get("AXFocusedWindow") {
             Err(AXError::NoValue) => return Tab::NoWindow,
             _ => application.element("AXFocusedWindow"),
         };
+        // A dialog, such as the one to choose a file, is a sheet on the browser window.
+        let mut window = focused.clone();
+        while let Some(sheet) = window
+            .as_ref()
+            .filter(|it| it.text("AXRole").as_deref() == Some("AXSheet"))
+        {
+            window = sheet.element("AXParent");
+        }
+        let has_dialog = window != focused;
         let scan = window.as_ref().and_then(|window| scan::scan(window, pid));
         let Some(scan) = scan else {
             // Chromium counts requests and restarts its two-second delay on each write.
@@ -85,7 +94,8 @@ impl Platform for Mac {
             urls: vec![scan.url],
             address: scan
                 .address
-                .filter(|address| !is_being_edited(address, &application)),
+                // Return could confirm the dialog.
+                .filter(|address| !has_dialog && !is_being_edited(address, &application)),
         })
     }
 

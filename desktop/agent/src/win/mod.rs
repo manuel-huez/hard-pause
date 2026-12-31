@@ -14,7 +14,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
     VK_RETURN,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetForegroundWindow, IsWindowVisible, GA_ROOTOWNER,
+};
 
 use crate::checker::{Foreground, Front, Navigation, Page, Platform, Tab};
 use crate::schedule::Scheduler;
@@ -41,9 +43,19 @@ pub(crate) struct Windows {
     _com: Com,
 }
 
+/// The browser window in front, also when a dialog that it owns is above it.
 fn foreground_window() -> HWND {
-    // SAFETY: plain Win32 call.
-    unsafe { GetForegroundWindow() }
+    // SAFETY: plain Win32 calls.
+    unsafe {
+        let window = GetForegroundWindow();
+        let owner = GetAncestor(window, GA_ROOTOWNER);
+        // Some apps own their windows with one that never shows.
+        if IsWindowVisible(owner).as_bool() {
+            owner
+        } else {
+            window
+        }
+    }
 }
 
 impl Platform for Windows {
