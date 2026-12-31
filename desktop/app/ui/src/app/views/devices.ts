@@ -59,7 +59,7 @@ const deviceText = (h: H, device: Device, detail: string, synced = false) =>
       h.p.class('strong').children(device.name),
       h.p
         .class('small', synced ? 'accent' : 'muted')
-        .children(`${platformName(device)} · ${detail}`),
+        .children(`${platformName(device)} · version ${device.version ?? 'unknown'} · ${detail}`),
     );
 
 export const devicesCard = (h: H, model: Model) => {
@@ -202,7 +202,9 @@ export const confirmRemoveDevice = (h: H, model: Model, id: string) => {
         h.h2.id('remove-device-title').class('display display-2').children(`Remove ${peer.name}?`),
         h.p
           .id('remove-device-body')
-          .children('The two devices stop syncing. New plans and websites stay on the device where you add them.'),
+          .children(
+            'The two devices stop syncing. New plans and websites stay on the device where you add them.',
+          ),
         h.div
           .class('actions end')
           .children(

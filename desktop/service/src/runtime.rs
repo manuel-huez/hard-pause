@@ -66,6 +66,7 @@ fn start_sync(data_dir: &Path) -> Option<Node> {
         let config = NodeConfig {
             name: system::device_name(),
             platform: system::PLATFORM.to_owned(),
+            version: release::VERSION.to_owned(),
             saved,
             discovery: true,
             log: Box::new(log),

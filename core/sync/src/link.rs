@@ -33,6 +33,8 @@ pub enum Message {
     Hello {
         name: String,
         platform: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
         purpose: Purpose,
     },
     /// The receiver does not sync with this device, or cannot pair now.

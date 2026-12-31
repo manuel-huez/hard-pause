@@ -177,6 +177,8 @@ export const Device = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   platform: Schema.Literals(['mac', 'windows']),
+  /** Unknown until the device connects, and for versions before 0.3.11. */
+  version: Schema.optional(Schema.String),
 });
 export type Device = typeof Device.Type;
 

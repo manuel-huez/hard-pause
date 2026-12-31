@@ -40,6 +40,9 @@ pub struct Device {
     pub name: String,
     /// `mac` or `windows`.
     pub platform: String,
+    /// The app version. Unknown until the device connects, and for versions before 0.3.11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

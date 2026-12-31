@@ -63,6 +63,7 @@ impl Device {
         let config = NodeConfig {
             name: name.to_owned(),
             platform: platform.to_owned(),
+            version: format!("{platform} version"),
             saved: saved.clone(),
             discovery: false,
             log: Box::new(|message| println!("{message}")),
@@ -196,6 +197,8 @@ fn devices_pair_sync_reconnect_and_part() {
         })
     });
     assert!(mac.status().nearby.is_empty());
+    let version = windows.status().peers[0].device.version.clone();
+    assert_eq!(version.as_deref(), Some("mac version"));
 
     // A change that arrives while the disk fails is saved when the disk works again.
     let revision = mac.state.record(mac_plan).unwrap().revision;

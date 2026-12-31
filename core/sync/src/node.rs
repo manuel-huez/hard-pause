@@ -47,6 +47,7 @@ const CLOCK_JUMP_SECONDS: f64 = 30.0;
 pub struct NodeConfig {
     pub name: String,
     pub platform: String,
+    pub version: String,
     /// What [`Exchange::save`] returned last.
     pub saved: Option<Vec<u8>>,
     /// Off in tests that connect nodes themselves.
@@ -185,6 +186,7 @@ impl Node {
                 id: device_id(&identity.public),
                 name: clean_name(&config.name),
                 platform: config.platform,
+                version: Some(config.version),
             },
             identity,
             discovery: config.discovery,
@@ -666,6 +668,7 @@ impl Shared {
         Message::Hello {
             name: self.device.name.clone(),
             platform: self.device.platform.clone(),
+            version: self.device.version.clone(),
             purpose,
         }
     }
@@ -674,13 +677,18 @@ impl Shared {
         if connection.writer.send(&self.hello(Purpose::Sync)).is_err() {
             return;
         }
-        if let Ok(Message::Hello { name, platform, .. }) =
-            connection.reader.receive(UNKNOWN_DEVICE_LIMIT)
+        if let Ok(Message::Hello {
+            name,
+            platform,
+            version,
+            ..
+        }) = connection.reader.receive(UNKNOWN_DEVICE_LIMIT)
         {
             let device = Device {
                 id: device_id(&connection.remote),
                 name: clean_name(&name),
                 platform: clean_name(&platform),
+                version: version.as_deref().map(clean_name),
             };
             self.run_link(device, connection);
         }
@@ -693,6 +701,7 @@ impl Shared {
         let Ok(Message::Hello {
             name,
             platform,
+            version,
             purpose,
         }) = connection.reader.receive(UNKNOWN_DEVICE_LIMIT)
         else {
@@ -702,6 +711,7 @@ impl Shared {
             id: device_id(&connection.remote),
             name: clean_name(&name),
             platform: clean_name(&platform),
+            version: version.as_deref().map(clean_name),
         };
         let accepted = {
             let mut inner = self.lock();
@@ -1102,6 +1112,7 @@ impl Network {
                             id: value("id"),
                             name: value("name"),
                             platform: value("platform"),
+                            version: None,
                         };
                         shared.found(device, addresses);
                     }

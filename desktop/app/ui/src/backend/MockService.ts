@@ -9,7 +9,7 @@ interface MockServiceOptions {
   readonly onRulesChanged: () => void;
 }
 
-const otherDevice = { id: 'mock-mac', name: 'Studio MacBook', platform: 'mac' };
+const otherDevice = { id: 'mock-mac', name: 'Studio MacBook', platform: 'mac', version: '0.3.0' };
 
 export class MockService {
   readonly plans: MockPlans;
@@ -92,8 +92,8 @@ export class MockService {
     return {
       sync: {
         device: this.#options.mac
-          ? { id: 'mock-this', name: 'My Mac', platform: 'mac' }
-          : { id: 'mock-this', name: 'DESKTOP-4K2', platform: 'windows' },
+          ? { id: 'mock-this', name: 'My Mac', platform: 'mac', version: '0.3.0' }
+          : { id: 'mock-this', name: 'DESKTOP-4K2', platform: 'windows', version: '0.3.0' },
         peers: this.#paired ? [peer] : [],
         nearby: this.#paired ? [] : [otherDevice],
         ...(this.#pairing && {
