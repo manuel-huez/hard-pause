@@ -54,8 +54,9 @@ gh release download "$tag" --pattern "HardPause_${version}_x64-setup.exe" --dir 
 # macOS can ask for permission to read the key.
 security find-generic-password -s https://sparkle-project.org -a hard-pause -w |
   node desktop/scripts/sign-updates.mjs "$files" "$version"
-# The website links to this name.
+# The website links to these names.
 cp "$files/HardPause_${version}_macos.zip" "$files/HardPause-macOS.zip"
-gh release upload "$tag" "$files"/*.zip "$files"/*.sig "$files/latest.json"
+cp "$files/HardPause_${version}_x64-setup.exe" "$files/HardPause-Windows-setup.exe"
+gh release upload "$tag" "$files"/*.zip "$files"/*.sig "$files/latest.json" "$files/HardPause-Windows-setup.exe"
 gh release edit "$tag" --draft=false --latest
 echo "Hard Pause $version is published."

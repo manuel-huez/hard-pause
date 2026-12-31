@@ -44,7 +44,10 @@ test('production landing is honest, local, and contains no simulated controls', 
   );
   await expect(
     page.getByRole('link', { name: 'Download for Windows', exact: true }),
-  ).toHaveAttribute('href', `${repositoryURL}/releases/latest`);
+  ).toHaveAttribute(
+    'href',
+    `${repositoryURL}/releases/latest/download/HardPause-Windows-setup.exe`,
+  );
   await expect(page.getByText('This is a development build.', { exact: false })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute(
     'href',
