@@ -108,6 +108,10 @@ impl Replica {
         }
     }
 
+    pub fn has_active_block(&self) -> bool {
+        self.blocks.iter().any(|block| block.activation.is_some())
+    }
+
     /// Blocks that wait for a full unlock on that device.
     pub fn blocks_waiting_for_unlock(&self) -> Vec<Id> {
         self.blocks

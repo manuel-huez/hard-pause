@@ -231,17 +231,28 @@ fn devices_pair_sync_reconnect_and_part() {
     // The Mac's own signed time says that no time passed, so it still waits.
     assert!(is_active(&mac, mac_plan));
 
-    // Removing the device keeps every plan.
-    let mac_id = mac.status().device.id;
-    windows
-        .node
-        .handle(&SyncRequest::RemoveDevice { id: mac_id })
-        .unwrap();
+    // The plan is active only on the Mac, and neither device can remove the other.
+    let remove_mac = SyncRequest::RemoveDevice {
+        id: mac.status().device.id,
+    };
+    let remove_windows = SyncRequest::RemoveDevice { id: windows_id };
+    assert!(mac.node.handle(&remove_windows).is_err());
+    assert!(windows.node.handle(&remove_mac).is_err());
+    assert_eq!(windows.status().peers.len(), 1);
+
+    // Removing the device after the end keeps every plan.
+    mac.state = windows.state.clone();
+    until(&mut [&mut mac, &mut windows], "end", |devices| {
+        devices
+            .iter()
+            .all(|device| device.status().peers[0].removable)
+    });
+    windows.node.handle(&remove_mac).unwrap();
     until(&mut [&mut mac, &mut windows], "removal", |devices| {
         devices
             .iter()
             .all(|device| device.status().peers.is_empty())
     });
-    assert!(is_active(&mac, mac_plan));
+    assert!(mac.state.record(mac_plan).is_some());
     assert!(mac.state.record(windows_plan).is_some());
 }

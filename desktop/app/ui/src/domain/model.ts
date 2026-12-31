@@ -187,6 +187,8 @@ export const Peer = Schema.Struct({
   lastSyncedAt: Schema.optional(Schema.Number),
   /** Plans that also wait for their end on that device. */
   waitingBlockIDs: Schema.Array(Schema.String),
+  /** False while a plan is active on either device. */
+  removable: Schema.Boolean,
 });
 export type Peer = typeof Peer.Type;
 

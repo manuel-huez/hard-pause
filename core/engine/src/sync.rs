@@ -28,7 +28,7 @@ pub enum SyncRequest {
     ConfirmPairing,
     /// Also closes a failed pairing.
     CancelPairing,
-    /// Stops the sync. Blocks stay as they are.
+    /// Stops the sync, only when the peer is `removable`. Blocks stay as they are.
     RemoveDevice {
         id: String,
     },
@@ -62,6 +62,8 @@ pub struct PeerStatus {
     /// Blocks that also wait for their end on that device.
     #[serde(rename = "waitingBlockIDs")]
     pub waiting_block_ids: Vec<Id>,
+    /// False while a block is active on either device.
+    pub removable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

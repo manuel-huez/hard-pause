@@ -18,7 +18,8 @@ Not synced: Screen Time and start at sign-in.
   open or a device is paired.
 - Links use Noise XX (`Noise_XX_25519_ChaChaPoly_BLAKE2s`) with one key pair per device.
 - Both users confirm the same 6-digit code. After that, only the saved keys can connect.
-- Removing a device stops the sync. Plans stay as they are.
+- Removing a device stops the sync. Plans stay as they are. It is NOT possible while a plan
+  is active on this device, or on the other one while it is connected.
 
 ## Signed time
 

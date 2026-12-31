@@ -87,7 +87,7 @@ export const devicesCard = (h: H, model: Model) => {
             deviceText(h, peer, peerText(model, peer), peer.state === 'synced'),
             button(h, 'Remove', Message.ClickedRemoveDevice({ id: peer.id }), {
               compact: true,
-              disabled: isBusy(model),
+              disabled: isBusy(model) || !peer.removable,
               label: `Remove ${peer.name}`,
             }),
           ),
@@ -98,7 +98,11 @@ export const devicesCard = (h: H, model: Model) => {
       h,
       sync.peers.length === 0
         ? 'Pair another Mac or PC to keep the same plans on both. They sync directly on your network, without a server. Pairing never ends a plan early.'
-        : 'Paired devices have the same plans. A request to end a plan goes to all of them.',
+        : `Paired devices have the same plans. A request to end a plan goes to all of them.${
+            sync.peers.every((peer) => peer.removable)
+              ? ''
+              : ' You can remove a device after the active plans end on both.'
+          }`,
     ),
   );
 };
@@ -198,7 +202,7 @@ export const confirmRemoveDevice = (h: H, model: Model, id: string) => {
         h.h2.id('remove-device-title').class('display display-2').children(`Remove ${peer.name}?`),
         h.p
           .id('remove-device-body')
-          .children('The two devices stop syncing. Active plans stay active on both.'),
+          .children('The two devices stop syncing. New plans and websites stay on the device where you add them.'),
         h.div
           .class('actions end')
           .children(

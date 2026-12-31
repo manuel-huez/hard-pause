@@ -82,6 +82,10 @@ it.layer(AppTest, { buildPerTest: true })('App', (it) => {
       yield* play.expect(Locator.text('Also waiting on Studio MacBook')).toExist();
 
       yield* play.click(HtmlLocator.role('button', { name: 'Settings' }));
+      yield* play
+        .expect(HtmlLocator.role('button', { name: 'Remove Studio MacBook' }))
+        .toBeDisabled();
+      yield* TestClock.adjust('16 minutes');
       yield* play.click(HtmlLocator.role('button', { name: 'Remove Studio MacBook' }));
       yield* play.click(HtmlLocator.role('button', { name: 'Remove' }));
       yield* play

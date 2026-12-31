@@ -87,6 +87,7 @@ export class MockService {
       state: 'synced',
       lastSyncedAt: at / 1000,
       waitingBlockIDs: this.plans.waitingToEnd(),
+      removable: !this.plans.anyActive(),
     };
     return {
       sync: {

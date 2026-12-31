@@ -299,6 +299,11 @@ impl Node {
                 }
             }
             SyncRequest::RemoveDevice { id } => {
+                if !inner.can_remove(id) {
+                    return Err(
+                        "You can remove a device after the active plans end on both.".to_owned(),
+                    );
+                }
                 if let Some(link) = inner.links.get(id) {
                     let _ = link.events.send(Event::Unpair);
                 }
@@ -395,6 +400,17 @@ impl Inner {
         self.peers.iter_mut().find(|peer| peer.device.id == id)
     }
 
+    /// New rules must keep reaching both devices while a block is active. The last state of
+    /// a device that is away can be old, so it does not count.
+    fn can_remove(&self, id: &str) -> bool {
+        let linked = self.links.contains_key(id);
+        let remote = self.replicas.get(id).filter(|_| linked);
+        self.local
+            .as_ref()
+            .is_some_and(|local| !local.replica.has_active_block())
+            && !remote.is_some_and(Replica::has_active_block)
+    }
+
     fn forget(&mut self, id: &str) {
         self.peers.retain(|peer| peer.device.id != id);
         self.replicas.remove(id);
@@ -456,6 +472,7 @@ impl Shared {
                             .get(id)
                             .map(Replica::blocks_waiting_for_unlock)
                             .unwrap_or_default(),
+                        removable: inner.can_remove(id),
                     }
                 })
                 .collect(),

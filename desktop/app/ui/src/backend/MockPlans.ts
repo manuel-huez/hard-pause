@@ -192,6 +192,10 @@ export class MockPlans {
     return this.#plans.some((plan) => plan.id === id && plan.activation !== undefined);
   }
 
+  anyActive() {
+    return this.#plans.some((plan) => plan.activation !== undefined);
+  }
+
   #find(id: string | undefined) {
     const plan = this.#plans.find((item) => item.id === id);
     if (plan === undefined) throw new Refusal('block_not_found', 'This plan no longer exists.');
