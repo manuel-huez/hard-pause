@@ -29,19 +29,22 @@ test('production landing is honest, local, and contains no simulated controls', 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'You had other plans.' })).toBeVisible();
   await expect(
-    page.getByText('Free · Source on GitHub · macOS 26 or later', { exact: true }),
+    page.getByText('Free · Source on GitHub · Mac and Windows', { exact: true }),
   ).toBeVisible();
   await page.getByRole('link', { name: 'adult websites', exact: true }).click();
   await expect(page).toHaveURL(/#adult-blocking$/);
   await expect(
     page.getByRole('heading', { name: 'Adult websites. Blocked, too.' }),
   ).toBeInViewport();
-  await page.getByRole('link', { name: 'Get Hard Pause for Mac' }).click();
+  await page.getByRole('link', { name: 'Get Hard Pause', exact: true }).click();
   await expect(page).toHaveURL(/#availability$/);
   await expect(page.getByRole('link', { name: 'Download for Mac', exact: true })).toHaveAttribute(
     'href',
     `${repositoryURL}/releases/latest/download/HardPause-macOS.zip`,
   );
+  await expect(
+    page.getByRole('link', { name: 'Download for Windows', exact: true }),
+  ).toHaveAttribute('href', `${repositoryURL}/releases/latest`);
   await expect(page.getByText('This is a development build.', { exact: false })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute(
     'href',

@@ -479,7 +479,10 @@ details p {
 .button-dark {
   background: var(--night);
   color: var(--text);
-  min-width: 260px;
+  min-width: 280px;
+}
+.button-dark + .button-dark {
+  margin-top: 12px;
 }
 .button-dark:hover {
   background: #333b54;
