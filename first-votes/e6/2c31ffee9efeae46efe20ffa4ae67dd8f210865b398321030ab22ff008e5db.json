@@ -1,0 +1,1 @@
+{"policy":{"rust":1,"model":"gpt-6.1-terra","effort":"low"},"items":[{"id":"i1","verdict":"restates","advice":"Delete the comment above empty_state_if_no_commit_finished; its name already states the outcome."}]}
