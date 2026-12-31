@@ -479,8 +479,18 @@ details p {
 .button-dark {
   background: var(--night);
   color: var(--text);
-  min-width: 280px;
-  justify-content: space-between;
+  min-width: 300px;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.button-dark span {
+  margin-left: auto;
+  padding-left: 12px;
+}
+.os-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 .button-dark + .button-dark {
   margin-top: 12px;
