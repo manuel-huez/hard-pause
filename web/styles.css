@@ -480,6 +480,7 @@ details p {
   background: var(--night);
   color: var(--text);
   min-width: 280px;
+  justify-content: space-between;
 }
 .button-dark + .button-dark {
   margin-top: 12px;
