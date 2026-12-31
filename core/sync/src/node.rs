@@ -245,11 +245,14 @@ impl Node {
             inner.needs_signed_time = needs_signed_time;
         }
         candidate.advance(reading);
+        let changed = candidate != *state;
+        // The caller can fail to save the changes, so merge again until `state` has them.
+        inner.merge_due |= changed;
 
         self.shared
             .ask_for_time(&mut inner, &candidate, reading, other_wait);
         Exchange {
-            state: (candidate != *state).then_some(candidate),
+            state: changed.then_some(candidate),
             sample,
             save: inner
                 .save_due

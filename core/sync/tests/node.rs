@@ -42,6 +42,8 @@ struct Device {
     node: Node,
     state: State,
     saved: Option<Vec<u8>>,
+    /// The disk refuses every new state.
+    disk_fails: bool,
 }
 
 fn reading() -> ClockReading {
@@ -69,6 +71,7 @@ impl Device {
             node: Node::start(config, FixedTime(unix)).unwrap(),
             state: State::default(),
             saved,
+            disk_fails: false,
         }
     }
 
@@ -76,7 +79,7 @@ impl Device {
     fn tick(&mut self) {
         self.state.advance(&reading());
         let result = self.node.exchange(&self.state, &reading(), false);
-        if let Some(state) = result.state {
+        if let Some(state) = result.state.filter(|_| !self.disk_fails) {
             state.validate_for_persistence().unwrap();
             self.state = state;
         }
@@ -193,6 +196,26 @@ fn devices_pair_sync_reconnect_and_part() {
         })
     });
     assert!(mac.status().nearby.is_empty());
+
+    // A change that arrives while the disk fails is saved when the disk works again.
+    let revision = mac.state.record(mac_plan).unwrap().revision;
+    mac.state
+        .update(mac_plan, revision, &draft("New name"))
+        .unwrap();
+    let has_new_name =
+        |device: &Device| device.state.record(mac_plan).unwrap().draft.name == "New name";
+    windows.disk_fails = true;
+    for _ in 0..20 {
+        mac.tick();
+        windows.tick();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(mac.status().peers[0].state, PeerState::Synced);
+    assert!(!has_new_name(&windows));
+    windows.disk_fails = false;
+    until(&mut [&mut mac, &mut windows], "saved change", |devices| {
+        has_new_name(devices[1])
+    });
 
     // A start and an unlock request reach the other device.
     let revision = mac.state.record(mac_plan).unwrap().revision;
