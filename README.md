@@ -4,7 +4,7 @@
 
 **Choose what to block. Set the wait. Give yourself time before access returns.**
 
-[Hard Pause](https://manuel-huez.github.io/hard-pause/) is a local Mac app that blocks selected websites.
+[Hard Pause](https://hard-pause.com/) is a local Mac app that blocks selected websites.
 Named plans let you keep separate commitments, each with its own rules
 and waiting periods.
 

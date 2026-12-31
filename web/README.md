@@ -8,4 +8,4 @@ Run `python3 -m http.server 8080 --bind 127.0.0.1` from this folder, then open `
 
 From the repository root, run `npm run check` and `npm run test:browser`. The checks cover formatting, lint, local-only assets, content security policy, narrow layouts, reduced motion, and the shared mascot renderer.
 
-The `Deploy website to GitHub Pages` workflow builds and publishes this folder when `main` changes. GitHub Pages uses the workflow source and serves the site at `https://manuel-huez.github.io/hard-pause/`. The packaging script checks project-relative asset paths before upload.
+The `Deploy website to GitHub Pages` workflow builds and publishes this folder when `main` changes. GitHub Pages uses the workflow source and serves the site at `https://hard-pause.com/`. The packaging script checks project-relative asset paths before upload.
