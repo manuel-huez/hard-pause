@@ -13,6 +13,7 @@ const [folder, version] = process.argv.slice(2);
 const FILES = {
   'darwin-universal': `HardPause_${version}_macos.zip`,
   'windows-x86_64': `HardPause_${version}_x64-setup.exe`,
+  'linux-x86_64': `HardPause_${version}_amd64.deb`,
 };
 const RELEASES = 'https://github.com/manuel-huez/hard-pause/releases/download';
 
