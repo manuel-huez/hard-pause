@@ -28,9 +28,7 @@ test('production landing is honest, local, and contains no simulated controls', 
 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Let the urge pass.' })).toBeVisible();
-  await expect(
-    page.getByText('Free · Source on GitHub · Mac and Windows', { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText('Free · Source on GitHub', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Adult websites, out of reach.' })).toBeVisible();
   await page.getByRole('link', { name: 'Get Hard Pause', exact: true }).click();
   await expect(page).toHaveURL(/#availability$/);
