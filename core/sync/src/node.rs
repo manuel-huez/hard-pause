@@ -4,8 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, TcpStream};
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +28,8 @@ use hard_pause_engine::sync::{
 mod network;
 mod pairing;
 mod signed_time;
+
+pub use pairing::CONFIRMED_THERE;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOP_INTERVAL: Duration = Duration::from_millis(500);
@@ -133,6 +136,31 @@ struct Inner {
     time: TimeWork,
     issue: Option<String>,
     next_link: u64,
+    watchers: Vec<SyncSender<()>>,
+}
+
+struct Change<'a>(MutexGuard<'a, Inner>);
+
+impl Deref for Change<'_> {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.0
+    }
+}
+
+impl DerefMut for Change<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.0
+    }
+}
+
+impl Drop for Change<'_> {
+    fn drop(&mut self) {
+        self.0
+            .watchers
+            .retain(|watcher| !matches!(watcher.try_send(()), Err(TrySendError::Disconnected(()))));
+    }
 }
 
 struct Shared {
@@ -197,6 +225,7 @@ impl Node {
                 time: TimeWork::default(),
                 issue: None,
                 next_link: 0,
+                watchers: Vec::new(),
             }),
             stopped: AtomicBool::new(false),
             incoming: AtomicUsize::new(0),
@@ -317,6 +346,13 @@ impl Node {
             },
             Err(message) => SyncReply::failure(&message),
         }
+    }
+
+    /// Sends to `watcher` when one of this node's threads changed what [`Node::exchange`]
+    /// or the status returns, so that the caller can wait for it. A full channel already
+    /// holds the news. Ends when the receiver is dropped.
+    pub fn watch(&self, watcher: SyncSender<()>) {
+        self.shared.lock().watchers.push(watcher);
     }
 
     /// The port that accepts other devices, once the network is up.
@@ -474,6 +510,11 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The lock for a change on one of the node's own threads: it tells the watchers.
+    fn change(&self) -> Change<'_> {
+        Change(self.lock())
+    }
+
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
@@ -581,7 +622,7 @@ impl Shared {
             version: version.as_deref().map(clean_name),
         };
         let accepted = {
-            let mut inner = self.lock();
+            let mut inner = self.change();
             match purpose {
                 Purpose::Sync => inner.peer_mut(&device.id).is_some(),
                 Purpose::Pair if inner.is_pairing() => false,
@@ -614,7 +655,7 @@ impl Shared {
             reader, mut writer, ..
         } = connection;
         let (sender, events) = mpsc::channel();
-        let Some(number) = self.lock().open_link(device, sender.clone()) else {
+        let Some(number) = self.change().open_link(device, sender.clone()) else {
             return;
         };
         read_into(reader, sender, PAIRED_DEVICE_LIMIT);
@@ -642,17 +683,17 @@ impl Shared {
             let wait = next_ping.saturating_duration_since(Instant::now());
             let sends = match events.recv_timeout(wait) {
                 Ok(Event::Remote(Message::State { version, replica })) => {
-                    self.lock().keep_replica(&id, replica);
+                    self.change().keep_replica(&id, replica);
                     writer.send(&Message::Received { version })
                 }
                 Ok(Event::Remote(Message::Received { version })) => {
-                    if let Some(link) = self.lock().links.get_mut(&id) {
+                    if let Some(link) = self.change().links.get_mut(&id) {
                         link.acknowledged = version;
                     }
                     Ok(())
                 }
                 Ok(Event::Remote(Message::Unpaired)) => {
-                    self.lock().forget(&id);
+                    self.change().forget(&id);
                     break;
                 }
                 Ok(Event::Unpair) => {
@@ -672,7 +713,7 @@ impl Shared {
                 break;
             }
         }
-        self.lock().close_link(&id, number);
+        self.change().close_link(&id, number);
     }
 }
 

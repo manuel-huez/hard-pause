@@ -61,7 +61,7 @@ impl Shared {
         let (shared, sent) = (self.clone(), reading.clone());
         std::thread::spawn(move || {
             let sample = shared.time.sample(sent);
-            let work = &mut shared.lock().time;
+            let work = &mut shared.change().time;
             work.sampling = false;
             if sample.is_some() {
                 work.last_success = Some(Instant::now());
@@ -93,7 +93,7 @@ impl Shared {
         std::thread::spawn(move || {
             for target in targets {
                 let stamp = shared.time.stamp(&target.nonce());
-                let work = &mut shared.lock().time;
+                let work = &mut shared.change().time;
                 if let Some(stamp) = stamp {
                     work.stamps.push((target, stamp));
                     work.last_stamp_attempt = None;

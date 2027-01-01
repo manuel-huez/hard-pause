@@ -1,6 +1,7 @@
 //! Two nodes on this computer: pairing, sync and removal over the real encrypted link.
 
 use std::net::SocketAddr;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
 use hard_pause_engine::signed_time::{Proof, SignedSample, Stamp};
@@ -8,7 +9,7 @@ use hard_pause_engine::sync::{PairingStage, PeerState, SyncRequest, SyncStatus};
 use hard_pause_engine::{
     AppleDate, ClockReading, Draft, Id, ProtectionMode, RequestKind, Rules, State,
 };
-use hard_pause_sync::node::{Node, NodeConfig};
+use hard_pause_sync::node::{Node, NodeConfig, CONFIRMED_THERE};
 use hard_pause_sync::time::TimeSource;
 
 /// Signs with a fixed time, and knows only stamps over the same nonce.
@@ -43,6 +44,7 @@ struct Device {
     state: State,
     saved: Option<Vec<u8>>,
     disk_fails: bool,
+    logs: Receiver<String>,
 }
 
 fn reading() -> ClockReading {
@@ -58,21 +60,38 @@ fn status(looking: bool) -> SyncRequest {
 }
 
 impl Device {
-    fn start(name: &str, platform: &str, unix: f64, saved: Option<Vec<u8>>) -> Self {
+    fn start(
+        name: &str,
+        platform: &str,
+        unix: f64,
+        saved: Option<Vec<u8>>,
+        changes: &SyncSender<()>,
+    ) -> Self {
+        let (log, logs) = mpsc::channel();
         let config = NodeConfig {
             name: name.to_owned(),
             platform: platform.to_owned(),
             version: format!("{platform} version"),
             saved: saved.clone(),
             discovery: false,
-            log: Box::new(|message| println!("{message}")),
+            log: Box::new(move |message| {
+                println!("{message}");
+                let _ = log.send(message.to_owned());
+            }),
         };
+        let node = Node::start(config, FixedTime(unix)).unwrap();
+        node.watch(changes.clone());
         Self {
-            node: Node::start(config, FixedTime(unix)).unwrap(),
+            node,
             state: State::default(),
             saved,
             disk_fails: false,
+            logs,
         }
+    }
+
+    fn logs(&self, line: &str) {
+        while self.logs.recv_timeout(LIMIT).expect(line) != line {}
     }
 
     fn tick(&mut self) {
@@ -97,14 +116,25 @@ impl Device {
     }
 }
 
-fn until(devices: &mut [&mut Device], what: &str, done: impl Fn(&[&mut Device]) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// Ticks the devices after each change of a node until `done`.
+fn until(
+    changes: &Receiver<()>,
+    devices: &mut [&mut Device],
+    what: &str,
+    done: impl Fn(&[&mut Device]) -> bool,
+) {
+    let deadline = Instant::now() + LIMIT;
     while !done(devices) {
-        assert!(Instant::now() < deadline, "timed out: {what}");
         for device in devices.iter_mut() {
             device.tick();
         }
-        std::thread::sleep(Duration::from_millis(50));
+        if done(devices) {
+            return;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(changes.recv_timeout(left).is_ok(), "timed out: {what}");
     }
 }
 
@@ -148,13 +178,17 @@ fn is_active(device: &Device, id: Id) -> bool {
 #[test]
 fn devices_pair_sync_reconnect_and_part() {
     const START: f64 = 1_800_000_000.0;
-    let mut mac = Device::start("Mac\n", "mac", START, None);
-    let mut windows = Device::start("DESKTOP", "windows", START, None);
+    let (changed, changes) = mpsc::sync_channel(1);
+    let mut mac = Device::start("Mac\n", "mac", START, None, &changed);
+    let mut windows = Device::start("DESKTOP", "windows", START, None, &changed);
     let mac_plan = mac.state.create(&draft("Mac plan")).unwrap().id;
     let windows_plan = windows.state.create(&draft("Windows plan")).unwrap().id;
-    until(&mut [&mut mac, &mut windows], "listeners", |devices| {
-        devices.iter().all(|device| device.address().is_some())
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "listeners",
+        |devices| devices.iter().all(|device| device.address().is_some()),
+    );
     introduce(&mac, &windows);
     assert_eq!(windows.status().nearby[0].name, "Mac");
 
@@ -164,38 +198,57 @@ fn devices_pair_sync_reconnect_and_part() {
         id: windows_id.clone(),
     };
     mac.node.handle(&begin).unwrap();
-    until(&mut [&mut mac, &mut windows], "codes", |devices| {
-        devices
-            .iter()
-            .all(|device| stage(device) == Some(PairingStage::Compare))
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "codes",
+        |devices| {
+            devices
+                .iter()
+                .all(|device| stage(device) == Some(PairingStage::Compare))
+        },
+    );
     windows.node.handle(&SyncRequest::CancelPairing).unwrap();
-    until(&mut [&mut mac, &mut windows], "cancel", |devices| {
-        stage(devices[0]) == Some(PairingStage::Failed) && stage(devices[1]).is_none()
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "cancel",
+        |devices| stage(devices[0]) == Some(PairingStage::Failed) && stage(devices[1]).is_none(),
+    );
     mac.node.handle(&SyncRequest::CancelPairing).unwrap();
 
     mac.node.handle(&begin).unwrap();
-    until(&mut [&mut mac, &mut windows], "codes again", |devices| {
-        devices
-            .iter()
-            .all(|device| stage(device) == Some(PairingStage::Compare))
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "codes again",
+        |devices| {
+            devices
+                .iter()
+                .all(|device| stage(device) == Some(PairingStage::Compare))
+        },
+    );
     let code = mac.status().pairing.unwrap().code.unwrap();
     assert_eq!(code.len(), 6);
     assert_eq!(windows.status().pairing.unwrap().code.unwrap(), code);
     mac.node.handle(&SyncRequest::ConfirmPairing).unwrap();
     // One confirmation is not enough.
-    std::thread::sleep(Duration::from_millis(200));
+    windows.logs(CONFIRMED_THERE);
     assert_eq!(stage(&mac), Some(PairingStage::Confirmed));
     assert_eq!(stage(&windows), Some(PairingStage::Compare));
     assert!(mac.status().peers.is_empty() && windows.status().peers.is_empty());
     windows.node.handle(&SyncRequest::ConfirmPairing).unwrap();
-    until(&mut [&mut mac, &mut windows], "first sync", |devices| {
-        devices.iter().all(|device| {
-            device.state.blocks.len() == 2 && device.status().peers[0].state == PeerState::Synced
-        })
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "first sync",
+        |devices| {
+            devices.iter().all(|device| {
+                device.state.blocks.len() == 2
+                    && device.status().peers[0].state == PeerState::Synced
+            })
+        },
+    );
     assert!(mac.status().nearby.is_empty());
     let version = windows.status().peers[0].device.version.clone();
     assert_eq!(version.as_deref(), Some("mac version"));
@@ -210,6 +263,7 @@ fn devices_pair_sync_reconnect_and_part() {
     windows.disk_fails = true;
     mac.tick();
     until(
+        &changes,
         &mut [&mut mac, &mut windows],
         "received change",
         |devices| devices[0].status().peers[0].state == PeerState::Synced,
@@ -217,43 +271,60 @@ fn devices_pair_sync_reconnect_and_part() {
     windows.tick();
     assert!(!has_new_name(&windows));
     windows.disk_fails = false;
-    until(&mut [&mut mac, &mut windows], "saved change", |devices| {
-        has_new_name(devices[1])
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "saved change",
+        |devices| has_new_name(devices[1]),
+    );
 
     let revision = mac.state.record(mac_plan).unwrap().revision;
     mac.state.activate(mac_plan, revision, &reading()).unwrap();
-    until(&mut [&mut mac, &mut windows], "start", |devices| {
-        is_active(devices[1], mac_plan)
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "start",
+        |devices| is_active(devices[1], mac_plan),
+    );
     mac.state
         .request(RequestKind::FullUnlock, mac_plan, &reading())
         .unwrap();
-    until(&mut [&mut mac, &mut windows], "request", |devices| {
-        devices[1].status().peers[0].waiting_block_ids == [mac_plan]
-            && devices[1].state.record(mac_plan).unwrap().phase().kind() == 3
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "request",
+        |devices| {
+            devices[1].status().peers[0].waiting_block_ids == [mac_plan]
+                && devices[1].state.record(mac_plan).unwrap().phase().kind() == 3
+        },
+    );
 
     // Windows was off and comes back 200 signed seconds later: the 180 second wait is over.
     let (saved, state) = (windows.saved.take(), windows.state.clone());
-    until(&mut [&mut mac], "stamps", |devices| {
+    until(&changes, &mut [&mut mac], "stamps", |devices| {
         devices[0].state.missing_stamps().is_empty()
     });
     drop(windows);
-    until(&mut [&mut mac], "away", |devices| {
+    until(&changes, &mut [&mut mac], "away", |devices| {
         devices[0].status().peers[0].state == PeerState::Away
     });
-    let mut windows = Device::start("DESKTOP", "windows", START + 200.0, saved);
+    let mut windows = Device::start("DESKTOP", "windows", START + 200.0, saved, &changed);
     windows.state = state;
     assert_eq!(windows.status().device.id, windows_id);
     assert!(is_active(&windows, mac_plan));
-    until(&mut [&mut windows], "listener", |devices| {
+    until(&changes, &mut [&mut windows], "listener", |devices| {
         devices[0].address().is_some()
     });
     introduce(&mac, &windows);
-    until(&mut [&mut mac, &mut windows], "proven end", |devices| {
-        !is_active(devices[1], mac_plan) && devices[1].status().peers[0].state == PeerState::Synced
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "proven end",
+        |devices| {
+            !is_active(devices[1], mac_plan)
+                && devices[1].status().peers[0].state == PeerState::Synced
+        },
+    );
     // The Mac's own signed time says that no time passed, so it still waits.
     assert!(is_active(&mac, mac_plan));
 
@@ -268,17 +339,22 @@ fn devices_pair_sync_reconnect_and_part() {
 
     // Removing the device after the end keeps every plan.
     mac.state = windows.state.clone();
-    until(&mut [&mut mac, &mut windows], "end", |devices| {
+    until(&changes, &mut [&mut mac, &mut windows], "end", |devices| {
         devices
             .iter()
             .all(|device| device.status().peers[0].removable)
     });
     windows.node.handle(&remove_mac).unwrap();
-    until(&mut [&mut mac, &mut windows], "removal", |devices| {
-        devices
-            .iter()
-            .all(|device| device.status().peers.is_empty())
-    });
+    until(
+        &changes,
+        &mut [&mut mac, &mut windows],
+        "removal",
+        |devices| {
+            devices
+                .iter()
+                .all(|device| device.status().peers.is_empty())
+        },
+    );
     assert!(mac.state.record(mac_plan).is_some());
     assert!(mac.state.record(windows_plan).is_some());
 }

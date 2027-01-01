@@ -44,6 +44,12 @@ impl Scheduler {
     /// Waits until the next check is due. `last` is when the previous check started.
     /// Returns `false` after [`Scheduler::stop`].
     pub(crate) fn wait(&self, last: Instant) -> bool {
+        self.wait_with(last, || ())
+    }
+
+    /// `blocking` runs each time just before this blocks. A `request` or `stop` that
+    /// starts after it can only run once this blocks.
+    fn wait_with(&self, last: Instant, mut blocking: impl FnMut()) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if state.stopped {
@@ -58,6 +64,7 @@ impl Scheduler {
                 state.deadline = None;
                 return true;
             }
+            blocking();
             state = self
                 .changed
                 .wait_timeout(state, due - now)
@@ -70,12 +77,31 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{mpsc, Arc};
+    use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
     use std::thread;
+
+    /// Shorter than the safety interval, which would also end a wait.
+    const WAKE_LIMIT: Duration = Duration::from_secs(20);
+
+    /// Starts a check that finds nothing due. The first channel tells when it blocks, the
+    /// second what `wait` returned.
+    fn blocked_check(scheduler: &Arc<Scheduler>) -> (Receiver<()>, Receiver<bool>) {
+        let scheduler = Arc::clone(scheduler);
+        let (blocking, blocked) = mpsc::channel();
+        let (returning, returned) = mpsc::channel();
+        thread::spawn(move || {
+            let ran = scheduler.wait_with(Instant::now(), || {
+                let _ = blocking.send(());
+            });
+            let _ = returning.send(ran);
+        });
+        (blocked, returned)
+    }
 
     #[test]
     fn merges_requests_and_keeps_the_earliest() {
-        let scheduler = Scheduler::default();
+        let scheduler = Arc::new(Scheduler::default());
         let now = Instant::now();
         scheduler.request(now + Duration::from_millis(50));
         scheduler.request(now + Duration::from_secs(10));
@@ -83,13 +109,11 @@ mod tests {
         assert!(scheduler.wait(now));
         let waited = started.elapsed();
         assert!(waited < Duration::from_secs(5), "{waited:?}");
-        // The merged request is consumed: the next wait runs at the safety interval.
-        let scheduler = Arc::new(scheduler);
-        let stopper = Arc::clone(&scheduler);
-        let handle = thread::spawn(move || stopper.wait(Instant::now()));
-        thread::sleep(Duration::from_millis(100));
+        // The merged request is consumed: the next check blocks.
+        let (blocked, returned) = blocked_check(&scheduler);
+        blocked.recv().unwrap();
         scheduler.stop();
-        assert!(!handle.join().unwrap());
+        assert_eq!(returned.recv_timeout(WAKE_LIMIT), Ok(false));
     }
 
     #[test]
@@ -101,23 +125,9 @@ mod tests {
     #[test]
     fn a_request_wakes_a_waiting_check() {
         let scheduler = Arc::new(Scheduler::default());
-        let waiter = Arc::clone(&scheduler);
-        let (done, finished) = mpsc::channel();
-        thread::spawn(move || {
-            // Each check consumes its request, so the next one blocks until a new request.
-            let ran = (0..1_000).all(|_| waiter.wait(Instant::now()));
-            done.send(ran).unwrap();
-        });
-        // Shorter than the safety interval, which would also end a wait.
-        let limit = Instant::now() + Duration::from_secs(20);
-        let ran = loop {
-            scheduler.request(Instant::now());
-            if let Ok(ran) = finished.try_recv() {
-                break ran;
-            }
-            assert!(Instant::now() < limit, "a blocked check did not wake");
-            thread::yield_now();
-        };
-        assert!(ran);
+        let (blocked, returned) = blocked_check(&scheduler);
+        blocked.recv().unwrap();
+        scheduler.request(Instant::now());
+        assert_eq!(returned.recv_timeout(WAKE_LIMIT), Ok(true));
     }
 }

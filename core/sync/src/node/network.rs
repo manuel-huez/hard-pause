@@ -30,17 +30,17 @@ impl Shared {
             };
             if !wanted && network.take().is_some() {
                 self.port.store(0, Ordering::Release);
-                self.lock().nearby.clear();
+                self.change().nearby.clear();
             }
             if wanted && network.is_none() && Instant::now() >= next_try {
                 match Network::start(&self) {
                     Ok(started) => {
-                        self.lock().issue = None;
+                        self.change().issue = None;
                         network = Some(started);
                     }
                     Err(error) => {
                         (self.log)(&format!("local network sync cannot start: {error}"));
-                        self.lock().issue = Some(error);
+                        self.change().issue = Some(error);
                         next_try = Instant::now() + NETWORK_RETRY;
                     }
                 }
@@ -57,7 +57,7 @@ impl Shared {
         if device.id == self.device.id || addresses.is_empty() {
             return;
         }
-        let mut inner = self.lock();
+        let mut inner = self.change();
         if let Some(known) = inner.nearby.get_mut(&device.id) {
             known.device = device;
             known.addresses = addresses;
@@ -184,7 +184,7 @@ impl Network {
                     }
                     ServiceEvent::ServiceRemoved(_, name) => {
                         let id = name.split('.').next().unwrap_or_default();
-                        shared.lock().nearby.remove(id);
+                        shared.change().nearby.remove(id);
                     }
                     _ => {}
                 }

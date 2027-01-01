@@ -12,6 +12,8 @@ use super::{read_into, Event, Inner, Pairing, Peer, Shared, LOOP_INTERVAL, REDIA
 use crate::link::{hex, Connection, Message, Purpose, PING_INTERVAL, UNKNOWN_DEVICE_LIMIT};
 
 const PAIRING_LIMIT: Duration = Duration::from_secs(120);
+/// The log line of a device that still waits for its own user.
+pub const CONFIRMED_THERE: &str = "the other device confirmed the pairing; this one has not yet";
 
 impl Shared {
     pub(super) fn pair_with(self: &Arc<Self>, device: &Device, addresses: &[SocketAddr]) {
@@ -46,7 +48,7 @@ impl Shared {
         } = connection;
         let (sender, events) = mpsc::channel();
         {
-            let mut inner = self.lock();
+            let mut inner = self.change();
             let Some(pairing) = inner.pairing_of(device) else {
                 // Cancelled here before the code was ready.
                 let _ = writer.send(&Message::PairCancel);
@@ -59,7 +61,12 @@ impl Shared {
         read_into(reader, sender, UNKNOWN_DEVICE_LIMIT);
         let deadline = Instant::now() + PAIRING_LIMIT;
         let (mut here, mut there) = (false, false);
+        let mut waits_for_user = false;
         while !(here && there) {
+            if there && !waits_for_user {
+                waits_for_user = true;
+                (self.log)(CONFIRMED_THERE);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 let _ = writer.send(&Message::PairCancel);
@@ -92,7 +99,11 @@ impl Shared {
                 }
             }
         }
-        let mut inner = self.lock();
+        self.paired(device, initiator);
+    }
+
+    fn paired(&self, device: &Device, initiator: bool) {
+        let mut inner = self.change();
         inner.pairing = None;
         inner.forget(&device.id);
         inner.peers.push(Peer {
@@ -110,7 +121,7 @@ impl Shared {
     }
 
     pub(super) fn pairing_failed(&self, device: &Device, message: &str) {
-        if let Some(pairing) = self.lock().pairing_of(device) {
+        if let Some(pairing) = self.change().pairing_of(device) {
             pairing.status.stage = PairingStage::Failed;
             pairing.status.code = None;
             pairing.status.message = Some(message.to_owned());
