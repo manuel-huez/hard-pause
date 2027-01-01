@@ -2,7 +2,7 @@
 
 ## Experience
 
-Low Light uses night-blue surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and the app screens sparse. The app has the same screens on Mac and Windows. Use literal product language and show permission, storage, and enforcement errors.
+Low Light uses night-blue surfaces, warm muted light, lightly sloped Recursive typography, and a soft sleeping character. Keep the website and the app screens sparse. The app has the same screens on Mac, Windows and Linux. Use literal product language and show permission, storage, and enforcement errors.
 
 Bundle fonts locally with their OFL licenses. Support keyboard use, VoiceOver, high contrast, and reduced motion. The local SVG renderer drives the mascot on the website and in the app. Its body motion is independent of its eye and mouth expressions. The sleep sequence closes, becomes half-open, and closes softly. Stop motion when hidden.
 
