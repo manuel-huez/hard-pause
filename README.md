@@ -4,8 +4,8 @@
 
 **Choose what to block. Set the wait. Give yourself time before access returns.**
 
-[Hard Pause](https://hard-pause.com/) is a local Mac and Windows app that blocks selected websites.
-Named plans let you keep separate commitments, each with its own rules
+[Hard Pause](https://hard-pause.com/) is a free, private Mac and Windows app that blocks websites
+to help with distractions and addictions, from doomscrolling to adult sites. Named plans let you keep separate commitments, each with its own rules
 and waiting periods.
 
 **In development.** Requires macOS 26 or later, or 64-bit Windows: see the [Windows guide](desktop/windows.md).
