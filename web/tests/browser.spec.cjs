@@ -31,8 +31,6 @@ test('production landing is honest, local, and contains no simulated controls', 
   await expect(
     page.getByText('Free · Source on GitHub · Mac and Windows', { exact: true }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'adult websites', exact: true }).click();
-  await expect(page).toHaveURL(/#adult-blocking$/);
   await expect(
     page.getByRole('heading', { name: 'Adult websites, out of reach.' }),
   ).toBeInViewport();

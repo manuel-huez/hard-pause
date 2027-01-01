@@ -288,15 +288,6 @@ h2 {
   font-size: clamp(2.35rem, 4.1vw, 3.6rem);
   line-height: 1.16;
 }
-.hero-intro a {
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: var(--moon);
-  text-underline-offset: 4px;
-}
-.hero-intro a:hover {
-  color: var(--moon);
-}
 .features-section {
   color: var(--ink);
   background: var(--paper);
