@@ -1,26 +1,36 @@
 //! The Hard Pause protected service. The portable rules are in `hard-pause-engine`; this
-//! program adds the storage, enforcement and transport of Windows or macOS.
+//! program adds the storage, enforcement and transport of Windows, macOS or Linux.
 
 mod addresses;
 mod args;
 #[cfg(any(windows, test))]
 mod enrollment;
 mod hosts_text;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(not(target_os = "macos"))]
+mod no_protection;
 mod recovery;
 mod runtime;
 mod storage;
+#[cfg(unix)]
+mod unix;
 mod update_check;
 mod wake;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+use linux as system;
 #[cfg(target_os = "macos")]
 use mac as system;
 #[cfg(windows)]
 use win as system;
 
+#[cfg(target_os = "linux")]
+use linux::install as platform;
 #[cfg(target_os = "macos")]
 use mac::install as platform;
 #[cfg(windows)]
@@ -98,8 +108,10 @@ fn run(mode: args::Mode) -> Result<(), Failure> {
         Mode::Install(arguments) => platform::install(&arguments),
         #[cfg(windows)]
         Mode::StopForUpdate => platform::stop_for_update(),
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         Mode::Install { uid } => platform::install(uid),
+        #[cfg(target_os = "linux")]
+        Mode::FinishUpdate => platform::finish_update(),
         #[cfg(target_os = "macos")]
         Mode::CheckState => platform::check_state(),
     }

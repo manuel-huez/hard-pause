@@ -6,6 +6,8 @@
 mod adult;
 #[cfg(target_os = "macos")]
 mod backup;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 mod manifest;
@@ -17,10 +19,14 @@ mod routes;
 mod screen_time;
 mod service;
 mod tray;
+#[cfg(unix)]
+mod unix;
 mod updates;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+use linux as system;
 #[cfg(target_os = "macos")]
 use mac as system;
 #[cfg(windows)]
@@ -42,7 +48,7 @@ use serde_json::{json, Value};
 #[cfg(target_os = "macos")]
 use tauri::WindowEvent;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 
@@ -69,7 +75,7 @@ const ACCESS_REMINDER: Duration = Duration::from_secs(60);
 fn is_protected() -> bool {
     #[cfg(target_os = "macos")]
     return mac::is_installed_copy();
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     return true;
 }
 
@@ -166,7 +172,6 @@ fn close_window(app: &AppHandle) {
     }
 }
 
-/// Shows the message about an unreadable browser.
 fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("notice", browser)
@@ -174,6 +179,7 @@ fn show_notice(app: &AppHandle, browser: &str, lockout: Option<Lockout>) {
             "lockout",
             match lockout {
                 Some(Lockout::Administrator) => "administrator",
+                Some(Lockout::Unexposed) => "unexposed",
                 // Missing access has its own message.
                 None | Some(Lockout::Accessibility) => "",
             },
@@ -553,7 +559,7 @@ async fn install_service(app: AppHandle) -> Result<(), HostError> {
     blocking(move || refresh(&app, true)).await
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 fn autostart_get(app: AppHandle) -> Result<bool, HostError> {
     app.autolaunch()
@@ -561,7 +567,7 @@ fn autostart_get(app: AppHandle) -> Result<bool, HostError> {
         .map_err(|error| HostError::new("autostart_failed", error.to_string()))
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, HostError> {
     let autostart = app.autolaunch();
@@ -661,7 +667,10 @@ fn app_info() -> Value {
         "version": hard_pause_desktop::release::VERSION,
         "build": hard_pause_desktop::release::BUILD.parse::<u64>().unwrap_or(0),
         "serviceVersion": hard_pause_engine::ipc::SERVICE_VERSION,
-        "platform": if cfg!(target_os = "macos") { "mac" } else { "windows" },
+        "platform": match std::env::consts::OS {
+            "macos" => "mac",
+            system => system,
+        },
     })
 }
 
@@ -750,7 +759,7 @@ fn on_second_start(app: &AppHandle, argv: Vec<String>, _folder: String) {
         .cloned()
         .collect();
     if !links.is_empty() {
-        // On Windows the "deep-link" feature forwards them.
+        // On Windows and Linux the "deep-link" feature forwards them.
         #[cfg(target_os = "macos")]
         open_links(app, links);
     } else if !argv.iter().any(|argument| argument == BACKGROUND) {
@@ -762,9 +771,12 @@ fn on_second_start(app: &AppHandle, argv: Vec<String>, _folder: String) {
 /// the local data folder. When the system does not give that folder, the temporary folder is
 /// used and the failure is reported, so the app and the installer copy still start.
 fn new_state(app: &AppHandle) -> AppState {
-    let data = app
-        .path()
-        .local_data_dir()
+    #[cfg(not(target_os = "linux"))]
+    let folder = app.path().local_data_dir();
+    // The service reads updates ONLY from here, also when `XDG_DATA_HOME` is another folder.
+    #[cfg(target_os = "linux")]
+    let folder = app.path().home_dir().map(|home| home.join(".local/share"));
+    let data = folder
         .unwrap_or_else(|error| {
             report("find the local data folder", Err(error));
             std::env::temp_dir()
@@ -895,7 +907,7 @@ fn main() {
         }
         builder = builder.plugin(tauri_plugin_single_instance::init(on_second_start));
     }
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     {
         builder = builder.plugin(
             tauri_plugin_autostart::Builder::new()

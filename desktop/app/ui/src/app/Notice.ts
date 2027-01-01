@@ -64,6 +64,8 @@ const message = ({ command, title, detail, later, confirm }: Content) =>
 
 const administrator =
   'It runs as administrator, so Hard Pause closes it after 30 seconds. Open it again without administrator rights.';
+const unexposed =
+  'It started without accessibility support, so Hard Pause closes it after 30 seconds. Open it again. If this message comes back, use another browser.';
 const unreadable =
   'Some website rules may not work there. Your plan is still active, so use another browser.';
 
@@ -72,7 +74,12 @@ export const Notice = (browser: string, lockout: string) =>
   message({
     command: 'close_notice',
     title: `Hard Pause cannot check pages in ${browser}`,
-    detail: lockout === 'administrator' ? administrator : unreadable,
+    detail:
+      lockout === 'administrator'
+        ? administrator
+        : lockout === 'unexposed'
+          ? unexposed
+          : unreadable,
     confirm: 'OK',
   });
 

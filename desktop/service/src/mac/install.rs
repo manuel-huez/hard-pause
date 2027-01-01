@@ -14,7 +14,6 @@ use hard_pause_desktop::names::{
     APP_IDENTIFIER, APP_JOB, CLI_IDENTIFIER, INSTALLED_APP, SERVICE_ENDPOINT, SERVICE_IDENTIFIER,
     SERVICE_JOB, SERVICE_NAME, TOOLS_DIR,
 };
-use hard_pause_desktop::xpc;
 use hard_pause_engine::store::StateStore;
 use plist::{Dictionary, Value};
 
@@ -25,25 +24,10 @@ use super::keeper;
 use super::protection;
 use super::signature::Team;
 use crate::storage::{self, DataFiles};
+use crate::unix::admin::{self, require_root, unavailable, START_TIMEOUT};
 use crate::Failure;
 
-const START_TIMEOUT: Duration = Duration::from_secs(60);
 const COPY_TIMEOUT: Duration = Duration::from_secs(120);
-
-fn unavailable(error: impl std::fmt::Display) -> Failure {
-    Failure::Unavailable(error.to_string())
-}
-
-fn require_root() -> Result<(), Failure> {
-    // SAFETY: plain call without arguments.
-    if unsafe { libc::geteuid() } == 0 {
-        Ok(())
-    } else {
-        Err(Failure::Unavailable(
-            "Run this command as an administrator, with sudo.".to_owned(),
-        ))
-    }
-}
 
 /// Reads both protected states without changing them. An install or an update stops when
 /// this version cannot read them, so NO plan, wait or Screen Time code is lost.
@@ -314,24 +298,7 @@ fn restart_job() -> Result<(), String> {
 /// Restarts the service and waits until its rules are in force.
 fn restart_service() -> Result<(), String> {
     restart_job()?;
-    let deadline = Instant::now() + START_TIMEOUT;
-    loop {
-        match request(control::CHECK_HEALTH, Duration::from_secs(5)) {
-            Ok(0) => return Ok(()),
-            _ if Instant::now() >= deadline => {
-                return Err("the service did not report that protection works".to_owned())
-            }
-            _ => std::thread::sleep(Duration::from_millis(500)),
-        }
-    }
-}
-
-fn request(code: u32, timeout: Duration) -> Result<u32, String> {
-    let reply = xpc::call(ADMIN_ENDPOINT, &code.to_le_bytes(), timeout)
-        .map_err(|error| error.to_string())?;
-    <[u8; 4]>::try_from(reply.as_slice())
-        .map(u32::from_le_bytes)
-        .map_err(|_| "The Hard Pause service returned an invalid response.".to_owned())
+    admin::wait_until_healthy()
 }
 
 fn send(code: u32) -> Result<(), Failure> {
@@ -339,7 +306,7 @@ fn send(code: u32) -> Result<(), Failure> {
     if !Path::new(SERVICE_JOB).exists() {
         return Err(unavailable("Hard Pause is not installed."));
     }
-    crate::explain(request(code, START_TIMEOUT).map_err(unavailable)?)
+    admin::send(code)
 }
 
 /// Asks the service to remove Hard Pause. It does so ONLY when every block and Screen Time

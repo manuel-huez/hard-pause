@@ -18,5 +18,9 @@ windows = { workspace = true, features = [
     "Win32_System_Pipes",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+inotify = { version = "0.11", default-features = false }
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

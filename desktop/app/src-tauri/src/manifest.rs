@@ -9,6 +9,8 @@ pub const MANIFEST_URL: &str =
     "https://github.com/manuel-huez/hard-pause/releases/latest/download/latest.json";
 #[cfg(windows)]
 const PLATFORM: &str = "windows-x86_64";
+#[cfg(target_os = "linux")]
+const PLATFORM: &str = "linux-x86_64";
 #[cfg(target_os = "macos")]
 const PLATFORM: &str = "darwin-universal";
 pub const MAXIMUM_MANIFEST_BYTES: usize = 256 * 1024;

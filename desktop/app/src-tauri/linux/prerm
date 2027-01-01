@@ -1,0 +1,7 @@
+#!/bin/sh
+# Removes the protection before the package. While a plan is active this fails, and the
+# package stays.
+set -e
+if [ "$1" = remove ]; then
+  /usr/bin/hard-pause-service uninstall
+fi

@@ -21,6 +21,7 @@ use objc2_foundation::{NSBundle, NSString};
 use super::strings::{row_parts, Strings};
 use super::Failure;
 use crate::mac::{apps, ax::Element, process};
+use crate::unix;
 
 const SETTINGS: &str = "com.apple.systempreferences";
 /// The only programs that show Screen Time controls, and where macOS keeps them.
@@ -166,7 +167,7 @@ impl Screen {
     pub(super) fn quit() -> bool {
         Self::settings_pid()
             .and_then(process::identity)
-            .is_none_or(|settings| process::terminate(&settings))
+            .is_none_or(|settings| unix::terminate(&settings))
     }
 
     fn settings_pid() -> Option<i32> {

@@ -18,18 +18,18 @@ The mascot and font come from `web/mascot` and `web/fonts` through Vite aliases.
 
 `src/backend/TauriBackend.ts` calls these Tauri commands. `src/backend/MockBackend.ts` gives the same answers in memory.
 
-| Command                               | Arguments         | Returns                                                                                                         |
-| ------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `service_call`                        | `{ op, payload }` | The service's JSON reply: `{ snapshot }` or `{ error: { code, message } }`                                      |
-| `agent_status`                        | —                 | `{ running, browsers: [{ id, name, running, readable, status }], browserReadWarning?, pausePageURL?, access? }` |
-| `install_service`                     | —                 | Nothing. Installs or updates the service with one administrator approval                                        |
-| `autostart_get`                       | —                 | `boolean`                                                                                                       |
-| `autostart_set`                       | `{ enabled }`     | `boolean`, the new state                                                                                        |
-| `app_info`                            | —                 | `{ version, build, serviceVersion, platform: mac\|windows }`; `serviceVersion` is the bundled service contract  |
-| `update_check`                        | —                 | `{ available, version? }`                                                                                       |
-| `update_install`                      | —                 | Nothing. Progress comes as `update-progress` events                                                             |
-| `adult_db_status`, `adult_db_refresh` | —                 | `{ ready, status }`                                                                                             |
-| `close_notice`                        | —                 | Nothing. Closes the unreadable-browser message, `index.html?notice=<browser>&lockout=<reason>`                  |
+| Command                               | Arguments         | Returns                                                                                                               |
+| ------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `service_call`                        | `{ op, payload }` | The service's JSON reply: `{ snapshot }` or `{ error: { code, message } }`                                            |
+| `agent_status`                        | —                 | `{ running, browsers: [{ id, name, running, readable, status }], browserReadWarning?, pausePageURL?, access? }`       |
+| `install_service`                     | —                 | Nothing. Installs or updates the service with one administrator approval                                              |
+| `autostart_get`                       | —                 | `boolean`                                                                                                             |
+| `autostart_set`                       | `{ enabled }`     | `boolean`, the new state                                                                                              |
+| `app_info`                            | —                 | `{ version, build, serviceVersion, platform: mac\|windows\|linux }`; `serviceVersion` is the bundled service contract |
+| `update_check`                        | —                 | `{ available, version? }`                                                                                             |
+| `update_install`                      | —                 | Nothing. Progress comes as `update-progress` events                                                                   |
+| `adult_db_status`, `adult_db_refresh` | —                 | `{ ready, status }`                                                                                                   |
+| `close_notice`                        | —                 | Nothing. Closes the unreadable-browser message, `index.html?notice=<browser>&lockout=<reason>`                        |
 
 On Mac there are also these commands. The types are in `src/domain/model.ts`.
 

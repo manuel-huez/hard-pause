@@ -106,7 +106,7 @@ export const AppInfo = Schema.Struct({
   build: Schema.Number,
   /** The service contract version bundled with this app, such as "19". */
   serviceVersion: Schema.String,
-  platform: Schema.Literals(['mac', 'windows']),
+  platform: Schema.Literals(['mac', 'windows', 'linux']),
 });
 export type AppInfo = typeof AppInfo.Type;
 
@@ -176,7 +176,7 @@ export type ScreenTimeOutcome = typeof ScreenTimeOutcome.Type;
 export const Device = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  platform: Schema.Literals(['mac', 'windows']),
+  platform: Schema.Literals(['mac', 'windows', 'linux']),
   /** Unknown until the device connects, and for versions before 0.3.11. */
   version: Schema.optional(Schema.String),
 });

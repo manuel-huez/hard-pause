@@ -1857,6 +1857,7 @@ dependencies = [
  "url",
  "windows 0.101.0",
  "windows-registry 0.101.0",
+ "zbus",
 ]
 
 [[package]]
@@ -1920,6 +1921,8 @@ version = "0.1.0"
 dependencies = [
  "block2",
  "hard-pause-engine",
+ "inotify",
+ "libc",
  "serde",
  "serde_json",
  "windows 0.101.0",
@@ -2362,6 +2365,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4"
 dependencies = [
  "cfb",
+]
+
+[[package]]
+name = "inotify"
+version = "0.11.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cc00ea907cab49550b7da656f80ebb97be1b997d931fbcd28d39734e17ce592"
+dependencies = [
+ "bitflags",
+ "inotify-sys",
+ "libc",
+]
+
+[[package]]
+name = "inotify-sys"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d682c9eee8029e158d2940f6f62d5c44c2c17ad15cc30cf5072d1c5371e79f"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

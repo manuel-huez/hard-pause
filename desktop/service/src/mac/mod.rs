@@ -1,17 +1,12 @@
 //! macOS glue: storage, Keychain, enforcement, signals, XPC and the launchd host.
 
 pub mod clock;
-pub mod command;
-pub mod enrollment;
-pub mod files;
-pub mod hosts;
 pub mod install;
 pub mod keeper;
 pub mod keychain;
 pub mod pf;
 pub mod protection;
 pub mod service;
-pub mod signal;
 pub mod signature;
 pub mod updater;
 
@@ -22,22 +17,18 @@ use hard_pause_engine::ipc::Request;
 use hard_pause_engine::screen_time::ScreenTimeRequest;
 use hard_pause_engine::Error;
 
+pub use crate::unix::hosts::HostsFile;
+pub use crate::unix::signal::RulesChanged;
+pub use crate::unix::{command, enrollment, files};
 pub use clock::SystemClock;
-pub use hosts::HostsFile;
 pub use install::delete_own_service;
 pub use keychain::Secrets;
 pub use pf::PacketFilter as AddressFilter;
 pub use protection::Protection;
-pub use signal::RulesChanged;
-
-use crate::storage::BACKUPS_DIR;
 
 pub const PLATFORM: &str = "mac";
-
-pub fn prepare_storage(data_dir: &Path) -> Result<(), Error> {
-    files::prepare_dir(data_dir)?;
-    files::prepare_dir(&data_dir.join(BACKUPS_DIR))
-}
+/// In the home folder of the user.
+pub const UPDATES_FOLDER: &str = "Library/Application Support/HardPause/updates";
 
 pub fn state_secrets() -> Secrets {
     Secrets::state()

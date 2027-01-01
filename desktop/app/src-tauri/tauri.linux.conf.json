@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png"],
+    "category": "Productivity",
+    "shortDescription": "Website blocking with a wait",
+    "longDescription": "Hard Pause blocks the websites that you choose. Access returns only after the wait that you set.",
+    "homepage": "https://hard-pause.com/",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["systemd (>= 249)", "nftables", "pkexec | policykit-1", "at-spi2-core"],
+        "files": {
+          "/usr/lib/systemd/system/hard-pause.service": "linux/hard-pause.service",
+          "/usr/lib/systemd/system/multi-user.target.d/hard-pause.conf": "linux/start-at-boot.conf"
+        },
+        "postInstallScript": "linux/postinst",
+        "preRemoveScript": "linux/prerm",
+        "postRemoveScript": "linux/postrm"
+      }
+    }
+  }
+}

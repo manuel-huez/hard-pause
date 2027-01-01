@@ -16,7 +16,7 @@ const ADDRESS_WORDS: &[&str] = &[
 ///
 /// Chromium hides the scheme in its address bar, so a value that starts with a host gets
 /// `https://`. Other schemes, search text and empty values return `None`.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn normalize(value: &str) -> Option<String> {
     let text = value.trim();
     if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -31,7 +31,7 @@ pub(crate) fn normalize(value: &str) -> Option<String> {
     looks_like_host(authority).then(|| format!("https://{text}"))
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn looks_like_host(authority: &str) -> bool {
     if authority.starts_with('[') {
         return authority.contains(']');
@@ -58,7 +58,6 @@ pub(crate) fn is_pause_page(url: &str, page: &str) -> bool {
     core(url).eq_ignore_ascii_case(core(page))
 }
 
-/// True for the address field of a browser window, from its UI Automation properties.
 pub(crate) fn is_address_field(name: &str, automation_id: &str, class_name: &str) -> bool {
     if automation_id == "urlbar-input" || class_name == "OmniboxViewViews" {
         return true;

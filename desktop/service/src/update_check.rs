@@ -34,8 +34,8 @@ use hard_pause_desktop::update::INSTALLER_SUFFIX;
 #[cfg(test)]
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
 
-/// The version in a release installer name, `HardPause_<version>_x64-setup.exe` or
-/// `HardPause_<version>_macos.zip`.
+/// The version in a release installer name, `HardPause_<version>_x64-setup.exe`,
+/// `HardPause_<version>_macos.zip` or `HardPause_<version>_amd64.deb`.
 pub fn installer_version(file_name: &str) -> Option<Version> {
     let version = file_name
         .strip_prefix(INSTALLER_PREFIX)?

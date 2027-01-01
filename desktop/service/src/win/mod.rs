@@ -8,7 +8,6 @@ pub mod firewall;
 pub mod hosts;
 pub mod keeper;
 pub mod process;
-pub mod protection;
 pub mod secrets;
 pub mod server;
 pub mod service;
@@ -32,10 +31,11 @@ use windows::Win32::System::EventLog::{
 pub use admin::delete_own_service;
 pub use clock::SystemClock;
 pub use hosts::HostsFile;
-pub use protection::Protection;
 pub use secrets::RegistrySecrets as Secrets;
 pub use signal::RulesChanged;
 pub use wfp::WfpRules as AddressFilter;
+
+pub use crate::no_protection::Protection;
 
 use crate::storage::BACKUPS_DIR;
 

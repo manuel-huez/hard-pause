@@ -1,0 +1,17 @@
+[Unit]
+Description=Hard Pause Protection
+Documentation=https://github.com/manuel-huez/hard-pause/blob/main/desktop/linux.md
+# Set up in the app, or with: hard-pause-service install --enroll-uid <user ID>
+ConditionPathExists=/var/lib/hard-pause/enrollment-v1.json
+# An active plan is a commitment of the user: read AGENTS.md in /usr/lib/HardPause.
+RefuseManualStop=yes
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/hard-pause-service run
+Restart=always
+RestartSec=1
+UMask=0077
+RuntimeDirectory=hard-pause
+RuntimeDirectoryPreserve=yes
+OOMScoreAdjust=-900

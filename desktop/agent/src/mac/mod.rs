@@ -3,7 +3,7 @@
 mod apps;
 mod ax;
 mod events;
-mod process;
+pub(crate) mod process;
 mod scan;
 pub mod screen_time;
 
@@ -16,7 +16,7 @@ use objc2_core_graphics::{CGEvent, CGEventFlags};
 
 use crate::checker::{Foreground, Front, Navigation, Page, Platform, Tab};
 use crate::schedule::Scheduler;
-use crate::{Lockout, ProcessIdentity, UrlPolicy};
+use crate::{unix, Lockout, ProcessIdentity, UrlPolicy};
 
 use ax::Element;
 
@@ -51,10 +51,10 @@ impl Platform for Mac {
     }
 
     fn is_running(process: &ProcessIdentity) -> bool {
-        process::is_running(process)
+        unix::is_running(process)
     }
 
-    fn lockout(_: &ProcessIdentity) -> Option<Lockout> {
+    fn lockout(&self, _: &ProcessIdentity) -> Option<Lockout> {
         (!ax::trusted()).then_some(Lockout::Accessibility)
     }
 
@@ -63,7 +63,7 @@ impl Platform for Mac {
     }
 
     fn read(&self, front: &Front) -> Tab<Element> {
-        let pid = process::pid(&front.process);
+        let pid = unix::pid(&front.process);
         let application = Element::application(pid);
         // Some browsers build a web area only after a client asks for it.
         application.enable("AXManualAccessibility");
@@ -100,7 +100,7 @@ impl Platform for Mac {
     }
 
     fn navigate(&self, front: &Front, address: &Element, page: &str) -> Navigation {
-        let pid = process::pid(&front.process);
+        let pid = unix::pid(&front.process);
         // Qt browsers such as Ladybird ignore new text until a key edits it, so type the
         // last character.
         let qt = address
@@ -132,7 +132,7 @@ impl Platform for Mac {
     }
 
     fn open_tab(&self, front: &Front, page: &str) -> bool {
-        apps::bundle_path(process::pid(&front.process)).is_some_and(|bundle| {
+        apps::bundle_path(unix::pid(&front.process)).is_some_and(|bundle| {
             Command::new("/usr/bin/open")
                 .arg("-a")
                 .arg(bundle)
@@ -143,7 +143,7 @@ impl Platform for Mac {
     }
 
     fn close(process: &ProcessIdentity, _: &dyn UrlPolicy) -> bool {
-        process::terminate(process)
+        unix::terminate(process)
     }
 }
 
