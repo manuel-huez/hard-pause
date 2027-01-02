@@ -17,9 +17,10 @@ use objc2_core_foundation::{kCFRunLoopDefaultMode, CFRetained, CFRunLoop, CFStri
 use objc2_foundation::{NSNotification, NSObjectProtocol};
 
 use crate::schedule::Scheduler;
+use crate::unix;
 
+use super::apps;
 use super::ax::{self, Element};
-use super::{apps, process};
 
 const NOTIFICATIONS: &[&str] = &[
     "AXFocusedWindowChanged",
@@ -67,7 +68,7 @@ impl State {
     fn front_changed(&self) {
         let pid = apps::front()
             .and_then(|app| apps::browser(&app))
-            .map(|front| process::pid(&front.process));
+            .map(|front| unix::pid(&front.process));
         let mut observed = self.observed.lock().unwrap_or_else(PoisonError::into_inner);
         if observed.as_ref().map(|observed| observed.pid) != pid {
             if let Some(old) = observed.take() {

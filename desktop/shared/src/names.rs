@@ -5,6 +5,8 @@ use std::time::Duration;
 pub const ENROLLMENT_FILE: &str = "enrollment-v1.json";
 pub const AGENT_GUIDANCE_FILE: &str = "AGENTS.md";
 
+#[cfg(target_os = "linux")]
+pub use linux::*;
 #[cfg(target_os = "macos")]
 pub use mac::*;
 #[cfg(windows)]
@@ -117,6 +119,41 @@ mod mac {
 
     pub fn data_dir() -> PathBuf {
         PathBuf::from("/Library/Application Support/HardPause")
+    }
+
+    pub fn hosts_path() -> PathBuf {
+        PathBuf::from("/etc/hosts")
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::PathBuf;
+
+    /// The systemd unit of the service.
+    pub const SERVICE_NAME: &str = "hard-pause.service";
+    /// Plans and device sync. The app and the CLI may connect.
+    pub const SERVICE_ENDPOINT: &str = "/run/hard-pause/service.sock";
+    /// Updates. ONLY the app may connect.
+    pub const APP_ENDPOINT: &str = "/run/hard-pause/app.sock";
+    /// Requests from the service program itself, run as root (`uninstall`, `recover`).
+    pub const ADMIN_ENDPOINT: &str = "/run/hard-pause/admin.sock";
+    /// Written after a plan starts, ends or changes. No data; fetch again.
+    pub const RULES_CHANGED_NOTIFICATION: &str = "/run/hard-pause/rules-changed";
+
+    /// The programs of the package. A user cannot change them without an administrator
+    /// password.
+    pub const APP_PROGRAM: &str = "/usr/bin/HardPause";
+    pub const CLI_PROGRAM: &str = "/usr/bin/hard-pause";
+    pub const SERVICE_PROGRAM: &str = "/usr/bin/hard-pause-service";
+
+    pub fn data_dir() -> PathBuf {
+        PathBuf::from("/var/lib/hard-pause")
+    }
+
+    /// The keys of the protected state, apart from the state itself.
+    pub fn secrets_dir() -> PathBuf {
+        PathBuf::from("/etc/hard-pause")
     }
 
     pub fn hosts_path() -> PathBuf {

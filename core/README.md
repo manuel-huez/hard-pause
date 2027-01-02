@@ -12,4 +12,4 @@ State envelope v1 is JSON with `format`, `purpose`, and base64 `nonce`, `ciphert
 
 ## Sync
 
-[`core/sync`](sync/README.md) pairs devices, syncs them on the local network and gets signed internet time. The Mac and Windows services both use it.
+[`core/sync`](sync/README.md) pairs devices, syncs them on the local network and gets signed internet time. The service on every system uses it.

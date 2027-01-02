@@ -16,7 +16,8 @@ import {
 // Device sync: the card in Settings, the pairing sheets, and the sync lines on
 // Home and on waiting plans.
 
-const platformName = (device: Device) => (device.platform === 'mac' ? 'Mac' : 'Windows');
+const PLATFORMS = { mac: 'Mac', windows: 'Windows', linux: 'Linux' };
+const platformName = (device: Device) => PLATFORMS[device.platform];
 
 const deviceIcon = (h: H, device: Device) =>
   icon(h, device.platform === 'mac' ? 'laptop' : 'desktop', 'muted');
@@ -143,6 +144,7 @@ export const addDevice = (h: H, model: Model) =>
           .children(
             h.li('Connect both devices to the same network.'),
             h.li('On Windows, set the network to Private.'),
+            h.li('On Linux, a firewall must let Hard Pause through.'),
           ),
       ),
     h.div.class('actions end').children(button(h, 'Close', Message.ClosedDialog())),

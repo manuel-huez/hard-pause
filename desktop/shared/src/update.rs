@@ -14,6 +14,8 @@ use serde_json::Value;
 /// The end of a release file name: `HardPause_<version>` and this.
 #[cfg(windows)]
 pub const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
+#[cfg(target_os = "linux")]
+pub const INSTALLER_SUFFIX: &str = "_amd64.deb";
 #[cfg(target_os = "macos")]
 pub const INSTALLER_SUFFIX: &str = "_macos.zip";
 
@@ -23,7 +25,7 @@ pub const REQUEST_UPDATE_OP: &str = "requestUpdate";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestUpdate {
-    /// The downloaded installer (Windows) or zipped app (Mac).
+    /// The downloaded installer (Windows), package (Linux) or zipped app (Mac).
     pub installer_path: String,
     pub signature: String,
 }

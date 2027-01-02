@@ -1,5 +1,5 @@
 //! Mac-only pieces: the two copies of the app, the install with one administrator approval,
-//! the rules-changed signal and the app menu.
+//! and the app menu.
 //!
 //! The app that runs is the copy that only root can change. The copy in Applications
 //! installs or updates it, or else hands over to it.
@@ -9,16 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use hard_pause_desktop::names::{
-    APP_AGENT, INSTALLED_APP, RULES_CHANGED_NOTIFICATION, SERVICE_IDENTIFIER, SERVICE_JOB,
-};
-use hard_pause_desktop::{notify, release};
+use hard_pause_desktop::names::{APP_AGENT, INSTALLED_APP, SERVICE_IDENTIFIER, SERVICE_JOB};
+use hard_pause_desktop::release;
 use objc2_foundation::{NSAppleScript, NSNumber, NSString};
 use tauri::menu::{Menu, MenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Wry};
 
 use crate::service::HostError;
 use crate::tray;
+pub use crate::unix::watch_rules_changed;
 
 const INSTALL_FAILED: &str = "Installation did not finish. Your plans did not change. Try again.";
 /// Where the running app listens (`tauri-plugin-single-instance`).
@@ -147,14 +146,6 @@ fn shell_quote(value: &str) -> String {
 
 fn script_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', r"\\").replace('"', "\\\""))
-}
-
-/// Calls `changed` each time the service changes its rules. Never returns.
-pub fn watch_rules_changed(changed: impl Fn()) -> ! {
-    loop {
-        notify::watch(RULES_CHANGED_NOTIFICATION, &changed);
-        std::thread::sleep(Duration::from_secs(5));
-    }
 }
 
 /// The app menu. Its Quit item has the rules of the one in the menu bar; Apple's own item

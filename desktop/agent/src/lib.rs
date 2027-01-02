@@ -2,7 +2,7 @@
 //!
 //! The agent reads the current tab of the browser in front, asks the injected [`UrlPolicy`]
 //! whether to block it, and sends blocked tabs to a local pause page. It never logs or
-//! stores URLs. `checker` holds the behavior; `mac` and `win` read and control browsers.
+//! stores URLs. `checker` holds the behavior; `mac`, `win` and `linux` read and control browsers.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
@@ -23,13 +23,19 @@ pub mod pause_server;
 mod recovery;
 mod schedule;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::screen_time;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+type System = linux::Linux;
 #[cfg(target_os = "macos")]
 type System = mac::Mac;
 #[cfg(windows)]
@@ -76,6 +82,8 @@ pub enum Lockout {
     Administrator,
     /// The user has not allowed Hard Pause in Accessibility (Mac).
     Accessibility,
+    /// The browser does not take part in accessibility, which it decides when it starts (Linux).
+    Unexposed,
 }
 
 /// A process, identified so that a reused process ID never matches.
@@ -83,7 +91,7 @@ pub enum Lockout {
 #[serde(rename_all = "camelCase")]
 pub struct ProcessIdentity {
     pub pid: u32,
-    /// Creation time as a Windows FILETIME (100 ns since 1601).
+    /// Creation time. On Windows a FILETIME (100 ns since 1601), on Linux in ticks since boot.
     pub created: u64,
     pub image_path: String,
 }

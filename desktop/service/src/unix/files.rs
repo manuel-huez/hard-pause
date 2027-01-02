@@ -1,4 +1,4 @@
-//! Files in `/Library/Application Support/HardPause`. ONLY root may read or change them.
+//! Files in the data folder of the service. ONLY root may read or change them.
 //! Reads reject links and files with another owner or open permissions. Writes are atomic.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -129,6 +129,7 @@ impl FileWatch {
         changed
     }
 
+    #[cfg(target_os = "macos")]
     pub fn path(&self) -> &Path {
         &self.path
     }

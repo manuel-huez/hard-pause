@@ -1,7 +1,7 @@
 #!/bin/bash
-# Finishes a release on the Mac that has the signing keys: builds the Mac app, signs both
+# Finishes a release on the Mac that has the signing keys: builds the Mac app, signs the
 # updates and publishes. Run it after the Release workflow, which makes the draft with the
-# Windows installer.
+# Windows installer and the Linux package.
 #
 #   release.sh vMAJOR.MINOR.PATCH
 #
@@ -50,13 +50,16 @@ fi
 files=$out/files
 mkdir "$files"
 mv "$archive" "$files/"
-gh release download "$tag" --pattern "HardPause_${version}_x64-setup.exe" --dir "$files"
+gh release download "$tag" --pattern "HardPause_${version}_x64-setup.exe" \
+  --pattern "HardPause_${version}_amd64.deb" --dir "$files"
 # macOS can ask for permission to read the key.
 security find-generic-password -s https://sparkle-project.org -a hard-pause -w |
   node desktop/scripts/sign-updates.mjs "$files" "$version"
 # The website links to these names.
 cp "$files/HardPause_${version}_macos.zip" "$files/HardPause-macOS.zip"
 cp "$files/HardPause_${version}_x64-setup.exe" "$files/HardPause-Windows-setup.exe"
-gh release upload "$tag" "$files"/*.zip "$files"/*.sig "$files/latest.json" "$files/HardPause-Windows-setup.exe"
+cp "$files/HardPause_${version}_amd64.deb" "$files/HardPause-Linux.deb"
+gh release upload "$tag" "$files"/*.zip "$files"/*.sig "$files/latest.json" \
+  "$files/HardPause-Windows-setup.exe" "$files/HardPause-Linux.deb"
 gh release edit "$tag" --draft=false --latest
 echo "Hard Pause $version is published."

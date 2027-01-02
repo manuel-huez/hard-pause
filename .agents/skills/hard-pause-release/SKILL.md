@@ -1,6 +1,6 @@
 ---
 name: hard-pause-release
-description: Prepare, publish, and verify signed Hard Pause releases for Mac and Windows, with their in-app updates. Use for releases, not routine builds or website deployment.
+description: Prepare, publish, and verify signed Hard Pause releases for Mac, Windows and Linux, with their in-app updates. Use for releases, not routine builds or website deployment.
 ---
 
 # Hard Pause release
@@ -21,6 +21,6 @@ Follow [the release steps](../../../desktop/README.md#release). NEVER print or c
 
 ## Verify
 
-Check the published version, sizes and code signatures. Fetch `https://github.com/manuel-huez/hard-pause/releases/latest/download/latest.json` and confirm that it names both files of the new release. Test one in-app update on each system. Read the versions of the running app and service separately. If only source tests ran, report the installed behavior as unverified.
+Check the published version, sizes and code signatures. Fetch `https://github.com/manuel-huez/hard-pause/releases/latest/download/latest.json` and confirm that it names the three files of the new release. Test one in-app update on each system. Read the versions of the running app and service separately. If only source tests ran, report the installed behavior as unverified.
 
 Versions up to 0.2.41 on Mac looked for `appcast.xml`. They CANNOT update to later versions by themselves: the user downloads the app once.

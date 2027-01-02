@@ -51,11 +51,13 @@ pub(crate) enum Foreground {
 pub(crate) struct Page<A> {
     /// The URLs to check. A page is blocked if one matches.
     pub(crate) urls: Vec<String>,
-    /// The address field, unless the user edits it.
+    /// What `navigate` acts on: the address field, unless the user edits it, or on Linux
+    /// the close button of the tab.
     pub(crate) address: Option<A>,
 }
 
 pub(crate) enum Tab<A> {
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     NoWindow,
     /// `window` tells apart two windows of one browser.
     Unreadable {
@@ -67,7 +69,8 @@ pub(crate) enum Tab<A> {
 pub(crate) enum Navigation {
     Submitted,
     Failed,
-    /// The address field cannot be used and nothing changed.
+    /// The address cannot be used and nothing changed.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Refused,
 }
 
@@ -85,7 +88,7 @@ pub(crate) trait Platform: Sized {
     fn foreground(&mut self) -> Foreground;
     fn is_running(process: &ProcessIdentity) -> bool;
     /// Why Hard Pause cannot read this process at all.
-    fn lockout(process: &ProcessIdentity) -> Option<Lockout>;
+    fn lockout(&self, process: &ProcessIdentity) -> Option<Lockout>;
     /// Every running browser.
     fn browsers(&mut self) -> Vec<Front>;
     fn read(&self, front: &Front) -> Tab<Self::Address>;
@@ -275,7 +278,7 @@ impl<P: Platform> Checker<P> {
         if self.notices.update(process, now) {
             if let Some(front) = front {
                 let _ = self.events.send(AgentEvent::BrowserUnreadable {
-                    lockout: P::lockout(&front.process),
+                    lockout: self.platform.lockout(&front.process),
                     name: front.name,
                 });
             }
@@ -305,7 +308,7 @@ impl<P: Platform> Checker<P> {
         let Some(front) = front else {
             return NO_BROWSER.into();
         };
-        if P::lockout(&front.process).is_some() {
+        if self.platform.lockout(&front.process).is_some() {
             self.recovery.mark_unreadable(&front.process, &front.name);
             return READING.into();
         }
@@ -350,7 +353,6 @@ impl<P: Platform> Checker<P> {
                 Navigation::Refused => {}
             }
         }
-        // Without a usable address field, open the pause page in a new tab.
         if let Some((pid, last, at)) = &self.last_new_tab {
             if *pid == front.process.pid
                 && last == url
@@ -379,7 +381,7 @@ impl<P: Platform> Checker<P> {
             .platform
             .browsers()
             .into_iter()
-            .filter(|browser| P::lockout(&browser.process).is_some())
+            .filter(|browser| self.platform.lockout(&browser.process).is_some())
             .collect();
         let (eligible, next) = self
             .lockouts
@@ -403,7 +405,7 @@ impl<P: Platform> Checker<P> {
                 break;
             }
             if P::is_running(&browser.process)
-                && P::lockout(&browser.process).is_some()
+                && self.platform.lockout(&browser.process).is_some()
                 && P::close(&browser.process, self.policy.as_ref())
             {
                 self.closed.insert(browser.name.clone());

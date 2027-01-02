@@ -1,4 +1,4 @@
-//! System programs: `pfctl`, `launchctl`, `ditto` and others, each with a time limit.
+//! System programs, such as `pfctl` and `nft`, each with a time limit.
 
 use std::io::Write as _;
 use std::process::{Command, Output, Stdio};

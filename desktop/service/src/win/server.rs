@@ -16,10 +16,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hard_pause_desktop::call_error::CallError;
 use hard_pause_desktop::names::{
     control, ADMIN_ENDPOINT, APP_ENDPOINT, CALL_TIMEOUT, SERVICE_ENDPOINT,
 };
-use hard_pause_desktop::pipe::{PipeConnection, PipeError, CLIENT_ACCESS};
+use hard_pause_desktop::pipe::{PipeConnection, CLIENT_ACCESS};
 use hard_pause_desktop::security::SecurityDescriptor;
 use hard_pause_engine::browser::rules_from;
 use hard_pause_engine::ipc::{BrowserProcessRequest, Reply, Request};
@@ -359,7 +360,7 @@ fn serve_connection(
     let deadline = Instant::now() + CALL_TIMEOUT;
     let response = match connection.read_frame(deadline, CALL_TIMEOUT) {
         Ok(request) => handler(&request),
-        Err(PipeError::TooLarge) => Reply::failure(&Error::RequestTooLarge)
+        Err(CallError::TooLarge) => Reply::failure(&Error::RequestTooLarge)
             .encode_for_wire()
             .into(),
         Err(_) => return,

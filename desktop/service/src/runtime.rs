@@ -1,5 +1,5 @@
 //! The running service: one lock around the protected engine and the protection that its
-//! strictest plans need (Screen Time on Mac, nothing on Windows).
+//! strictest plans need (Screen Time on Mac, nothing on Windows and Linux).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -303,7 +303,7 @@ impl Runtime {
     }
 
     /// True while the state is readable and its rules are in force.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     pub fn is_healthy(&self) -> bool {
         self.with_core(|core| {
             core.protection.is_readable()

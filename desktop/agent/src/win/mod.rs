@@ -109,7 +109,7 @@ impl Platform for Windows {
     }
 
     /// UI Automation cannot read a process with higher rights.
-    fn lockout(process: &ProcessIdentity) -> Option<Lockout> {
+    fn lockout(&self, process: &ProcessIdentity) -> Option<Lockout> {
         process::has_higher_rights(process).then_some(Lockout::Administrator)
     }
 

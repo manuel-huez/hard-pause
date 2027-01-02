@@ -1,5 +1,5 @@
-//! Hard Pause plans need no system protection of their own on Windows, unlike Screen Time
-//! on Mac. This answers the shared runtime.
+//! Hard Pause plans need no system protection of their own on Windows and Linux, unlike
+//! Screen Time on Mac. This answers the shared runtime.
 
 use std::path::Path;
 
@@ -16,7 +16,7 @@ impl Protection {
 
     pub fn handle(&mut self, _: &Request, _: &Snapshot) -> Vec<u8> {
         Reply::failure(&Error::InvalidRequest(
-            "This operation is not available on Windows.".to_owned(),
+            "This operation is not available on this system.".to_owned(),
         ))
         .encode_for_wire()
     }
@@ -30,6 +30,11 @@ impl Protection {
     }
 
     pub fn is_active_for_lockdown(&self) -> bool {
+        true
+    }
+
+    #[cfg(unix)]
+    pub fn is_readable(&self) -> bool {
         true
     }
 

@@ -11,6 +11,10 @@ serde.workspace = true
 windows.workspace = true
 windows-registry.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 

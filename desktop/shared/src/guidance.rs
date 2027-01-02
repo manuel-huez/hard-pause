@@ -15,10 +15,15 @@ pub fn installed() -> String {
         .ok()
         .and_then(|exe| {
             let dir = exe.parent()?;
-            // A Mac app keeps it in `Contents/Resources`, beside `Contents/MacOS`.
-            [dir.to_owned(), dir.join("../Resources")]
-                .iter()
-                .find_map(|dir| read(&dir.join(AGENT_GUIDANCE_FILE)))
+            // A Mac app keeps it in `Contents/Resources`, beside `Contents/MacOS`. The
+            // Linux programs are in `/usr/bin` and their files in `/usr/lib/HardPause`.
+            [
+                dir.to_owned(),
+                dir.join("../Resources"),
+                dir.join("../lib/HardPause"),
+            ]
+            .iter()
+            .find_map(|dir| read(&dir.join(AGENT_GUIDANCE_FILE)))
         })
         .unwrap_or_else(|| FALLBACK.to_owned())
 }

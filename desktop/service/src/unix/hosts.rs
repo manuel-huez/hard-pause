@@ -1,4 +1,4 @@
-//! `/etc/hosts`: the owned section. macOS reads the file again after each change.
+//! `/etc/hosts`: the owned section. Both systems read the file again after each change.
 
 use std::fs::File;
 use std::io::Read as _;

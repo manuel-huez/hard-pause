@@ -17,10 +17,13 @@ pub enum Mode {
     Run,
     #[cfg(windows)]
     Install(EnrollmentArgs),
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     Install {
         uid: u32,
     },
+    /// Called by the package after it replaced the programs.
+    #[cfg(target_os = "linux")]
+    FinishUpdate,
     /// Called before an update: can this version read the saved state?
     #[cfg(target_os = "macos")]
     CheckState,
@@ -43,6 +46,9 @@ pub fn usage() -> String {
     #[cfg(target_os = "macos")]
     let install = "  hard-pause-service install --enroll-uid <user-ID>
   hard-pause-service check-state";
+    #[cfg(target_os = "linux")]
+    let install = "  hard-pause-service install --enroll-uid <user-ID>
+  hard-pause-service finish-update";
     format!(
         "Usage:
   hard-pause-service run
@@ -61,11 +67,13 @@ pub fn parse(arguments: &[&str]) -> Result<Mode, String> {
         ["install", rest @ ..] => parse_enrollment(rest).map(Mode::Install),
         #[cfg(windows)]
         ["stop-for-update"] => Ok(Mode::StopForUpdate),
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         ["install", "--enroll-uid", uid] => uid
             .parse()
             .map(|uid| Mode::Install { uid })
             .map_err(|_| usage()),
+        #[cfg(target_os = "linux")]
+        ["finish-update"] => Ok(Mode::FinishUpdate),
         #[cfg(target_os = "macos")]
         ["check-state"] => Ok(Mode::CheckState),
         ["uninstall"] => Ok(Mode::Uninstall),

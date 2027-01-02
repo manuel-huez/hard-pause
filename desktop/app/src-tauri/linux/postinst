@@ -1,0 +1,7 @@
+#!/bin/sh
+# Restarts the protection with the new version. Before the first setup, this does nothing.
+set -e
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  /usr/bin/hard-pause-service finish-update
+fi
