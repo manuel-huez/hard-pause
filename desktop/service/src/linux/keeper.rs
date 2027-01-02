@@ -25,18 +25,19 @@ pub fn spawn(runtime: Arc<Runtime>, user: Enrollment, wake: Arc<Wake>) {
             if !runtime.browser_rules_apply() {
                 continue;
             }
-            let result = start_if_ended(&user);
+            let result = processes(user.uid, &[APP_PROGRAM]).and_then(|running| {
+                if running.is_empty() {
+                    start_app(&user)
+                } else {
+                    Ok(())
+                }
+            });
             if let (Err(error), false) = (&result, failed) {
                 log(&format!("could not start the app: {error}"));
             }
             failed = result.is_err();
         }
     });
-}
-
-/// The program of an app that an update replaced.
-fn replaced_app() -> String {
-    format!("{APP_PROGRAM} (deleted)")
 }
 
 fn processes(uid: u32, programs: &[&str]) -> Result<Vec<i32>, String> {
@@ -56,14 +57,6 @@ fn processes(uid: u32, programs: &[&str]) -> Result<Vec<i32>, String> {
         }
     }
     Ok(found)
-}
-
-fn start_if_ended(user: &Enrollment) -> Result<(), String> {
-    if processes(user.uid, &[APP_PROGRAM])?.is_empty() {
-        start_app(user)
-    } else {
-        Ok(())
-    }
 }
 
 /// Runs a systemd command in the user's own service manager.
@@ -108,7 +101,8 @@ fn start_app(user: &Enrollment) -> Result<(), String> {
 /// Ends the app of this user, also an earlier version, and waits for its end: a new one
 /// quits while another one runs.
 pub fn stop_app(uid: u32) -> Result<(), String> {
-    let replaced = replaced_app();
+    // The program of an app that an update replaced.
+    let replaced = format!("{APP_PROGRAM} (deleted)");
     let programs = [APP_PROGRAM, &replaced];
     for pid in processes(uid, &programs)? {
         // SAFETY: plain call. The process ended already when it fails.

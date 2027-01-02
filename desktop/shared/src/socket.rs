@@ -140,17 +140,18 @@ pub fn call(endpoint: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>
 
 fn exchange(stream: UnixStream, request: &[u8], timeout: Duration) -> Result<Vec<u8>, CallError> {
     let mut connection = Connection::new(stream, timeout);
-    connection.write_frame(request)?;
-    connection.read_frame().map_err(|error| match error {
-        CallError::Closed => CallError::Unavailable(
-            "The Hard Pause service does not accept requests from this program.".to_owned(),
-        ),
-        error => error,
-    })
+    connection
+        .write_frame(request)
+        .and_then(|()| connection.read_frame())
+        .map_err(|error| match error {
+            CallError::Closed => CallError::Unavailable(
+                "The Hard Pause service does not accept requests from this program.".to_owned(),
+            ),
+            error => error,
+        })
 }
 
 /// Who may use an endpoint.
-#[derive(Clone)]
 pub struct Peers {
     pub uid: u32,
     /// Full paths of the accepted programs.
@@ -177,25 +178,11 @@ impl Peers {
     }
 }
 
-/// A reply, and an action to run after it was sent.
-pub struct Response {
-    pub reply: Vec<u8>,
-    pub then: Option<Box<dyn FnOnce() + Send>>,
-}
-
-impl From<Vec<u8>> for Response {
-    fn from(reply: Vec<u8>) -> Self {
-        Self { reply, then: None }
-    }
-}
-
-/// Serves `endpoint` on threads of its own until the process ends. `refused` gets the
-/// reason for each client that is turned away.
+/// Serves `endpoint` on threads of its own until the process ends.
 pub fn serve(
     endpoint: &str,
     peers: Peers,
-    refused: fn(&str),
-    handler: impl Fn(&[u8]) -> Response + Send + Sync + 'static,
+    handler: impl Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static,
 ) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("{endpoint}: {error}");
     match fs::remove_file(endpoint) {
@@ -215,7 +202,7 @@ pub fn serve(
                 continue;
             };
             if let Err(reason) = peers.check(&stream) {
-                refused(&reason);
+                eprintln!("rejected client: {reason}");
                 continue;
             }
             if active.fetch_add(1, Ordering::AcqRel) >= MAXIMUM_CONNECTIONS {
@@ -232,20 +219,16 @@ pub fn serve(
     Ok(())
 }
 
-fn answer(stream: UnixStream, handler: &dyn Fn(&[u8]) -> Response) {
+fn answer(stream: UnixStream, handler: &dyn Fn(&[u8]) -> Vec<u8>) {
     let mut connection = Connection::new(stream, CALL_TIMEOUT);
     let Ok(request) = connection.read_frame() else {
         return;
     };
-    let response = handler(&request);
+    let reply = handler(&request);
     // The request can take long, so the reply has its own time limit.
     connection.deadline = Instant::now() + CALL_TIMEOUT;
-    // A client that went away gets no reply, but the action still runs.
-    let _ = connection.write_frame(&response.reply);
-    drop(connection);
-    if let Some(then) = response.then {
-        then();
-    }
+    // A client that went away gets no reply.
+    let _ = connection.write_frame(&reply);
 }
 
 #[cfg(test)]
@@ -254,27 +237,19 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(20);
 
-    fn pair(handler: impl Fn(&[u8]) -> Response + Send + 'static) -> UnixStream {
+    fn pair(handler: impl Fn(&[u8]) -> Vec<u8> + Send + 'static) -> UnixStream {
         let (client, server) = UnixStream::pair().unwrap();
         std::thread::spawn(move || answer(server, &handler));
         client
     }
 
     #[test]
-    fn exchanges_messages_and_runs_the_action_after_the_reply() {
-        let (done, finished) = std::sync::mpsc::channel();
-        let client = pair(move |request| {
-            let done = done.clone();
-            Response {
-                reply: [request, b" reply"].concat(),
-                then: Some(Box::new(move || done.send(()).unwrap())),
-            }
-        });
+    fn exchanges_messages() {
+        let client = pair(|request| [request, b" reply"].concat());
         assert_eq!(
             exchange(client, b"request", TIMEOUT).unwrap(),
             b"request reply"
         );
-        finished.recv_timeout(TIMEOUT).unwrap();
     }
 
     #[test]
@@ -298,7 +273,7 @@ mod tests {
         drop(server);
         assert!(matches!(
             exchange(client, b"request", TIMEOUT),
-            Err(CallError::Closed)
+            Err(CallError::Unavailable(_))
         ));
     }
 }

@@ -1,7 +1,6 @@
 //! Linux-only pieces: the service install with one administrator approval and
 //! the panel theme.
 
-use std::path::Path;
 use std::process::Command;
 
 use hard_pause_desktop::names::{data_dir, SERVICE_PROGRAM};
@@ -35,12 +34,6 @@ pub fn service_installed() -> bool {
 pub fn install_service() -> Result<(), HostError> {
     let failed =
         |detail: &str| HostError::new("install_failed", format!("{INSTALL_FAILED}{detail}"));
-    if !Path::new(SERVICE_PROGRAM).is_file() {
-        return Err(HostError::new(
-            "installer_missing",
-            "The installer is missing from this app. Download a complete copy of Hard Pause.",
-        ));
-    }
     // SAFETY: plain call without arguments.
     let uid = unsafe { libc::getuid() };
     let output = Command::new("/usr/bin/pkexec")

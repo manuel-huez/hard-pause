@@ -68,9 +68,7 @@ the user, and only browsers are read.
 
 ## Checks
 
-`.github/workflows/linux.yml` runs clippy and the tests, builds the package in an Ubuntu 22.04
-container and runs `scripts/e2e-linux.sh` on a disposable runner. NEVER run that script on a
-computer with real plans. The browser checks are tested by hand.
+The browser checks are tested by hand.
 
 Build the package with `scripts/linux-build-tools.sh` in an empty container, then `npm ci` in
 `app/ui`, then `scripts/build-linux.sh <output folder>`.

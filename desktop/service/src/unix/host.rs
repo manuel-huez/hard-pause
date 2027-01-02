@@ -1,6 +1,5 @@
 //! The `run` mode: starts the rules and keeps them in force.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,10 +15,9 @@ use crate::wake::Wake;
 
 const TICK: Duration = Duration::from_secs(1);
 
-/// `hosts` is the hosts file without links. `serve` opens the endpoints. It runs without an
-/// enrollment as well, so recovery stays possible.
+/// `serve` opens the endpoints. It runs without an enrollment as well, so recovery stays
+/// possible.
 pub fn run(
-    hosts: PathBuf,
     serve: impl FnOnce(&Arc<Runtime>, Option<Enrollment>, Arc<Wake>) -> Result<(), String>,
 ) -> Result<(), String> {
     let dir = data_dir();
@@ -32,7 +30,7 @@ pub fn run(
     let runtime =
         Runtime::start(dir, hosts_path(), wake.clone()).map_err(|error| error.to_string())?;
     serve(&runtime, enrollment, wake)?;
-    let mut hosts = FileWatch::new(hosts);
+    let mut hosts = FileWatch::new(hosts_path());
     loop {
         if hosts.changed() {
             runtime.repair_hosts();

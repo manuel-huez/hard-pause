@@ -1,6 +1,5 @@
 //! The launchd entry point (`run` mode) and the XPC endpoints.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use hard_pause_desktop::names::{ADMIN_ENDPOINT, APP_ENDPOINT, SERVICE_ENDPOINT};
@@ -18,8 +17,7 @@ use crate::unix::{admin, host};
 
 pub fn run() -> Result<(), String> {
     let team = Team::own()?;
-    let hosts = PathBuf::from("/private/etc/hosts");
-    host::run(hosts, move |runtime, enrollment, wake| {
+    host::run(move |runtime, enrollment, wake| {
         serve_admin(runtime, &team)?;
         if let Some(enrollment) = enrollment {
             keeper::spawn(runtime.clone(), enrollment.uid, wake);

@@ -31,7 +31,10 @@ pub fn install(uid: u32) -> Result<(), Failure> {
             "{uid} is not a user of this computer."
         )));
     }
-    if enrolled()?.is_some_and(|existing| existing != user) {
+    if enrolled()
+        .map_err(unavailable)?
+        .is_some_and(|existing| existing != user)
+    {
         return Err(Failure::Blocked(
             "Hard Pause already protects another user of this computer.".to_owned(),
         ));
@@ -50,22 +53,30 @@ pub fn install(uid: u32) -> Result<(), Failure> {
 /// installed and block every other package. systemd keeps starting the service.
 pub fn finish_update() -> Result<(), Failure> {
     require_root()?;
-    let Some(user) = enrolled()? else {
-        return Ok(());
+    let user = match enrolled() {
+        Ok(None) => return Ok(()),
+        Ok(user) => user,
+        Err(problem) => {
+            eprintln!("The enrolled user is unknown: {problem}");
+            None
+        }
     };
     if let Err(problem) = restart_service() {
         eprintln!("The protection has a problem: {problem}");
     }
-    if let Err(problem) = keeper::restart_app(&user) {
+    if let Some(Err(problem)) = user.map(|user| keeper::restart_app(&user)) {
         eprintln!("The app starts at the next login: {problem}");
     }
-    storage::delete_file(&updater::staged()).map_err(unavailable)
+    if let Err(problem) = storage::delete_file(&updater::staged()) {
+        eprintln!("The downloaded update was not deleted: {problem}");
+    }
+    Ok(())
 }
 
-fn enrolled() -> Result<Option<Enrollment>, Failure> {
+fn enrolled() -> Result<Option<Enrollment>, String> {
     let dir = data_dir();
     if dir.exists() {
-        enrollment::find(&dir).map_err(unavailable)
+        enrollment::find(&dir)
     } else {
         Ok(None)
     }
@@ -79,7 +90,6 @@ fn restart_service() -> Result<(), String> {
         guidance::installed_for_output().as_bytes(),
     )
     .map_err(|error| error.to_string())?;
-    command::run(SYSTEMCTL, &["daemon-reload"])?;
     if command::run(SYSTEMCTL, &["is-active", "--quiet", SERVICE_NAME]).is_ok() {
         command::run(SYSTEMCTL, &["kill", SERVICE_NAME])?;
     }
@@ -88,16 +98,20 @@ fn restart_service() -> Result<(), String> {
 }
 
 /// Asks the service to remove the protection. It does so ONLY when every block is inactive.
-/// The package calls this before its removal, and stays when this fails. After that the protection is
-/// gone, so stopping the app is best effort: a failure is printed.
+/// The package calls this before its removal, and stays when this fails. After that the
+/// protection is gone, so a service or an app that does not end is only printed.
 pub fn uninstall() -> Result<(), Failure> {
     require_root()?;
     if !data_dir().exists() {
         println!("Hard Pause protection is not installed.");
         return Ok(());
     }
-    let user = enrolled()?;
+    let user = enrolled().map_err(unavailable)?;
     admin::send(control::UNINSTALL)?;
+    // systemd does not start the unit again: its enrollment is gone.
+    if let Err(problem) = command::run(SYSTEMCTL, &["kill", SERVICE_NAME]) {
+        eprintln!("The service was not stopped: {problem}");
+    }
     if let Some(user) = user {
         if let Err(problem) = keeper::stop_app(user.uid) {
             eprintln!("The app was not stopped: {problem}");

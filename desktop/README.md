@@ -36,8 +36,8 @@ Apple silicon Mac can run `scripts/e2e-mac.sh` as well.
 ## Updates
 
 The app reads `latest.json` from the newest GitHub release and downloads the file for its
-system. The service checks the update signature, the name, a newer version and the
-developer signature. Then it installs the update and restarts. Plans stay active.
+system. The service checks the update signature, the name and a newer version, and on the
+Mac and Windows also the developer signature. Then it installs the update and restarts. Plans stay active.
 
 ## Release
 

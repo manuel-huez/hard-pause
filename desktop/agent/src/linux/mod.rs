@@ -33,13 +33,17 @@ pub(crate) struct Linux {
 }
 
 impl Linux {
-    /// Apps that take part. Nobody does without a bus. `None` when it did not answer in
-    /// time, which says nothing about the browsers.
-    fn apps(&self) -> Option<Vec<(Node, u32)>> {
-        match &self.bus {
-            Some(bus) => bus.apps().ok(),
-            None => Some(Vec::new()),
+    /// Connects again when the bus does not answer, and gives the apps that take part. After
+    /// a second failure there is no bus and nobody takes part, so a bus that the user
+    /// stopped does not end the checks.
+    fn connect(&mut self) -> Vec<(Node, u32)> {
+        if let Some(Ok(apps)) = self.bus.as_ref().map(Bus::apps) {
+            return apps;
         }
+        let connected = Bus::connect().and_then(|bus| Ok((bus.apps()?, bus)));
+        let (apps, bus) = connected.ok().unzip();
+        self.bus = bus;
+        apps.unwrap_or_default()
     }
 
     fn active_window(&self, app: &Node) -> Option<Node> {
@@ -48,6 +52,12 @@ impl Linux {
             .into_iter()
             .find(|window| bus.has_state(window, ACTIVE))
     }
+}
+
+/// True for a browser that had time to start and does not take part.
+fn absent(apps: &[(Node, u32)], process: &ProcessIdentity) -> bool {
+    process::seconds_running(process) >= START_SECONDS
+        && !apps.iter().any(|(_, pid)| process::connects(*pid, process))
 }
 
 impl Platform for Linux {
@@ -72,11 +82,8 @@ impl Platform for Linux {
 
     /// Asks only browsers and Hard Pause for their windows, never other apps.
     fn foreground(&mut self) -> Foreground {
-        if self.bus.as_ref().is_none_or(|bus| bus.apps().is_err()) {
-            self.bus = Bus::connect().ok().filter(|bus| bus.apps().is_ok());
-        }
+        let apps = self.connect();
         self.window = None;
-        let apps = self.apps().unwrap_or_default();
         let browsers = process::browsers();
         for browser in &browsers {
             let window = apps
@@ -103,7 +110,7 @@ impl Platform for Linux {
         // that the user sees why it closes.
         browsers
             .into_iter()
-            .find(|browser| self.lockout(&browser.process).is_some())
+            .find(|browser| absent(&apps, &browser.process))
             .map_or(Foreground::Other, Foreground::Browser)
     }
 
@@ -112,11 +119,12 @@ impl Platform for Linux {
     }
 
     fn lockout(&self, process: &ProcessIdentity) -> Option<Lockout> {
-        let absent = process::seconds_running(process) >= START_SECONDS
-            && self
-                .apps()
-                .is_some_and(|apps| !apps.iter().any(|(_, pid)| process::connects(*pid, process)));
-        absent.then_some(Lockout::Unexposed)
+        let apps = match &self.bus {
+            // No answer in time says nothing about the browser.
+            Some(bus) => bus.apps().ok()?,
+            None => Vec::new(),
+        };
+        absent(&apps, process).then_some(Lockout::Unexposed)
     }
 
     fn browsers(&mut self) -> Vec<Front> {
